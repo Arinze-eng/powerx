@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { authApi, getToken, type PublicUser } from '../lib/authApi';
 import './LandingPage.css';
 
@@ -68,7 +68,6 @@ const AI_STEPS = [
 ];
 
 export function LandingPage() {
-  const navigate = useNavigate();
   const [user, setUser] = useState<PublicUser | null>(null);
 
   useEffect(() => {
@@ -128,9 +127,12 @@ export function LandingPage() {
               assistant that draws the wiring, writes the firmware, compiles it and debugs it with you.
             </p>
             <div className="lp-actions">
-              <button type="button" className="lp-btn lp-btn--lg lp-btn--primary" onClick={() => navigate('/editor')}>
+              {/* A real anchor, not a button+onClick: it can be hovered,
+                  middle-clicked into a new tab and crawled. RequireAuth sends an
+                  anonymous visitor to /login from here, which is the point. */}
+              <Link className="lp-btn lp-btn--lg lp-btn--primary" to="/editor">
                 Launch the simulator
-              </button>
+              </Link>
               <a className="lp-btn lp-btn--lg lp-btn--ghost" href="#ai">
                 See what the AI does
               </a>
