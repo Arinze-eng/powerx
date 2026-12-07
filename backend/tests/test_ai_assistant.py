@@ -161,7 +161,7 @@ def test_service_rotates_past_429_and_cools_the_key(tmp_path):
     data = asyncio.run(svc.complete([{"role": "user", "content": "hello"}], None))
     assert data["choices"][0]["message"]["content"] == "hi"
     assert seen[0].endswith("0001") and seen[1].endswith("0002")
-    assert svc.pool.cooldown_remaining(1) == pytest.approx(45)
+    assert svc.pool.cooldown_remaining((0, 1)) == pytest.approx(45)
 
 
 def test_service_auth_failure_cools_for_long(tmp_path):
@@ -172,7 +172,7 @@ def test_service_auth_failure_cools_for_long(tmp_path):
 
     svc, _ = _service_with(tmp_path, handler)
     asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
-    assert svc.pool.cooldown_remaining(1) > 500
+    assert svc.pool.cooldown_remaining((0, 1)) > 500
 
 
 def test_service_request_fault_is_not_retried_or_cooled(tmp_path):
@@ -186,7 +186,7 @@ def test_service_request_fault_is_not_retried_or_cooled(tmp_path):
     with pytest.raises(AIUpstreamRejected):
         asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
     assert len(calls) == 1
-    assert svc.pool.cooldown_remaining(1) == 0
+    assert svc.pool.cooldown_remaining((0, 1)) == 0
 
 
 def test_service_all_keys_failing_reports_retry_after(tmp_path):
@@ -227,6 +227,19 @@ def app_env(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(ai_routes.admin_router, prefix="/api/admin")
     app.include_router(ai_routes.assistant_router, prefix="/api/assistant")
+    # Accounts and credits live in Postgres. These tests cover the assistant
+    # itself, so sign-in and billing are stubbed out here.
+    app.dependency_overrides[ai_routes.require_auth_enabled] = lambda: None
+    app.dependency_overrides[ai_routes.require_user] = lambda: {"id": "u-test", "role": "user"}
+
+    async def charge(user_id):
+        return ("ref-test", 1)
+
+    async def refund(user_id, reference):
+        return None
+
+    monkeypatch.setattr(ai_routes.billing_service, "charge_ai_call", charge)
+    monkeypatch.setattr(ai_routes.billing_service, "refund_ai_call", refund)
     yield TestClient(app), svc, upstream_seen
     set_service(None)
 
@@ -313,8 +326,8 @@ def test_assistant_act_sends_tools_and_project_context(app_env):
     assert r.status_code == 200, r.text
     assert r.json()["message"]["content"] == "from model"
     sent = seen[-1]["body"]
-    names = {t["function"]["name"] for t in sent["tools"]}
-    assert {"write_file", "add_component", "compile", "start_simulation"} <= names
+    # Before the skill is read, the skill tool is the only one offered.
+    assert [t["function"]["name"] for t in sent["tools"]] == ["read_component_skill"]
     system = sent["messages"][0]["content"]
     assert system.startswith("SYS")
     assert "sketch.ino" in system and "void setup()" in system
@@ -510,25 +523,22 @@ def test_admin_test_model_reports_per_key_breakdown(app_env):
 
 
 def test_tool_surface_by_mode():
-    from app.ai.tools import ACT_TOOLS, DRAW_TOOLS, tools_for_mode
+    from app.ai.tools import ACT_TOOLS, SKILL_TOOL, tools_for_mode
 
-    assert tools_for_mode("suggest") is None
-    draw = {t["function"]["name"] for t in tools_for_mode("draw")}
-    act = {t["function"]["name"] for t in tools_for_mode("act")}
-    assert draw == {t["function"]["name"] for t in DRAW_TOOLS}
+    assert tools_for_mode("suggest", False) is None
+    assert tools_for_mode("suggest", True) is None
+    # Act offers only the skill tool until the skill has been read in this chat.
+    assert tools_for_mode("act", False) == [SKILL_TOOL]
+    act = {t["function"]["name"] for t in tools_for_mode("act", True)}
     assert act == {t["function"]["name"] for t in ACT_TOOLS}
-    # Draw authors the complete canvas, including board instances and their wiring.
     assert {
         "add_component", "add_wire", "move_component", "list_parts",
         "list_boards", "add_board", "move_board", "remove_board", "set_active_board",
-    } <= draw
-    assert {"compile", "start_simulation", "stop_simulation", "read_serial", "control_button"} <= draw
-    assert "control_button" in act
-    assert {"compile", "start_simulation", "stop_simulation", "read_serial", "write_serial"} <= act
-    assert act == draw
+    } <= act
+    assert {"compile", "start_simulation", "stop_simulation", "read_serial", "control_button"} <= act
 
 
-def test_draw_mode_gets_the_drawing_tools(app_env):
+def test_skill_tool_is_the_only_tool_before_the_read(app_env):
     client, svc, seen = app_env
     svc.store.update_settings({"model": "gpt-test"})
     ep = svc.store.create_endpoint("m", "https://up.example/v1")
@@ -536,14 +546,203 @@ def test_draw_mode_gets_the_drawing_tools(app_env):
 
     r = client.post(
         "/api/assistant/complete",
-        json={"mode": "draw", "messages": [{"role": "user", "content": "draw an led"}]},
+        json={"mode": "act", "messages": [{"role": "user", "content": "build a led"}]},
     )
     assert r.status_code == 200, r.text
+    names = [t["function"]["name"] for t in seen[-1]["body"]["tools"]]
+    assert names == ["read_component_skill"]
+
+
+def test_act_offers_full_tools_after_a_successful_skill_read(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+    messages = [
+        {"role": "user", "content": "build a led"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "read_component_skill", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": json.dumps({"content": "POWERX COMPONENT SKILL"})},
+    ]
+    r = client.post("/api/assistant/complete", json={"mode": "act", "messages": messages})
+    assert r.status_code == 200, r.text
     names = {t["function"]["name"] for t in seen[-1]["body"]["tools"]}
-    assert {"add_component", "add_wire", "list_boards", "add_board", "set_active_board",
-            "compile", "start_simulation", "stop_simulation", "read_serial"} <= names
-    assert "Build the requested circuit on the canvas" in seen[-1]["body"]["messages"][0]["content"]
-    assert "leave a successful simulation running" in seen[-1]["body"]["messages"][0]["content"]
+    assert {"add_component", "add_wire", "compile", "start_simulation", "read_serial"} <= names
+
+
+def test_error_skill_read_does_not_open_the_gate():
+    from app.ai.tools import skill_read
+
+    def chat(result: str):
+        return [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "read_component_skill", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": result},
+        ]
+
+    assert skill_read(chat(json.dumps({"ok": False, "error": "skill missing"}))) is False
+    assert skill_read(chat(json.dumps({"error": "boom"}))) is False
+    assert skill_read(chat("")) is False
+    assert skill_read(chat(json.dumps({"content": "POWERX COMPONENT SKILL"}))) is True
+
+
+def test_skill_gate_ignores_a_read_with_no_matching_call():
+    from app.ai.tools import skill_read
+
+    messages = [
+        {"role": "user", "content": "go"},
+        {"role": "tool", "tool_call_id": "c9", "content": "{\"content\": \"x\"}"},
+    ]
+    assert skill_read(messages) is False
+
+
+def test_skill_file_is_the_generated_component_reference():
+    from app.ai import routes as r
+
+    text = r._skill_text()
+    assert text and "POWERX COMPONENT SKILL" in text
+
+
+def test_suggest_never_sends_tools(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+    r = client.post(
+        "/api/assistant/complete",
+        json={"mode": "suggest", "messages": [{"role": "user", "content": "explain pull-ups"}]},
+    )
+    assert r.status_code == 200, r.text
+    assert "tools" not in seen[-1]["body"]
+
+
+# ── vision and reasoning routing ───────────────────────────────────────────
+
+_PNG = "data:image/png;base64,iVBORw0KGgo="
+
+
+def _image_message(text="what is wrong with this wiring?"):
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": _PNG}},
+        ],
+    }
+
+
+def _two_model_service(tmp_path, handler, models):
+    """models: list of (model_id, vision, reasoning). One endpoint, two keys, all models on it."""
+    store = AIStore(tmp_path / "ai.db", Fernet(Fernet.generate_key()))
+    store.update_settings({"model": "unused"})
+    ep = store.create_endpoint("main", "https://up.example/v1")
+    for i in range(2):
+        store.create_key(ep, f"sk-keyvalue-000{i + 1}", f"k{i}")
+    for model_id, vision, reasoning in models:
+        store.create_model(model_id, ep, vision=vision, reasoning=reasoning)
+    clock = FakeClock()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return AIService(store, KeyPool(clock=clock), http), clock
+
+
+def test_images_only_reach_vision_models(tmp_path):
+    models_seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        models_seen.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json=_ok_body())
+
+    svc, _ = _two_model_service(
+        tmp_path, handler, [("text-only", False, False), ("looks", True, False)]
+    )
+    for _ in range(4):
+        asyncio.run(svc.complete([{"role": "user", "content": "hi"}, _image_message()], None))
+    assert set(models_seen) == {"looks"}
+
+
+def test_images_with_no_vision_model_are_refused_before_upstream(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, json=_ok_body())
+
+    svc, _ = _two_model_service(tmp_path, handler, [("text-only", False, False)])
+    with pytest.raises(AIUnavailable) as info:
+        asyncio.run(svc.complete([_image_message()], None))
+    assert info.value.status == 422
+    assert calls == []
+
+
+def test_vision_route_exists_only_when_a_vision_model_is_enabled(tmp_path):
+    svc, _ = _two_model_service(tmp_path, lambda r: httpx.Response(200, json=_ok_body()), [("text", False, False)])
+    assert not any(r.vision for r in svc.routes())
+    ep = svc.store.list_endpoints()[0]["id"]
+    svc.store.create_model("looks", ep, vision=True, reasoning=False)
+    assert any(r.vision for r in svc.routes())
+
+
+def test_reasoning_effort_sent_only_to_flagged_models(tmp_path):
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=_ok_body())
+
+    svc, _ = _two_model_service(
+        tmp_path, handler, [("plain", False, False), ("deep", False, True)]
+    )
+    for _ in range(4):
+        asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
+    by_model = {}
+    for b in bodies:
+        by_model.setdefault(b["model"], []).append(b)
+    assert by_model["deep"] and by_model["plain"]
+    assert all(b.get("reasoning_effort") == "high" for b in by_model["deep"])
+    assert all("reasoning_effort" not in b for b in by_model["plain"])
+
+
+def test_reasoning_text_is_returned_as_a_thinking_field():
+    from app.ai.routes import _clean_message
+
+    msg = _clean_message({"content": "done", "reasoning_content": "weighing the pins"}, frozenset())
+    assert msg == {"role": "assistant", "content": "done", "reasoning": "weighing the pins"}
+    plain = _clean_message({"content": "done"}, frozenset())
+    assert "reasoning" not in plain
+
+
+# ── model × key rotation ───────────────────────────────────────────────────
+
+
+def test_pairs_rotate_over_models_and_keys(tmp_path):
+    used: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        used.append((json.loads(request.content)["model"], request.headers["authorization"][-4:]))
+        return httpx.Response(200, json=_ok_body())
+
+    svc, _ = _two_model_service(tmp_path, handler, [("m-a", False, False), ("m-b", False, False)])
+    for _ in range(4):
+        asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
+    assert set(used) == {("m-a", "0001"), ("m-a", "0002"), ("m-b", "0001"), ("m-b", "0002")}
+
+
+def test_cooldown_on_one_pair_does_not_park_the_other_model_on_that_key(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["authorization"].endswith("0001") and json.loads(request.content)["model"] == "m-a":
+            return httpx.Response(429, json={"error": "slow"}, headers={"retry-after": "120"})
+        return httpx.Response(200, json=_ok_body())
+
+    svc, _ = _two_model_service(tmp_path, handler, [("m-a", False, False), ("m-b", False, False)])
+    asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
+    routes = {r.key_id: r for r in svc.routes()}
+    # m-a on key 0001 is parked; m-b on the same key is not.
+    parked = [pid for pid in routes if svc.pool.cooldown_remaining(pid) > 0]
+    assert len(parked) == 1
+    assert routes[parked[0]].model_id == "m-a" and routes[parked[0]].key.last4 == "0001"
+    m_b_key1 = next(pid for pid, r in routes.items() if r.model_id == "m-b" and r.key.last4 == "0001")
+    assert svc.pool.cooldown_remaining(m_b_key1) == 0
 
 
 # ── long turns ─────────────────────────────────────────────────────────────

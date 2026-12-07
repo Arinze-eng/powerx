@@ -72,8 +72,15 @@ async def chat_completion(
     *,
     http: httpx.AsyncClient | None = None,
     max_tokens: int | None = None,
+    reasoning: bool = False,
 ) -> dict[str, Any]:
-    """POST one completion using `ref`. Raises UpstreamError or UpstreamRequestError."""
+    """POST one completion using `ref`. Raises UpstreamError or UpstreamRequestError.
+
+    `reasoning=True` asks for high reasoning effort. It is sent only for models
+    the admin flagged as reasoning-capable. An endpoint that rejects the field
+    answers 400, which surfaces as UpstreamRequestError: it is not retried with
+    the field dropped, so the admin sees the real fault.
+    """
     url = ref.base_url.rstrip("/") + "/chat/completions"
     body: dict[str, Any] = {"model": model, "messages": messages}
     if tools:
@@ -81,6 +88,8 @@ async def chat_completion(
         body["tool_choice"] = "auto"
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
+    if reasoning:
+        body["reasoning_effort"] = "high"
     headers = {"Authorization": f"Bearer {ref.api_key}", "Content-Type": "application/json"}
     try:
         if http is None:

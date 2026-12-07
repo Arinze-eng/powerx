@@ -16,6 +16,7 @@ import {
   type AdminConfig,
   type AdminEndpoint,
   type AdminKey,
+  type AdminModel,
   type KeyTestResult,
 } from '../lib/aiApi';
 import { authApi, type PublicUser } from '../lib/authApi';
@@ -132,8 +133,8 @@ export function AdminPage() {
           <section className="admin-card">
             <h2>Endpoints</h2>
             <p className="admin-muted">
-              Requests are spread round-robin over enabled keys. A key that returns 429, 5xx, 401 or 403, or
-              drops the connection, is cooled down for a while and skipped.
+              Requests are spread round-robin over every enabled model and key pair. A key that returns 429, 5xx,
+              401 or 403, or drops the connection, is cooled down for a while and skipped.
             </p>
             {config.endpoints.length === 0 && <p className="admin-muted">No endpoints yet.</p>}
             {config.endpoints.map((ep) => (
@@ -141,6 +142,7 @@ export function AdminPage() {
             ))}
             <AddEndpointForm busy={busy} run={run} />
           </section>
+          <ModelsCard config={config} busy={busy} run={run} />
           <section className="admin-card">
             <h2>Context sources</h2>
             <p className="admin-muted">
@@ -276,26 +278,31 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
   };
 
   const dirty = model.trim() !== config.settings.model;
+  const hasModelList = config.models.length > 0;
 
   return (
     <form className="admin-card" onSubmit={save}>
-      <h2>Model</h2>
-      <label className="admin-field">
-        <span>Model id (shared by every endpoint)</span>
-        <input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder="gpt-4o-mini, gemini-2.5-flash, llama-3.3-70b…"
-          maxLength={200}
-          list="admin-model-suggestions"
-        />
-        <datalist id="admin-model-suggestions">
-          {MODEL_SUGGESTIONS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      </label>
-      {dirty && <p className="admin-muted">Unsaved model change — save before testing.</p>}
+      {!hasModelList && (
+        <>
+          <h2>Legacy model</h2>
+          <label className="admin-field">
+            <span>Model id (fallback, used only while the Models list is empty)</span>
+            <input
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="gpt-4o-mini, gemini-2.5-flash, llama-3.3-70b…"
+              maxLength={200}
+              list="admin-model-suggestions"
+            />
+            <datalist id="admin-model-suggestions">
+              {MODEL_SUGGESTIONS.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          </label>
+          {dirty && <p className="admin-muted">Unsaved model change — save before testing.</p>}
+        </>
+      )}
       <label className="admin-field">
         <span>System prompt</span>
         <textarea rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} />
@@ -320,8 +327,9 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
       <div className="admin-test">
         <h3>Test the model</h3>
         <p className="admin-muted">
-          Sends one real request through the saved model id and the first usable key — the same path the
-          editor assistant takes. Leave the prompt blank for a smoke test.
+          {hasModelList
+            ? 'Sends one real request through every enabled model and each usable key, the same routes the editor assistant takes. Leave the prompt blank for a smoke test.'
+            : 'Sends one real request through the saved model id and the first usable key, the same path the editor assistant takes. Leave the prompt blank for a smoke test.'}
         </p>
         <div className="admin-row">
           <input
@@ -335,7 +343,7 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
             type="button"
             className="admin-btn admin-btn--primary"
             onClick={testModel}
-            disabled={busy || testing || dirty || !config.settings.model.trim()}
+            disabled={busy || testing || dirty || (!hasModelList && !config.settings.model.trim())}
             title={dirty ? 'Save the model id first' : undefined}
           >
             {testing ? 'Testing…' : 'Test model'}
@@ -373,6 +381,238 @@ function TestResultView({ result }: { result: KeyTestResult }) {
         </ul>
       )}
     </div>
+  );
+}
+
+// ── models ─────────────────────────────────────────────────────────────────
+
+const ENDPOINT_ANY = '';
+
+function ModelsCard({ config, busy, run }: { config: AdminConfig; busy: boolean; run: Run }) {
+  return (
+    <section className="admin-card">
+      <h2>Models</h2>
+      <p className="admin-muted">
+        The assistant rotates over every enabled model and key pair the endpoints allow. A model set to any
+        endpoint is offered on all of them. Vision lets a model read attached images; without one, the image
+        button is off. Reasoning asks the model to think before answering, and the thinking appears in chat as a
+        collapsible block.
+      </p>
+      {config.models.length === 0 && (
+        <p className="admin-muted">
+          No models yet. {config.legacy_model.model_id
+            ? `The legacy model id in Settings (${config.legacy_model.model_id}) is used until one is added.`
+            : 'Add one below, or set a model id in Settings.'}
+        </p>
+      )}
+      {config.models.length > 0 && (
+        <table className="admin-keys">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Endpoint</th>
+              <th>Vision</th>
+              <th>Reasoning</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {config.models.map((model) => (
+              <ModelRow key={model.id} model={model} endpoints={config.endpoints} busy={busy} run={run} />
+            ))}
+          </tbody>
+        </table>
+      )}
+      <AddModelForm endpoints={config.endpoints} busy={busy} run={run} />
+    </section>
+  );
+}
+
+function ModelRow({
+  model,
+  endpoints,
+  busy,
+  run,
+}: {
+  model: AdminModel;
+  endpoints: AdminEndpoint[];
+  busy: boolean;
+  run: Run;
+}) {
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<KeyTestResult | null>(null);
+  const endpoint = model.endpoint_id === null ? null : endpoints.find((e) => e.id === model.endpoint_id) ?? null;
+  const endpointOff = endpoint !== null && !endpoint.enabled;
+
+  const test = async () => {
+    setTesting(true);
+    setResult(null);
+    try {
+      setResult(await adminApi.testModelRow(model.id));
+    } catch (err) {
+      setResult({ ok: false, status: 0, detail: errorText(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <>
+      <tr className={model.enabled ? undefined : 'admin-endpoint--off'}>
+        <td className="admin-mono">{model.model_id}</td>
+        <td>
+          <select
+            value={model.endpoint_id === null ? ENDPOINT_ANY : String(model.endpoint_id)}
+            disabled={busy}
+            onChange={(e) =>
+              run(() =>
+                adminApi.patchModel(model.id, {
+                  endpoint_id: e.target.value === ENDPOINT_ANY ? null : Number(e.target.value),
+                }),
+              )
+            }
+            aria-label={`Endpoint for ${model.model_id}`}
+          >
+            <option value={ENDPOINT_ANY}>Any endpoint</option>
+            {endpoints.map((ep) => (
+              <option key={ep.id} value={String(ep.id)}>
+                {ep.name}
+                {ep.enabled ? '' : ' (off)'}
+              </option>
+            ))}
+          </select>
+        </td>
+        <td>
+          <input
+            type="checkbox"
+            checked={model.vision}
+            disabled={busy}
+            aria-label={`Vision for ${model.model_id}`}
+            onChange={(e) => run(() => adminApi.patchModel(model.id, { vision: e.target.checked }))}
+          />
+        </td>
+        <td>
+          <input
+            type="checkbox"
+            checked={model.reasoning}
+            disabled={busy}
+            aria-label={`Reasoning for ${model.model_id}`}
+            onChange={(e) => run(() => adminApi.patchModel(model.id, { reasoning: e.target.checked }))}
+          />
+        </td>
+        <td>
+          <label className="admin-toggle">
+            <input
+              type="checkbox"
+              checked={model.enabled}
+              disabled={busy}
+              onChange={(e) => run(() => adminApi.patchModel(model.id, { enabled: e.target.checked }))}
+            />
+            {model.enabled ? (endpointOff ? 'endpoint off' : 'enabled') : 'disabled'}
+          </label>
+        </td>
+        <td className="admin-row admin-row--end">
+          <button type="button" className="admin-btn" disabled={busy || testing} onClick={test}>
+            {testing ? 'Testing…' : 'Test'}
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`Remove model "${model.model_id}"?`)) {
+                void run(() => adminApi.deleteModel(model.id), 'Model removed.');
+              }
+            }}
+          >
+            Remove
+          </button>
+        </td>
+      </tr>
+      {result && (
+        <tr>
+          <td colSpan={6}>
+            <TestResultView result={result} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function AddModelForm({
+  endpoints,
+  busy,
+  run,
+}: {
+  endpoints: AdminEndpoint[];
+  busy: boolean;
+  run: Run;
+}) {
+  const [modelId, setModelId] = useState('');
+  const [endpoint, setEndpoint] = useState(ENDPOINT_ANY);
+  const [vision, setVision] = useState(false);
+  const [reasoning, setReasoning] = useState(false);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const next = await adminApi.createModel({
+        model_id: modelId.trim(),
+        endpoint_id: endpoint === ENDPOINT_ANY ? null : Number(endpoint),
+        vision,
+        reasoning,
+        enabled: true,
+      });
+      setModelId('');
+      setVision(false);
+      setReasoning(false);
+      return next;
+    }, 'Model added.');
+  };
+
+  return (
+    <form className="admin-add-endpoint" onSubmit={submit}>
+      <h3>Add model</h3>
+      <div className="admin-row">
+        <input
+          placeholder="Model id, e.g. gpt-4o-mini"
+          value={modelId}
+          onChange={(e) => setModelId(e.target.value)}
+          required
+          maxLength={200}
+          className="admin-grow"
+          list="admin-model-options"
+        />
+        <datalist id="admin-model-options">
+          {MODEL_SUGGESTIONS.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+        <select value={endpoint} onChange={(e) => setEndpoint(e.target.value)} aria-label="Endpoint for the new model">
+          <option value={ENDPOINT_ANY}>Any endpoint</option>
+          {endpoints.map((ep) => (
+            <option key={ep.id} value={String(ep.id)}>
+              {ep.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="admin-row">
+        <label className="admin-toggle">
+          <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />
+          vision (accepts images)
+        </label>
+        <label className="admin-toggle">
+          <input type="checkbox" checked={reasoning} onChange={(e) => setReasoning(e.target.checked)} />
+          reasoning (sends reasoning_effort: high)
+        </label>
+        <button type="submit" className="admin-btn" disabled={busy || !modelId.trim()}>
+          Add model
+        </button>
+      </div>
+    </form>
   );
 }
 

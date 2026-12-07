@@ -20,6 +20,7 @@ import { BOARD_KIND_LABELS, isKnownBoardKind, type BoardKind } from '../../types
 import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
+import { assistantSkill } from '../../lib/aiApi';
 
 /** Canvas offset of a part's pins from its stored x/y (matches the canvas). */
 const PART_PIN_OFFSET = 6;
@@ -441,6 +442,22 @@ function writeSerial(args: Record<string, unknown>): ToolOutcome {
   return ok({ wrote: payload.length, text: payload.slice(0, 120) });
 }
 
+// ── component skill ───────────────────────────────────────────────────────
+
+/**
+ * The component reference, fetched from the server. The server opens the other
+ * tools only after this call succeeds, so a failure is reported as an error and
+ * the model can try again.
+ */
+async function readComponentSkill(): Promise<ToolOutcome> {
+  try {
+    const content = await assistantSkill();
+    return ok({ loaded: true, chars: content.length, content });
+  } catch (err) {
+    return fail(err instanceof Error ? `Could not load the component reference: ${err.message}` : 'Could not load the component reference.');
+  }
+}
+
 // ── dispatch ───────────────────────────────────────────────────────────────
 
 /** Run one tool call. Never throws: failures come back as `ok: false`. */
@@ -459,6 +476,8 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
 
   try {
     switch (name) {
+      case 'read_component_skill':
+        return await readComponentSkill();
       case 'read_file':
         return readProjectFile(String(args.path ?? ''));
       case 'write_file':

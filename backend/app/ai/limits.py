@@ -13,5 +13,11 @@ MAX_MESSAGE_CHARS = 60_000
 # against a malformed client, not the normal ceiling.
 MAX_TOTAL_CHARS = 2_000_000
 MAX_CONTEXT_CHARS = 120_000
-MAX_BODY_BYTES = 8_000_000
+# Whole request body, images included. Four images at MAX_IMAGE_CHARS each
+# fit with room for the text.
+MAX_BODY_BYTES = 24_000_000
 MAX_TOOL_CALLS_PER_TURN = 16
+# Images ride as base64 data URLs. The browser shrinks them before sending
+# (longest side 1568 px, JPEG), so this cap is a backstop for a malformed client.
+MAX_IMAGES_PER_REQUEST = 4
+MAX_IMAGE_CHARS = 5_500_000

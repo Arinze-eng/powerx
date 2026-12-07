@@ -1,4 +1,9 @@
-"""Assistant completion service: key rotation, retries, and error mapping."""
+"""Assistant completion service: route rotation, retries, and error mapping.
+
+A route is a (model, key) pair. All routes share one round-robin pool, so a
+model added in the admin joins the same rotation as the keys. A 429 or a dead
+key cools that one pair.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,7 @@ import httpx
 
 from app.ai import client as client_mod
 from app.ai.pool import KeyPool
-from app.ai.store import AIStore, load_fernet
+from app.ai.store import AIStore, Route, load_fernet
 
 MAX_ATTEMPTS = 4
 
@@ -19,12 +24,18 @@ logger = logging.getLogger(__name__)
 
 
 class AIUnavailable(Exception):
-    """No usable model right now. `retry_after` is seconds, or None if it is a config gap."""
+    """No usable model right now. `retry_after` is seconds, or None if it is a config gap.
 
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
+    `status` is the HTTP status the route should answer with: 503 for a gap in
+    the config or a cooling pool, 422 when the request asks for something no
+    enabled model can do (images on a text-only set).
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None, status: int = 503) -> None:
         super().__init__(message)
         self.message = message
         self.retry_after = retry_after
+        self.status = status
 
 
 class AIUpstreamRejected(Exception):
@@ -34,48 +45,79 @@ class AIUpstreamRejected(Exception):
         self.detail = detail
 
 
+def has_images(messages: list[dict[str, Any]]) -> bool:
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in content):
+            return True
+    return False
+
+
 class AIService:
     def __init__(self, store: AIStore, pool: KeyPool | None = None, http: httpx.AsyncClient | None = None) -> None:
         self.store = store
         self.pool = pool or KeyPool()
         self.http = http
 
+    def routes(self) -> list[Route]:
+        return self.store.active_routes()
+
+    def check_routes(self, *, needs_vision: bool) -> list[Route]:
+        """Routes that can serve this request, or AIUnavailable with the reason."""
+        if not self.store.effective_models():
+            raise AIUnavailable("The assistant has no model configured yet.")
+        candidates = self.routes()
+        if not candidates:
+            raise AIUnavailable("The assistant has no API keys configured yet.")
+        if needs_vision:
+            candidates = [r for r in candidates if r.vision]
+            if not candidates:
+                raise AIUnavailable(
+                    "Images need a vision-capable model, and none is enabled. "
+                    "Ask the admin to flag one as vision-capable, or remove the image.",
+                    status=422,
+                )
+        return candidates
+
     async def complete(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
     ) -> dict[str, Any]:
-        settings = self.store.get_settings()
-        model = str(settings.get("model") or "").strip()
-        if not model:
-            raise AIUnavailable("The assistant has no model configured yet.")
-        candidates = self.store.active_keys()
-        if not candidates:
-            raise AIUnavailable("The assistant has no API keys configured yet.")
+        """One completion through the rotation. Reasoning-flagged routes get reasoning_effort=high."""
+        needs_vision = has_images(messages)
+        candidates = self.check_routes(needs_vision=needs_vision)
 
-        tried: set[int] = set()
+        tried: set[Any] = set()
         for _ in range(min(MAX_ATTEMPTS, len(candidates))):
-            ref = self.pool.pick(candidates, exclude=tried)
-            if ref is None:
+            route = self.pool.pick(candidates, exclude=tried)
+            if route is None:
                 break
-            tried.add(ref.key_id)
+            tried.add(route.key_id)
+            ref = route.key
             try:
                 data = await client_mod.chat_completion(
-                    ref, model, messages, tools, http=self.http
+                    ref,
+                    route.model_id,
+                    messages,
+                    tools,
+                    http=self.http,
+                    reasoning=route.reasoning,
                 )
             except client_mod.UpstreamRequestError as exc:
                 raise AIUpstreamRejected(exc.status, exc.detail) from exc
             except client_mod.UpstreamError as exc:
-                self.pool.cooldown(ref.key_id, exc.cooldown_s, exc.reason)
+                self.pool.cooldown(route.key_id, exc.cooldown_s, exc.reason)
                 # Log the key label and endpoint, never the secret.
                 logger.warning(
-                    "ai key %s (%s) cooling %.0fs: %s", ref.label or ref.last4, ref.endpoint_name, exc.cooldown_s, exc.reason,
+                    "ai route %s on key %s (%s) cooling %.0fs: %s",
+                    route.model_id, ref.label or ref.last4, ref.endpoint_name, exc.cooldown_s, exc.reason,
                 )
                 continue
-            self.pool.report_ok(ref.key_id)
+            self.pool.report_ok(route.key_id)
             return data
 
-        # Every key failed for this request or is cooling down.
+        # Every route failed for this request or is cooling down.
         wait = self.pool.soonest_available_in(candidates)
         raise AIUnavailable(
             "The assistant could not reach the model. Try again shortly.",

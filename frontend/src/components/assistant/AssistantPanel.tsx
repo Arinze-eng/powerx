@@ -4,37 +4,60 @@
  * here against the live editor, and their results go back as `tool` messages
  * until the model stops asking for tools.
  *
- * Act mode lets the model change the project and drive the simulator.
+ * Act mode lets the model change the project and drive the simulator. It reads
+ * the component reference first (read_component_skill); the server offers no
+ * other tool until that read succeeds.
  * Suggest mode is text only; `File:` code blocks get an Apply button.
+ * Both modes accept attached images when an enabled model can read them.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   ApiError,
+  assistantCapabilities,
   assistantComplete,
   type AssistantMode,
   type ChatMessage,
+  type ContentPart,
 } from '../../lib/aiApi';
 import { buildProjectContext } from './assistantContext';
 import { applyProjectFile, executeAssistantTool } from './assistantTools';
+import {
+  IMAGE_BUDGET_CHARS,
+  MAX_IMAGES_PER_REQUEST,
+  contentChars,
+  imageChars,
+  imageCount,
+  imageToDataUrl,
+  joinContent,
+  messageText,
+} from './assistantContent';
 import './AssistantPanel.css';
 
 /**
  * Upper bound on model round-trips for one user message.
  *
  * Raised to 700 so a single instruction can carry a long build-then-debug
- * session (draw, compile, read the errors, patch, recompile, simulate, answer
- * a serial prompt…) without the user having to re-send. The loop still exits
- * as soon as the model stops asking for tools, and the Stop button aborts at
- * any point, so a high ceiling costs nothing on an ordinary turn.
+ * session (place parts, compile, read the errors, patch, recompile, simulate,
+ * answer a serial prompt…) without the user having to re-send. The loop still
+ * exits as soon as the model stops asking for tools, and the Stop button aborts
+ * at any point, so a high ceiling costs nothing on an ordinary turn.
  */
 const MAX_ROUNDS = 700;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 type UiItem =
-  | { id: number; kind: 'user'; text: string }
-  | { id: number; kind: 'assistant'; text: string }
+  | { id: number; kind: 'user'; text: string; images: string[] }
+  | { id: number; kind: 'assistant'; text: string; reasoning: string }
   | { id: number; kind: 'tool'; name: string; ok: boolean; summary: string }
   | { id: number; kind: 'error'; text: string }
   | { id: number; kind: 'notice'; text: string };
@@ -85,20 +108,29 @@ const TRIM_MAX_CHARS = 600_000;
  * into the middle of a tool exchange.
  *
  * A turn starts at a `user` message. We walk back from the newest message
- * until either cap would be exceeded, then cut at the nearest user boundary,
- * so every `tool` message keeps the `assistant` message that requested it.
- * The last message is always kept: it is what the model is answering.
+ * until a cap would be exceeded (messages, text, image count, image size), then
+ * cut at the nearest user boundary, so every `tool` message keeps the
+ * `assistant` message that requested it. The last message is always kept: it
+ * is what the model is answering.
  */
 function trimHistory(history: ChatMessage[]): ChatMessage[] {
   if (history.length === 0) return history;
   let chars = 0;
+  let images = 0;
+  let imageSize = 0;
   let start = history.length;
   for (let i = history.length - 1; i >= 0; i--) {
     const m = history[i];
-    const cost = (m.content?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+    const cost = contentChars(m.content) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+    const imgs = imageCount(m.content);
+    const size = imageChars(m.content);
     const tooMany = start - i >= TRIM_MAX_MESSAGES;
-    if (i + 1 < history.length && (tooMany || chars + cost > TRIM_MAX_CHARS)) break;
+    const overText = chars + cost > TRIM_MAX_CHARS;
+    const overImages = images + imgs > MAX_IMAGES_PER_REQUEST || imageSize + size > IMAGE_BUDGET_CHARS;
+    if (i + 1 < history.length && (tooMany || overText || overImages)) break;
     chars += cost;
+    images += imgs;
+    imageSize += size;
     start = i;
   }
   // Walk forward to the first user message so a tool exchange is never split.
@@ -118,9 +150,9 @@ function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] 
   for (const m of history) {
     if (m.role === 'tool') {
       const name = names.get(m.tool_call_id ?? '') ?? 'tool';
-      out.push({ role: 'user', content: `Tool result (${name}): ${m.content ?? ''}` });
+      out.push({ role: 'user', content: `Tool result (${name}): ${messageText(m.content)}` });
     } else if (m.role === 'assistant') {
-      const content = m.content ?? '';
+      const content = messageText(m.content);
       if (content) out.push({ role: 'assistant', content });
     } else {
       out.push(m);
@@ -131,7 +163,7 @@ function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] 
   for (const m of out) {
     const prev = merged[merged.length - 1];
     if (prev && prev.role === 'user' && m.role === 'user') {
-      prev.content = `${prev.content ?? ''}\n\n${m.content ?? ''}`;
+      prev.content = joinContent(prev.content, m.content);
     } else {
       merged.push({ ...m });
     }
@@ -173,16 +205,22 @@ function errorMessage(err: unknown): string {
   return 'Something went wrong.';
 }
 
+/** Longer strings (a whole file, the component reference) are not shown in the tool row. */
+const SUMMARY_STRING_MAX = 200;
+
 function summarize(data: Record<string, unknown>): string {
   if (typeof data.error === 'string') return data.error;
   const parts: string[] = [];
   for (const [k, v] of Object.entries(data)) {
+    if (typeof v === 'string' && v.length > SUMMARY_STRING_MAX) continue;
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
       parts.push(`${k}: ${String(v)}`);
     }
   }
   return parts.slice(0, 4).join(', ') || 'done';
 }
+
+const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/gif';
 
 export function AssistantPanel() {
   const [open, setOpen] = useState(false);
@@ -191,11 +229,17 @@ export function AssistantPanel() {
   const [items, setItems] = useState<UiItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState<Record<string, string>>({});
+  /** Whether an enabled model can read images. null while the answer is pending. */
+  const [vision, setVision] = useState<boolean | null>(null);
+  /** Images attached to the message being composed, as JPEG data URLs. */
+  const [pending, setPending] = useState<string[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
 
   const history = useRef<ChatMessage[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const nextId = useRef(1);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const push = useCallback((item: DistributiveOmit<UiItem, 'id'>) => {
     const id = nextId.current++;
@@ -211,12 +255,30 @@ export function AssistantPanel() {
   // Abort any in-flight request when the panel unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // Ask the server whether images can be sent. Checked each time the drawer opens.
+  useEffect(() => {
+    if (!open) return;
+    const ctrl = new AbortController();
+    assistantCapabilities(ctrl.signal)
+      .then((c) => setVision(c.vision))
+      .catch(() => {
+        if (!ctrl.signal.aborted) setVision(false);
+      });
+    return () => ctrl.abort();
+  }, [open]);
+
   const runTurn = useCallback(
-    async (text: string) => {
+    async (text: string, images: string[]) => {
       const turnMode = mode;
       const snapshot = history.current.length;
-      history.current.push({ role: 'user', content: text });
-      push({ kind: 'user', text });
+      const content: ChatMessage['content'] = images.length
+        ? [
+            ...(text ? [{ type: 'text' as const, text }] : []),
+            ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+          ] satisfies ContentPart[]
+        : text;
+      history.current.push({ role: 'user', content });
+      push({ kind: 'user', text, images });
       setBusy(true);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -230,13 +292,16 @@ export function AssistantPanel() {
             ctrl.signal,
           );
           const msg = reply.message;
+          const reasoning = msg.reasoning ?? '';
           const calls = turnMode === 'suggest' ? [] : msg.tool_calls ?? [];
           history.current.push({
             role: 'assistant',
             content: msg.content ?? null,
             ...(calls.length ? { tool_calls: calls } : {}),
           });
-          if (msg.content && msg.content.trim()) push({ kind: 'assistant', text: msg.content });
+          // The reasoning is shown to the user but never sent back in the history.
+          const text = msg.content ?? '';
+          if (text.trim() || reasoning.trim()) push({ kind: 'assistant', text, reasoning });
           if (!calls.length) break;
 
           for (const call of calls) {
@@ -268,10 +333,11 @@ export function AssistantPanel() {
         if (stopped) {
           push({ kind: 'notice', text: 'Stopped.' });
         } else {
-          // Nothing was answered: drop this user turn and give the text back.
+          // Nothing was answered: drop this user turn and give the text and images back.
           if (history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
             history.current.length = snapshot;
             setInput((cur) => (cur ? cur : text));
+            setPending((cur) => (cur.length ? cur : images));
             setItems((prev) => {
               // Remove the echoed user bubble for the failed turn.
               const idx = [...prev].reverse().findIndex((i) => i.kind === 'user');
@@ -292,17 +358,46 @@ export function AssistantPanel() {
 
   const send = useCallback(() => {
     const text = input.trim();
-    if (!text || busy) return;
+    if ((!text && pending.length === 0) || busy) return;
+    const images = pending;
     setInput('');
-    void runTurn(text);
-  }, [input, busy, runTurn]);
+    setPending([]);
+    setAttachError(null);
+    void runTurn(text, images);
+  }, [input, pending, busy, runTurn]);
 
   const clearChat = useCallback(() => {
     abortRef.current?.abort();
     history.current = [];
     setItems([]);
     setApplied({});
+    setPending([]);
+    setAttachError(null);
   }, []);
+
+  const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const room = MAX_IMAGES_PER_REQUEST - pending.length;
+    if (room <= 0) {
+      setAttachError(`Up to ${MAX_IMAGES_PER_REQUEST} images per message.`);
+      return;
+    }
+    setAttachError(files.length > room ? `Only ${room} more image${room === 1 ? '' : 's'} fit in one message.` : null);
+    try {
+      const urls: string[] = [];
+      for (const file of files.slice(0, room)) urls.push(await imageToDataUrl(file));
+      setPending((cur) => [...cur, ...urls].slice(0, MAX_IMAGES_PER_REQUEST));
+    } catch (err) {
+      setAttachError(errorMessage(err));
+    }
+  };
+
+  const removePending = (index: number) => {
+    setPending((cur) => cur.filter((_, i) => i !== index));
+    setAttachError(null);
+  };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -316,19 +411,40 @@ export function AssistantPanel() {
     setApplied((prev) => ({ ...prev, [key]: outcome.ok ? 'applied' : outcome.data.error ? String(outcome.data.error) : 'failed' }));
   };
 
+  const canAttach = vision === true && !busy && pending.length < MAX_IMAGES_PER_REQUEST;
+  const attachTitle =
+    vision === null
+      ? 'Checking image support…'
+      : vision
+        ? `Attach an image (up to ${MAX_IMAGES_PER_REQUEST})`
+        : 'Images need a model that can read them. Ask the admin to enable one.';
+
   const rendered = useMemo(
     () =>
       items.map((item) => {
         if (item.kind === 'user') {
           return (
             <div key={item.id} className="ai-msg ai-msg--user">
-              {item.text}
+              {item.images.length > 0 && (
+                <div className="ai-msg__images">
+                  {item.images.map((src, i) => (
+                    <img key={i} src={src} alt={`Attached image ${i + 1}`} />
+                  ))}
+                </div>
+              )}
+              {item.text && <span>{item.text}</span>}
             </div>
           );
         }
         if (item.kind === 'assistant') {
           return (
             <div key={item.id} className="ai-msg ai-msg--assistant">
+              {item.reasoning.trim() && (
+                <details className="ai-thinking">
+                  <summary>Thinking</summary>
+                  <div className="ai-thinking__body">{item.reasoning}</div>
+                </details>
+              )}
               {parseSegments(item.text).map((seg, i) =>
                 seg.kind === 'text' ? (
                   <div key={i} className="ai-text">
@@ -400,14 +516,6 @@ export function AssistantPanel() {
             <div className="ai-modes" role="group" aria-label="Mode for the next message">
               <button
                 type="button"
-                className={mode === 'draw' ? 'is-on' : ''}
-                onClick={() => setMode('draw')}
-                title="Draw the circuit on the canvas — parts and wires, no compile"
-              >
-                Draw
-              </button>
-              <button
-                type="button"
                 className={mode === 'act' ? 'is-on' : ''}
                 onClick={() => setMode('act')}
                 title="Tools can edit the project and run the simulator"
@@ -434,41 +542,83 @@ export function AssistantPanel() {
           <div className="ai-list" ref={listRef}>
             {items.length === 0 && (
               <div className="ai-empty">
-                {mode === 'draw'
-                  ? 'Draw mode: I place the parts and wires for the circuit you describe. No compile or simulation.'
-                  : mode === 'act'
-                    ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
-                    : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
+                {mode === 'act'
+                  ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
+                  : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
             {busy && <div className="ai-note">Working…</div>}
           </div>
 
-          <div className="ai-compose">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={onKeyDown}
-              placeholder={
-                mode === 'act'
-                  ? 'Ask me to change the project…'
-                  : mode === 'draw'
-                    ? 'Describe the circuit to draw…'
-                    : 'Ask a question…'
-              }
-              rows={2}
-              maxLength={4000}
-            />
-            {busy ? (
-              <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>
-                Stop
-              </button>
-            ) : (
-              <button type="button" className="ai-btn ai-btn--primary" onClick={send} disabled={!input.trim()}>
-                Send
-              </button>
+          <div className="ai-compose-wrap">
+            {(pending.length > 0 || attachError) && (
+              <div className="ai-pending">
+                {pending.map((src, i) => (
+                  <div key={i} className="ai-thumb">
+                    <img src={src} alt={`Image ${i + 1} to send`} />
+                    <button
+                      type="button"
+                      className="ai-thumb__remove"
+                      aria-label={`Remove image ${i + 1}`}
+                      onClick={() => removePending(i)}
+                      disabled={busy}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                {attachError && <div className="ai-note ai-note--error">{attachError}</div>}
+              </div>
             )}
+            <div className="ai-compose">
+              <input
+                ref={fileRef}
+                type="file"
+                accept={IMAGE_TYPES}
+                multiple
+                hidden
+                onChange={onFiles}
+                aria-hidden="true"
+                tabIndex={-1}
+              />
+              <button
+                type="button"
+                className="ai-btn ai-attach"
+                onClick={() => fileRef.current?.click()}
+                disabled={!canAttach}
+                title={attachTitle}
+                aria-label="Attach image"
+              >
+                Image
+              </button>
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                placeholder={
+                  mode === 'act'
+                    ? 'Ask me to change the project…'
+                    : 'Ask a question…'
+                }
+                rows={2}
+                maxLength={4000}
+              />
+              {busy ? (
+                <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ai-btn ai-btn--primary"
+                  onClick={send}
+                  disabled={!input.trim() && pending.length === 0}
+                >
+                  Send
+                </button>
+              )}
+            </div>
           </div>
         </section>
       )}

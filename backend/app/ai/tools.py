@@ -5,19 +5,17 @@ live editor (see frontend/src/components/assistant/assistantTools.ts) and sends
 the results back as `tool` messages. Keep this list and the frontend executor
 in sync: a tool name the executor does not know is reported back as an error.
 
-Two modes get a tool surface now:
+Only ``act`` gets a tool surface. Suggest is text only.
 
-- ``act``: read and write the project, place and wire parts, move them, then
-  build and drive the simulation.
-- ``draw``: the authoring tools plus compile/run controls, so a requested
-  circuit can be demonstrated in the simulator immediately after placement.
-
-Both are advertised server-side; which one a request sees is decided by
-``tools_for_mode``.
+Act is gated: until the chat has a successful ``read_component_skill`` result,
+the model is offered that one tool and nothing else, and any other tool call it
+emits anyway is dropped by the server (see ``skill_read`` and routes.py). The
+gate lives on the server so a prompt cannot talk the model around it.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -41,8 +39,8 @@ _STR = {"type": "string"}
 _NUM = {"type": "number"}
 _BOOL = {"type": "boolean"}
 
-# Tools that only touch the project (files, parts, wires). Shared by draw/act.
-_DRAW_TOOLS: list[dict[str, Any]] = [
+# Tools that only touch the project (files, parts, wires).
+_AUTHOR_TOOLS: list[dict[str, Any]] = [
     _fn(
         "read_file",
         "Read the full content of a project file.",
@@ -132,8 +130,9 @@ _DRAW_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "add_wire",
-        "Connect two part pins. Pin names are the part's pin names (e.g. 'anode', "
-        "'cathode', 'GND', 'D13', 'A0'). Wires route around other parts automatically.",
+        "Connect two part pins. Pin names are exact and case-sensitive, as listed in the "
+        "component skill (e.g. 'A' and 'C' on an LED, '13' and 'GND.1' on an Arduino Uno). "
+        "Wires route around other parts automatically.",
         {
             "from_component_id": _STR,
             "from_pin": _STR,
@@ -191,17 +190,54 @@ _SIM_TOOLS: list[dict[str, Any]] = [
     ),
 ]
 
-DRAW_TOOLS: list[dict[str, Any]] = _DRAW_TOOLS + _SIM_TOOLS
+SKILL_TOOL_NAME = "read_component_skill"
 
-ACT_TOOLS: list[dict[str, Any]] = _DRAW_TOOLS + _SIM_TOOLS
+SKILL_TOOL: dict[str, Any] = _fn(
+    SKILL_TOOL_NAME,
+    "Read the component skill: how every part in the catalogue is wired, its pins, "
+    "its properties, and how boards, wires, compile and the simulator work together. "
+    "Call this once at the start of a chat, before any other tool. Its result is "
+    "the reference for every other tool call.",
+    {},
+    [],
+)
+
+ACT_TOOLS: list[dict[str, Any]] = [SKILL_TOOL, *_AUTHOR_TOOLS, *_SIM_TOOLS]
 
 TOOL_NAMES: frozenset[str] = frozenset(t["function"]["name"] for t in ACT_TOOLS)
 
 
-def tools_for_mode(mode: str) -> list[dict[str, Any]] | None:
-    """Draw gets authoring only, act gets everything, suggest is text only."""
-    if mode == "act":
+def tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] | None:
+    """Suggest is text only. Act is the skill tool alone until the skill is read."""
+    if mode != "act":
+        return None
+    if skill_read:
         return ACT_TOOLS
-    if mode == "draw":
-        return DRAW_TOOLS
-    return None
+    return [SKILL_TOOL]
+
+
+def _is_success(content: Any) -> bool:
+    """A tool result counts as a read only if it is not an error payload."""
+    if not isinstance(content, str) or not content.strip():
+        return False
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return True
+    if isinstance(data, dict) and (data.get("ok") is False or "error" in data):
+        return False
+    return True
+
+
+def skill_read(messages: list[dict[str, Any]]) -> bool:
+    """True when this chat holds a successful read_component_skill call and result."""
+    pending: set[str] = set()
+    for m in messages:
+        if m.get("role") == "assistant":
+            for call in m.get("tool_calls") or []:
+                fn = call.get("function") or {}
+                if fn.get("name") == SKILL_TOOL_NAME and call.get("id"):
+                    pending.add(str(call["id"]))
+        elif m.get("role") == "tool" and m.get("tool_call_id") in pending and _is_success(m.get("content")):
+            return True
+    return False

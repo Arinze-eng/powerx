@@ -1,0 +1,909 @@
+POWERX COMPONENT SKILL
+
+Read this once per chat, before any other assistant tool. It is the reference for
+add_board, add_component, set_property, add_wire, compile, the simulator and serial.
+Pin names are exact and case-sensitive. Use the names listed here.
+
+HOW A BUILD GOES
+1. list_boards: see the supported board kinds (the ids below) and what is already placed.
+2. add_board {type, x, y}: place a board. It becomes the active board. The returned id
+   is the board's component id for every wire and board tool.
+3. list_parts {query}: find a part's id when unsure. add_component {type, x, y,
+   properties?} places it. The returned id is the part's component id.
+4. set_property {component_id, key, value}: change one property after placing.
+   Boolean values are true/false, numbers are numbers, select values must be one of
+   the listed options.
+5. add_wire {from_component_id, from_pin, to_component_id, to_pin}: connect two pins.
+   For a board, component id is the board id from add_board. Wires route around parts.
+6. write_file {path, content}: write the sketch for the ACTIVE board. The file name
+   depends on the board's language (see SKETCH FILES).
+7. compile: returns success and errors. Fix every error before starting.
+8. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
+
+COORDINATES
+- Canvas pixels, origin top-left, y grows downward. Boards are large (see sizes in the
+  board list), so place the board first, then parts around it. Keep parts apart by about
+  100 px. Use move_component or move_board to rearrange.
+- rotation is a property in degrees, and is rounded to the nearest 90 (0, 90, 180, 270).
+
+WIRING RULES
+- Use pin names exactly as listed for the part or board. Arduino digital pins are "2"
+  to "13", analog "A0" to "A5", power "5V", "3.3V", "VIN", ground "GND.1" and so on.
+- An LED needs a current-limiting resistor in series. Typical wiring: MCU pin to resistor,
+  resistor to LED anode, LED cathode to GND.
+- A pushbutton is a two-terminal switch: one side to the pin, the other to GND, with
+  INPUT_PULLUP in the sketch (or a pull-down resistor).
+- Board ground pins are shared. Connect every part's ground to a GND pin of the same board.
+- Pins that are not on the list do not exist. A pin that fails add_wire lists the real
+  pins in its error. Use that list.
+
+BREADBOARDS
+- breadboard: 830 holes. Rails tp.1 to tp.50, tn.1 to tn.50, bp.1 to bp.50 and
+  bn.1 to bn.50. Columns 1 to 63 in rows a to e (suffix t) and rows f to j (suffix b).
+- breadboard-mini: 170 holes. Columns 1 to 17, rows a to e (t) and f to j (b). No rails.
+- On a standard breadboard the five holes in one column half (1t.a to 1t.e) are one strip.
+
+SKETCH FILES (write_file path, for the active board)
+- Arduino, ESP32, STM32 in C++ (the default): sketch.ino.
+- MicroPython boards: main.py.
+- ESP-IDF boards: main.c.
+- Raspberry Pi (Linux, Python): script.py.
+- list_boards returns each board's language field. Match it.
+
+SIMULATOR AND SERIAL
+- control_button {component_id, action: press|release} works on a mounted pushbutton
+  while the simulation runs.
+- read_serial returns the latest output of the board's serial monitor.
+- write_serial types into the serial input. It needs a running simulation.
+- A compile error is a fact to report, not a success. Do not claim the circuit works
+  until compile succeeded and read_serial shows the expected output.
+
+BOARD KINDS
+Use the id in the brackets as add_board.type. Pins are in the order the editor reports them.
+
+- arduino-uno | Arduino Uno, 274x202 px
+  pins: A5.2, A4.2, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5
+- arduino-nano | Arduino Nano, 170x67 px
+  pins: 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, GND.2, RESET.2, 0, 1, 13, 3.3V, AREF, A0, A1, A2, A3, A4, A5, A6, A7, 5V, RESET, GND.1, VIN, 12.2, 5V.2, 13.2, 11.2, RESET.3, GND.3
+- arduino-mega | Arduino Mega 2560, 388x192 px
+  pins: SCL, SDA, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 14, 15, 16, 17, 18, 19, 20, 21, 5V.1, 5V.2, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, GND.4, GND.5, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15
+- raspberry-pi-pico | Raspberry Pi Pico, 105x264 px
+  pins: GP0, GP1, GND.1, GP2, GP3, GP4, GP5, GND.2, GP6, GP7, GP8, GP9, GND.3, GP10, GP11, GP12, GP13, GND.4, GP14, GP15, GP16, GP17, GND.5, GP18, GP19, GP20, GP21, GND.6, GP22, RUN, GP26, A0, GP27, A1, GND.7, GP28, A2, ADC_VREF, 3V3, 3V3_EN, GND.8, VSYS, VBUS, GP25
+- pi-pico-w | Raspberry Pi Pico W, 105x264 px
+  pins: GP0, GP1, GND.1, GP2, GP3, GP4, GP5, GND.2, GP6, GP7, GP8, GP9, GND.3, GP10, GP11, GP12, GP13, GND.4, GP14, GP15, GP16, GP17, GND.5, GP18, GP19, GP20, GP21, GND.6, GP22, RUN, GP26, A0, GP27, A1, GND.7, GP28, A2, ADC_VREF, 3V3, 3V3_EN, GND.8, VSYS, VBUS, GP25
+- raspberry-pi-zero | Raspberry Pi Zero, 250x121 px
+  Linux board with no GPIO pins in the editor: nothing to wire. Place it only when the user asks for this board.
+- raspberry-pi-1 | Raspberry Pi 1B+, 330x216 px
+  Linux board with no GPIO pins in the editor: nothing to wire. Place it only when the user asks for this board.
+- raspberry-pi-2 | Raspberry Pi 2B, 330x216 px
+  Linux board with no GPIO pins in the editor: nothing to wire. Place it only when the user asks for this board.
+- raspberry-pi-3 | Raspberry Pi 3B, 320x205 px
+  pins: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
+- raspberry-pi-4 | Raspberry Pi 4B, 330x215 px
+  pins: 3V3, 5V, GPIO2, 5V, GPIO3, GND, GPIO4, GPIO14, GND, GPIO15, GPIO17, GPIO18, GPIO27, GND, GPIO22, GPIO23, 3V3, GPIO24, GPIO10, GND, GPIO9, GPIO25, GPIO11, GPIO8, GND, GPIO7, ID_SD, ID_SC, GPIO5, GND, GPIO6, GPIO12, GPIO13, GND, GPIO19, GPIO16, GPIO26, GPIO20, GND, GPIO21
+- raspberry-pi-5 | Raspberry Pi 5, 330x219 px
+  pins: 3V3, 5V, GPIO2, 5V, GPIO3, GND, GPIO4, GPIO14, GND, GPIO15, GPIO17, GPIO18, GPIO27, GND, GPIO22, GPIO23, 3V3, GPIO24, GPIO10, GND, GPIO9, GPIO25, GPIO11, GPIO8, GND, GPIO7, ID_SD, ID_SC, GPIO5, GND, GPIO6, GPIO12, GPIO13, GND, GPIO19, GPIO16, GPIO26, GPIO20, GND, GPIO21
+- esp32 | ESP32 DevKit V1, 141x265 px
+  pins: EN, VP, VN, 34, 35, 32, 33, 25, 26, 27, 14, 12, 13, GND, VIN, 3V3, GND2, 15, 2, 4, RX2, 16, TX2, 17, 5, 18, 19, 21, RX0, TX0, 22, 23
+- esp32-devkit-c-v4 | ESP32 DevKit C V4, 140x283 px
+  pins: 3V3, EN, VP, VN, 34, 35, 32, 33, 25, 26, 27, 14, 12, GND.1, 13, D2, D3, CMD, 5V, GND.2, 23, 22, TX, RX, 21, GND.3, 19, 18, 5, 17, 16, 4, 0, 2, 15, D1, D0, CLK
+- esp32-cam | ESP32-CAM, 136x202 px
+  pins: 5V.1, GND.1, 12, 13, 15, 14, 2, 4, 3V3, 16, 0, GND.2, VCC, RX, TX, GND.3
+- wemos-lolin32-lite | Wemos Lolin32 Lite, 128x250 px
+  pins: VP, VN, EN, GPIO34, GPIO35, GPIO32, GPIO33, GPIO25, GPIO26, GPIO27, GPIO14, GPIO12, GND, GPIO13, GPIO15, GPIO2, GPIO0, GPIO4, GPIO16, GPIO17, GPIO5, GPIO18, GPIO23, GPIO19, GPIO22, 3V
+- esp32-s3 | ESP32-S3 DevKit, 128x350 px
+  pins: 3V3.1, 3V3.2, RST, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, 46, 9, 10, 11, 12, 13, 14, 5V, GND.1, GND.2, TX, RX, 1, 2, 42, 41, 40, 39, 38, 37, 36, 35, 0, 45, 48, 47, 21, 20, 19, GND.3, GND.4
+- xiao-esp32-s3 | XIAO ESP32-S3, 91x117 px
+  pins: D0, D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, 3V3, GND, 5V, MTMS, MTDI, MTCK, MTDO
+- arduino-nano-esp32 | Arduino Nano ESP32, 217x90 px
+  pins: D12, D11, D10, D9, D8, D7, D6, D5, D4, D3, D2, GND.1, RST, RX0, TX1, D13, 3V3, B0, A0, A1, A2, A3, A4, A5, A6, A7, VBUS, B1, GND.2, VIN
+- esp32-c3 | ESP32-C3 DevKit, 127x215 px
+  pins: GND.1, 3V3.1, 3V3.2, 2, 3, GND.2, RST, GND.3, 0, 1, 10, GND.4, 5V.1, 5V.2, GND.5, GND.6, 19, 18, GND.7, 4, 5, 6, 7, GND.8, 8, 9, GND.9, RX, TX, GND.10
+- xiao-esp32-c3 | XIAO ESP32-C3, 91x117 px
+  pins: D0, D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, 3V3, GND, 5V
+- aitewinrobot-esp32c3-supermini | ESP32-C3 SuperMini, 90x123 px
+  pins: 5, 6, 7, 8, 9, 10, RX, TX, 5V, GND, 3V3, 4, 3, 2, 1, 0
+- stm32-bluepill | STM32 Blue Pill, 114x271 px
+  pins: PB12, PB13, PB14, PB15, PA8, PA9, PA10, PA11, PA12, PA15, PB3, PB4, PB5, PB6, PB7, PB8, PB9, 5V, GND, 3V3, GND, GND, 3V3, NRST, PB11, PB10, PB1, PB0, PA7, PA6, PA5, PA4, PA3, PA2, PA1, PA0, PC15, PC14, PC13, VBAT
+- stm32-blackpill | STM32 Black Pill, 103x266 px
+  pins: VBAT, PC13, PC14, PC15, NRST, PA0, PA1, PA2, PA3, PA4, PA5, PA6, PA7, PB0, PB1, PB2, PB10, 3V3, GND, 5V, 3V3, GND, 5V, PB9, PB8, PB7, PB6, PB5, PB4, PB3, PA15, PA12, PA11, PA10, PA9, PA8, PB15, PB14, PB13, PB12
+- stm32-bluepill-f103cb | STM32 Blue Pill (F103CB), 114x271 px
+  pins: PB12, PB13, PB14, PB15, PA8, PA9, PA10, PA11, PA12, PA15, PB3, PB4, PB5, PB6, PB7, PB8, PB9, 5V, GND, 3V3, GND, GND, 3V3, NRST, PB11, PB10, PB1, PB0, PA7, PA6, PA5, PA4, PA3, PA2, PA1, PA0, PC15, PC14, PC13, VBAT
+- stm32-blackpill-f401 | STM32 Black Pill (F401), 103x266 px
+  pins: VBAT, PC13, PC14, PC15, NRST, PA0, PA1, PA2, PA3, PA4, PA5, PA6, PA7, PB0, PB1, PB2, PB10, 3V3, GND, 5V, 3V3, GND, 5V, PB9, PB8, PB7, PB6, PB5, PB4, PB3, PA15, PA12, PA11, PA10, PA9, PA8, PB15, PB14, PB13, PB12
+- stm32-f4-discovery | STM32F4 Discovery, 158x235 px
+  pins: 3V3, GND, PA0, PA1, PA2, PA3, PA4, PA5, PA6, PA7, PB0, PB1, PB2, PE0, PE1, 5V, GND, PD12, PD13, PD14, PD15, PC0, PC1, PC2, PC3, PB6, PB7, PB8, PB9, PE2
+- stm32-olimex-h405 | Olimex STM32-H405, 158x196 px
+  pins: 3V3, GND, PA0, PA1, PA2, PA3, PB6, PB7, PB8, PB9, PC0, PC1, 5V, GND, PC12, PC10, PC11, PA4, PA5, PA6, PA7, PB0, PB1, PB10
+- stm32-netduino-plus2 | Netduino Plus 2, 158x196 px
+  pins: 3V3, GND, PA0, PA1, PA2, PA3, PA4, PA5, PB6, PB7, PB8, PB9, 5V, GND, PA10, PB11, PC0, PC1, PC2, PC3, PA6, PA7, PB0, PB1
+- stm32-netduino2 | Netduino 2, 158x196 px
+  pins: 3V3, GND, PA0, PA1, PA2, PA3, PA4, PA5, PB6, PB7, PB8, PB9, 5V, GND, PA10, PB11, PC0, PC1, PC2, PC3, PA6, PA7, PB0, PB1
+- attiny85 | ATtiny85, 160x132 px
+  pins: VCC, PB2, PB1, PB0, PB5, PB3, PB4, GND
+
+PARTS (158)
+Format: id | name | category, then the description, pins and properties. Use the id as add_component.type. Pins are the names to pass to add_wire.
+
+- arduino-mega | Arduino Mega | boards
+  pins: SCL, SDA, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 14, 15, 16, 17, 18, 19, 20, 21, 5V.1, 5V.2, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, GND.4, GND.5, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15
+  properties:
+    - led13 (string, default false)
+    - ledRX (string, default false)
+    - ledTX (string, default false)
+    - ledPower (string, default false)
+    - resetPressed (string, default false)
+- arduino-nano | Arduino Nano | boards
+  pins: 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, GND.2, RESET.2, 0, 1, 13, 3.3V, AREF, A0, A1, A2, A3, A4, A5, A6, A7, 5V, RESET, GND.1, VIN, 12.2, 5V.2, 13.2, 11.2, RESET.3, GND.3
+  properties:
+    - led13 (string, default false)
+    - ledRX (string, default false)
+    - ledTX (string, default false)
+    - ledPower (string, default false)
+    - resetPressed (string, default false)
+- arduino-uno | Arduino Uno | boards
+  pins: A5.2, A4.2, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5
+  properties:
+    - led13 (string, default false)
+    - ledRX (string, default false)
+    - ledTX (string, default false)
+    - ledPower (string, default false)
+    - resetPressed (string, default false)
+- esp32-devkit-v1 | ESP32 Devkit V1 | boards
+  pins: VIN, GND.2, D13, D12, D14, D27, D26, D25, D33, D32, D35, D34, VN, VP, EN, 3V3, GND.1, D15, D2, D4, RX2, TX2, D5, D18, D19, D21, RX0, TX0, D22, D23
+  properties:
+    - led1 (string, default false)
+    - ledPower (string, default false)
+- dip-switch-8 | DIP Switch 8 | input
+  pins: 1a, 2a, 3a, 4a, 5a, 6a, 7a, 8a, 8b, 7b, 6b, 5b, 4b, 3b, 2b, 1b
+  properties:
+    - values (string, default list of 8)
+- ky-040 | KY-040 Rotary Encoder | input
+  KY-040 incremental rotary encoder with push-button. Turning the knob outputs quadrature pulses on CLK and DT (direction = which leads); the shaft press drives an active-low SW.…
+  pins: CLK, DT, SW, VCC, GND
+  properties:
+    - angle (string, default 0)
+    - stepSize (string, default 18)
+    - pressed (string, default false)
+- membrane-keypad | Membrane Keypad | input
+  pins: R1, R2, R3, R4, C1, C2, C3, C4
+  properties:
+    - columns (string, default 4)
+    - connector (string, default false)
+    - keys (string, default list of 16)
+- potentiometer | Potentiometer | input
+  pins: GND, SIG, VCC
+  properties:
+    - min (string, default 0)
+    - max (string, default 1023)
+    - value (string, default 0)
+    - step (string, default 1)
+    - startDegree (string, default -135)
+    - endDegree (string, default 135)
+- pushbutton | Pushbutton | input
+  pins: 1.l, 2.l, 1.r, 2.r
+  properties:
+    - color (string, default red)
+    - pressed (string, default false)
+    - label (string, default )
+    - xray (string, default false)
+- slide-switch | Slide Switch | input
+  pins: 1, 2, 3
+  properties:
+    - value (string, default 0)
+- buzzer | Buzzer | output
+  Whether the buzzer is currently emitting a signal
+  pins: 1, 2
+  properties:
+    - hasSignal (string, default false)
+- led | LED | output
+  pins: A, C
+  properties:
+    - value (string, default false)
+    - brightness (string, default 1)
+    - color (string, default red, one of red|green|blue|yellow|orange|white|purple)
+    - lightColor (string, default )
+    - label (string, default )
+    - flip (string, default false)
+- led-bar-graph | Led Bar Graph | output
+  pins: A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
+  properties:
+    - color (string, default red)
+    - offColor (string, default #444)
+    - values (number, default list of 10)
+- neopixel | Neopixel | output
+  pins: VDD, DOUT, VSS, DIN
+  properties:
+    - r (string, default 0)
+    - g (string, default 0)
+    - b (string, default 0)
+- rgb-led | RGB Led | output
+  pins: R, COM, G, B
+  properties:
+    - ledRed (string, default 0)
+    - ledGreen (string, default 0)
+    - ledBlue (string, default 0)
+    - common (string, default auto, one of auto|cathode|anode): Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere…
+- epaper-1in54-bw | ePaper 1.54" (200×200, B/W) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-1in54-bw)
+    - refreshMs (number, default 50)
+- epaper-2in13-bw | ePaper 2.13" (250×122, B/W) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-2in13-bw)
+    - refreshMs (number, default 50)
+- epaper-2in13-bwr | ePaper 2.13" (250×122, B/W/Red) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-2in13-bwr)
+    - refreshMs (number, default 80)
+- epaper-2in9-bw | ePaper 2.9" (296×128, B/W) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-2in9-bw)
+    - refreshMs (number, default 50)
+- epaper-2in9-bwr | ePaper 2.9" (296×128, B/W/Red) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-2in9-bwr)
+    - refreshMs (number, default 80)
+- epaper-4in2-bw | ePaper 4.2" (400×300, B/W) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-4in2-bw)
+    - refreshMs (number, default 80)
+- epaper-5in65-7c | ePaper 5.65" (600×448, ACeP 7-colour) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-5in65-7c)
+    - refreshMs (number, default 150)
+- epaper-7in5-bw | ePaper 7.5" (800×480, B/W) | displays
+  pins: GND, VCC, SCK, SDI, CS, DC, RST, BUSY
+  properties:
+    - panelKind (string, default epaper-7in5-bw)
+    - refreshMs (number, default 100)
+- ili9341 | ILI9341 | displays
+  pins: VCC, GND, CS, RST, D/C, MOSI, SCK, LED, MISO
+  properties:
+    - flipHorizontal (string, default false)
+    - flipVertical (string, default false)
+- lcd1602 | LCD1602 | displays
+  pins: VSS, VDD, V0, RS, RW, E, D0, D1, D2, D3, D4, D5, D6, D7, A, K
+  properties:
+    - color (string, default black)
+    - background (string, default green)
+    - characters (number, default map of 32 keys)
+    - font (string)
+    - cursor (string, default false)
+    - blink (string, default false)
+    - cursorX (string, default 0)
+    - cursorY (string, default 0)
+    - backlight (string, default true)
+    - pins (string, default full)
+    - screenOnly (string, default false)
+- lcd1602-i2c | LCD 16x2 (I2C) | displays
+  pins: VSS, VDD, V0, RS, RW, E, D0, D1, D2, D3, D4, D5, D6, D7, A, K
+  properties:
+    - i2cAddress (string, default 0x27): I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)
+    - background (string, default green, one of green|blue): LCD panel colour
+    - color (string, default black): Pixel colour
+- lcd2004 | LCD2004 | displays
+  pins: VSS, VDD, V0, RS, RW, E, D0, D1, D2, D3, D4, D5, D6, D7, A, K
+  properties: none
+- lcd2004-i2c | LCD 20x4 (I2C) | displays
+  pins: VSS, VDD, V0, RS, RW, E, D0, D1, D2, D3, D4, D5, D6, D7, A, K
+  properties:
+    - i2cAddress (string, default 0x27): I2C address of the PCF8574 backpack
+- ssd1306 | SSD1306 OLED | displays
+  pins: DATA, CLK, DC, RST, CS, 3V3, VIN, GND
+  properties:
+    - imageData (string)
+    - i2cAddress (string, default 0x3c): I2C address (I2C mode)
+- ssd1306-i2c-4pin | SSD1306 OLED (I2C, 4-pin) | displays
+  pins: GND, VCC, SCL, SDA
+  properties:
+    - i2cAddress (string, default 0x3c): I2C address
+- dht22 | DHT22 | sensors
+  pins: VCC, SDA, NC, GND
+  properties: none
+- gps-neo6m | GPS NEO-6M | sensors
+  pins: VCC, RX, TX, GND
+  properties:
+    - lat (number, default 40.4168): Latitude in decimal degrees (negative = south)
+    - lng (number, default -3.7038): Longitude in decimal degrees (negative = west)
+    - altitude (number, default 667): Altitude above mean sea level (m)
+    - speed (number, default 0): Speed over ground (knots)
+- hc-sr04 | HC-SR04 | sensors
+  pins: VCC, TRIG, ECHO, GND
+  properties: none
+- heart-beat-sensor | Heart Beat Sensor | sensors
+  Optical heart-rate (pulse) sensor module. OUT carries a photoplethysmogram: read it with analogRead for the waveform, or with digitalRead for one pulse per beat. Set the rate…
+  pins: GND, VCC, OUT
+  properties:
+    - bpm (number, default 72, range 30..220): Simulated heart rate in beats per minute
+- mpu6050 | MPU6050 | sensors
+  pins: INT, AD0, XCL, XDA, SDA, SCL, GND, VCC
+  properties:
+    - led1 (string, default false)
+- ntc-temperature-sensor | NTC Temperature Sensor | sensors
+  NTC thermistor module: the NTC from OUT to GND under a fixed pull-up from VCC, so OUT = VCC x R_ntc / (R_ntc + pull-up) and falls as it warms. R_ntc = R0 x exp(beta x (1/T -…
+  pins: GND, VCC, OUT
+  properties:
+    - R0 (number, default 10000, range 1..): NTC resistance at 25 °C, ohm
+    - beta (number, default 3950, range 1..): NTC beta constant, K (3950 is the common 10k module)
+    - pullup (number, default 10000, range 1..): The module's fixed resistor from VCC to OUT, ohm
+- photodiode | Photodiode | sensors
+  Light-sensitive diode. Reverse current proportional to illumination. Property: lux (ambient light intensity).
+  pins: A, C
+  properties:
+    - lux (number, default 500, range 0..100000): Illumination in lux
+- photoresistor-sensor | Photoresistor Sensor | sensors
+  pins: VCC, GND, DO, AO
+  properties:
+    - ledDO (string, default false)
+    - ledPower (string, default false)
+    - rl10 (number, default 15, range 0.1..): LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)
+    - gamma (number, default 0.6, range 0.1..): LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)
+    - threshold (number, default 2.5, range 0..): Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)
+- pir-motion-sensor | PIR Motion Sensor | sensors
+  pins: VCC, OUT, GND
+  properties: none
+- bmp280 | BMP280 (Pressure + Temp) | sensor
+  pins: SDA, SCL, GND, VCC
+  properties:
+    - i2cAddress (string, default 0x76, one of 0x76|0x77): I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second…
+- a4988 | A4988 Stepper Driver | motors
+  A4988 bipolar stepper motor driver (STEP/DIR). Pulse STEP to advance one step; DIR sets the direction; MS1-MS3 select microstepping. Outputs 1A/1B (coil A) and 2A/2B (coil B) to…
+  pins: ENABLE, MS1, MS2, MS3, RESET, SLEEP, STEP, DIR, VMOT, GND, 2B, 2A, 1A, 1B, VDD, GND.2
+  properties: none
+- biaxial-stepper | Biaxial Stepper | motors
+  pins: A1-, A1+, B1+, B1-, A2-, A2+, B2+, B2-
+  properties:
+    - outerHandLength (string, default 30)
+    - outerHandAngle (string, default 0)
+    - outerHandColor (string, default gold)
+    - outerHandShape (string, default plain)
+    - innerHandLength (string, default 30)
+    - innerHandAngle (string, default 0)
+    - innerHandColor (string, default silver)
+    - innerHandShape (string, default plain)
+- servo | Servo | motors
+  The angle of the servo (0-180 degrees)
+  pins: GND, V+, PWM
+  properties:
+    - angle (string, default 0)
+    - horn (string, default single)
+    - hornColor (string, default #ccc)
+- stepper-motor | Stepper Motor | motors
+  pins: A-, A+, B+, B-
+  properties:
+    - angle (string, default 0)
+    - arrow (string, default )
+    - value (string, default )
+    - units (string, default )
+    - size (string)
+- motor-driver-l293d | L293D (Dual H-Bridge Motor Driver) | electromech
+  Dual H-bridge motor driver IC. Each channel: EN, IN1, IN2 drive OUT1/OUT2 with the motor supply voltage (VCC2). Rated 600 mA continuous / 1.2 A peak per channel.
+  pins: EN1, IN1, OUT1, GND.1, GND.2, OUT2, IN2, VCC2, EN2, IN3, OUT3, GND.3, GND.4, OUT4, IN4, VCC1
+  properties: none
+- relay | Relay (SPDT) | electromech
+  5-pin single-pole double-throw electromechanical relay. Coil drives SPDT contacts with native switch hysteresis. Optional integrated flyback diode.
+  pins: COIL+, COIL-, NO, COM, NC
+  properties:
+    - coil_voltage (number, default 5, one of 5|12|24): Nominal coil voltage (V). Contacts pull in at 75% of it
+    - coil_resistance (number, default 70): Coil resistance (Ω). Sets the coil current (coil voltage / R)
+    - include_flyback (boolean, default true): Integrated flyback diode across coil
+- 74hc595 | 74HC595 Shift Register | logic
+  8-bit serial-in, parallel-out shift register with output latches (SN74HC595), for driving 8 LEDs or a 7-segment display from 3 pins. shiftOut() or SPI clocks bits in on SHCP with…
+  pins: Q1, Q2, Q3, Q4, Q5, Q6, Q7, GND, Q7S, MR, SHCP, STCP, OE, DS, Q0, VCC
+  properties: none
+- flip-flop-d | D Flip-Flop | logic
+  Edge-triggered D-type flip-flop. On rising edge of CLK, Q ← D. Digital simulation only (SPICE cannot do edge detection in .op analysis).
+  pins: D, CLK, Q, Qbar
+  properties: none
+- flip-flop-jk | JK Flip-Flop | logic
+  JK flip-flop. On rising CLK: J=0/K=0 hold, J=1/K=0 set, J=0/K=1 reset, J=1/K=1 toggle.
+  pins: J, K, CLK, Q, Qbar
+  properties: none
+- flip-flop-t | T Flip-Flop | logic
+  Toggle flip-flop. On rising CLK, Q ← Q ⊕ T (toggles when T=1). Useful for frequency dividers and counters.
+  pins: T, CLK, Q, Qbar
+  properties: none
+- ic-74hc00 | 74HC00 (Quad 2-input NAND) | logic
+  Four 2-input NAND gates in one 14-pin DIP package. 74HC family (high-speed CMOS).
+  pins: 1A, 1B, 1Y, 2A, 2B, 2Y, GND, 3Y, 3A, 3B, 4Y, 4A, 4B, VCC
+  properties: none
+- ic-74hc02 | 74HC02 (Quad 2-input NOR) | logic
+  Four 2-input NOR gates in one 14-pin DIP package.
+  pins: 1A, 1B, 1Y, 2A, 2B, 2Y, GND, 3Y, 3A, 3B, 4Y, 4A, 4B, VCC
+  properties: none
+- ic-74hc04 | 74HC04 (Hex Inverter) | logic
+  Six NOT gates (inverters) in one 14-pin DIP package.
+  pins: 1A, 1Y, 2A, 2Y, 3A, 3Y, GND, 4Y, 4A, 5Y, 5A, 6Y, 6A, VCC
+  properties: none
+- ic-74hc08 | 74HC08 (Quad 2-input AND) | logic
+  Four 2-input AND gates in one 14-pin DIP package.
+  pins: 1A, 1B, 1Y, 2A, 2B, 2Y, GND, 3Y, 3A, 3B, 4Y, 4A, 4B, VCC
+  properties: none
+- ic-74hc14 | 74HC14 (Hex Schmitt Inverter) | logic
+  Six Schmitt-trigger inverters in one 14-pin DIP package. Provides input hysteresis — essential for debouncing noisy signals.
+  pins: 1A, 1Y, 2A, 2Y, 3A, 3Y, GND, 4Y, 4A, 5Y, 5A, 6Y, 6A, VCC
+  properties: none
+- ic-74hc32 | 74HC32 (Quad 2-input OR) | logic
+  Four 2-input OR gates in one 14-pin DIP package.
+  pins: 1A, 1B, 1Y, 2A, 2B, 2Y, GND, 3Y, 3A, 3B, 4Y, 4A, 4B, VCC
+  properties: none
+- ic-74hc86 | 74HC86 (Quad 2-input XOR) | logic
+  Four 2-input XOR gates in one 14-pin DIP package.
+  pins: 1A, 1B, 1Y, 2A, 2B, 2Y, GND, 3Y, 3A, 3B, 4Y, 4A, 4B, VCC
+  properties: none
+- logic-gate-and | AND Gate | logic
+  2-input AND logic gate. Output Y = A · B.
+  pins: A, B, Y
+  properties: none
+- logic-gate-and-3 | AND Gate (3-input) | logic
+  3-input AND gate. Output Y = A · B · C.
+  pins: A, B, C, Y
+  properties: none
+- logic-gate-and-4 | AND Gate (4-input) | logic
+  4-input AND gate.
+  pins: A, B, C, D, Y
+  properties: none
+- logic-gate-nand | NAND Gate | logic
+  2-input NAND logic gate. Output Y = NOT(A · B).
+  pins: A, B, Y
+  properties: none
+- logic-gate-nand-3 | NAND Gate (3-input) | logic
+  3-input NAND gate.
+  pins: A, B, C, Y
+  properties: none
+- logic-gate-nand-4 | NAND Gate (4-input) | logic
+  4-input NAND gate.
+  pins: A, B, C, D, Y
+  properties: none
+- logic-gate-nor | NOR Gate | logic
+  2-input NOR logic gate. Output Y = NOT(A + B).
+  pins: A, B, Y
+  properties: none
+- logic-gate-nor-3 | NOR Gate (3-input) | logic
+  3-input NOR gate.
+  pins: A, B, C, Y
+  properties: none
+- logic-gate-nor-4 | NOR Gate (4-input) | logic
+  4-input NOR gate.
+  pins: A, B, C, D, Y
+  properties: none
+- logic-gate-not | NOT Gate (Inverter) | logic
+  1-input inverter. Output Y = NOT(A).
+  pins: A, Y
+  properties: none
+- logic-gate-or | OR Gate | logic
+  2-input OR logic gate. Output Y = A + B.
+  pins: A, B, Y
+  properties: none
+- logic-gate-or-3 | OR Gate (3-input) | logic
+  3-input OR gate. Output Y = A + B + C.
+  pins: A, B, C, Y
+  properties: none
+- logic-gate-or-4 | OR Gate (4-input) | logic
+  4-input OR gate.
+  pins: A, B, C, D, Y
+  properties: none
+- logic-gate-xnor | XNOR Gate | logic
+  2-input XNOR logic gate. Output Y = NOT(A ⊕ B).
+  pins: A, B, Y
+  properties: none
+- logic-gate-xor | XOR Gate | logic
+  2-input XOR logic gate. Output Y = A ⊕ B.
+  pins: A, B, Y
+  properties: none
+- battery-9v | 9V Battery | analog
+  PP3 / 6LR61 9V alkaline battery. Modelled as 9V DC with ~1.5Ω internal resistance.
+  pins: +, −
+  properties: none
+- battery-aa | AA Battery (1.5V) | analog
+  AA alkaline cell. 1.5V, low ESR (~0.15Ω). Pair up for 3V/4.5V/6V packs.
+  pins: +, −
+  properties: none
+- battery-coin-cell | Coin Cell (CR2032, 3V) | analog
+  Lithium coin cell. 3V, high ESR (~10Ω) — limits peak current.
+  pins: +, −
+  properties: none
+- bjt-2n2222 | 2N2222 (NPN BJT) | analog
+  General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification.
+  pins: C, B, E
+  properties: none
+- bjt-2n3055 | 2N3055 (NPN Power BJT) | analog
+  Power NPN bipolar transistor. 15A / 60V / 115W TO-3 package. Classic audio amp output stage.
+  pins: C, B, E
+  properties:
+    - heatsink (boolean, default false): Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in…
+- bjt-2n3906 | 2N3906 (PNP BJT) | analog
+  General-purpose PNP bipolar transistor. Complement of the 2N3904/2N2222.
+  pins: C, B, E
+  properties: none
+- bjt-bc547 | BC547 (NPN BJT) | analog
+  Small-signal NPN bipolar transistor, European equivalent of 2N3904. High gain (~400).
+  pins: C, B, E
+  properties: none
+- bjt-bc557 | BC557 (PNP BJT) | analog
+  Small-signal PNP bipolar transistor. Complement of the BC547.
+  pins: C, B, E
+  properties: none
+- diode | Diode (generic) | analog
+  Generic silicon diode. Vf ≈ 0.7 V. Use for textbook rectification examples.
+  pins: A, C
+  properties: none
+- diode-1n4007 | 1N4007 (1 kV Rectifier) | analog
+  1 A / 1000 V silicon rectifier diode. Mains bridge rectifiers, back-EMF protection.
+  pins: A, C
+  properties: none
+- diode-1n4148 | 1N4148 (Small-Signal Diode) | analog
+  Small-signal silicon diode. Fast switching, low capacitance. Go-to for logic-level protection.
+  pins: A, C
+  properties: none
+- diode-1n5817 | 1N5817 (Schottky 20V) | analog
+  Schottky diode, 1 A / 20 V. Vf ≤ 0.45 V at 1 A (0.32 V at 0.1 A). Used in low-drop rectification and reverse-polarity protection.
+  pins: A, C
+  properties: none
+- diode-1n5819 | 1N5819 (Schottky 40V) | analog
+  Schottky diode, 1 A / 40 V. Higher breakdown than 1N5817, same low Vf.
+  pins: A, C
+  properties: none
+- mosfet-2n7000 | 2N7000 (N-MOSFET) | analog
+  Small-signal N-channel MOSFET, 60 V / 200 mA. VGS(th) 0.8-3 V, RDS(on) 1.8 Ω typ at VGS 4.5 V. Switches LEDs, buzzers and small relays from a 5 V pin; from a 3.3 V pin it is only…
+  pins: D, G, S
+  properties: none
+- mosfet-fqp27p06 | FQP27P06 (P-MOSFET) | analog
+  P-channel power MOSFET, -60 V / -27 A, R_DS(on) 0.055 Ω typ at VGS -10 V. VGS(th) -2 to -4 V: a 5 V gate swing turns it well on (about 0.1 Ω), 3.3 V barely. High-side load…
+  pins: D, G, S
+  properties:
+    - heatsink (boolean, default false): Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in…
+- mosfet-irf540 | IRF540 (N-MOSFET Power) | analog
+  Power N-channel MOSFET, 100 V / 28 A, R_DS(on) ≤ 77 mΩ at VGS 10 V. VGS(th) 2-4 V: it needs about 10 V on the gate to turn fully on; from a 5 V pin it carries a couple of amps at…
+  pins: D, G, S
+  properties:
+    - heatsink (boolean, default false): Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in…
+- mosfet-irf9540 | IRF9540 (P-MOSFET) | analog
+  Power P-channel MOSFET. Used for high-side load switching with logic input.
+  pins: D, G, S
+  properties:
+    - heatsink (boolean, default false): Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in…
+- opamp-ideal | Ideal Op-Amp | analog
+  Idealized operational amplifier: a gain of 10^6 (very high, not infinite), infinite input impedance, no supply and no saturation. Use for textbook circuits where real-chip…
+  pins: IN+, IN-, OUT
+  properties: none
+- opamp-lm324 | LM324 (Quad Op-Amp) | analog
+  Quad single-supply op-amp (one channel per part), the LM358's quad sibling: it runs the same model and swings like it, from near V- to about 1 V below V+ at light load. Power it…
+  pins: IN+, IN-, OUT, V+, V-
+  properties: none
+- opamp-lm358 | LM358 (Dual Op-Amp) | analog
+  Dual single-supply op-amp (one channel per part). Power it through V+ and V-: the output swings from near V- to about 1 V below V+ at light load, so a 15 V supply gives 0..14 V…
+  pins: IN+, IN-, OUT, V+, V-
+  properties: none
+- opamp-lm741 | LM741 (Op-Amp) | analog
+  Classic general-purpose op-amp. Power it through V+ and V- (for example +12 V and -12 V); the output stays about 1.5 V inside each rail. V+ and V- left unwired run it from the…
+  pins: IN+, IN-, OUT, V+, V-
+  properties: none
+- opamp-tl072 | TL072 (JFET Op-Amp) | analog
+  JFET-input op-amp (one channel of the dual). Very high input impedance, low noise: audio and instrumentation. Power it through V+ and V-; the output stays about 2 V inside each…
+  pins: IN+, IN-, OUT, V+, V-
+  properties: none
+- opto-4n25 | 4N25 (Optocoupler) | analog
+  Single-channel optocoupler with IR LED + phototransistor. CTR ≈ 50%. Provides galvanic isolation between two circuits.
+  pins: AN, CAT, COL, EMIT
+  properties: none
+- opto-pc817 | PC817 (Optocoupler) | analog
+  Single-channel optocoupler. CTR 80–600% (typ. 100%). Higher drive than 4N25, commonly used for MCU-to-mains isolation.
+  pins: AN, CAT, COL, EMIT
+  properties: none
+- power-supply | Regulated Power Supply | analog
+  Bench DC/AC power supply with a current limit. It holds its voltage (constant voltage, about 10 mΩ output resistance) until the load asks for more than the current limit, then…
+  pins: SIG, GND
+  properties:
+    - mode (string, default dc, one of dc|ac): DC for fixed rails, AC for sine waveform output
+    - voltage (number, default 5): Output voltage in V (DC mode) or peak amplitude (AC mode)
+    - frequency (number, default 50): Frequency in Hz (AC mode only)
+    - currentLimit (number, default 1): Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its…
+- reg-7805 | 7805 (+5V Linear Regulator) | analog
+  Fixed +5V linear regulator, 1A, TO-220. Dropout ≈ 2V. Classic MCU power supply.
+  pins: VIN, GND, VOUT
+  properties: none
+- reg-7812 | 7812 (+12V Linear Regulator) | analog
+  Fixed +12V linear regulator, 1A, TO-220. Dropout ≈ 2V. Motor drivers, fan supplies.
+  pins: VIN, GND, VOUT
+  properties: none
+- reg-7905 | 7905 (−5V Linear Regulator) | analog
+  Fixed −5V linear regulator, 1A, TO-220. Negative-rail complement of the 7805.
+  pins: VIN, GND, VOUT
+  properties: none
+- reg-lm317 | LM317 (Adjustable Linear Regulator) | analog
+  Adjustable +1.25V to +37V linear regulator. V_out = 1.25·(1 + R2/R1). Versatile workhorse.
+  pins: VIN, ADJ, VOUT
+  properties: none
+- signal-generator | Signal Generator | analog
+  Benchtop AC/DC signal source. Sine, square, or DC output. Configurable frequency, amplitude, DC offset.
+  pins: SIG, GND
+  properties:
+    - waveform (string, default sine, one of sine|square|dc)
+    - frequency (number, default 1000): Frequency in Hz (ignored for DC)
+    - amplitude (number, default 1): Peak amplitude in V (ignored for DC)
+    - offset (number, default 0): DC offset in V
+- zener-1n4733 | 1N4733 (5.1 V Zener) | analog
+  5.1 V Zener diode, 1 W. Voltage reference / regulator / ESD clamp.
+  pins: A, C
+  properties: none
+- breadboard | Breadboard (full) | passive
+  830-point solderless breadboard: 63 columns x two 5-hole banks (a-e / f-j) plus four full-length power rails. Holes in the same column strip or rail are electrically connected.
+  pins: 830 pins in groups: tp.1 to tp.50 (50); tn.1 to tn.50 (50); bp.1 to bp.50 (50); bn.1 to bn.50 (50); 1t.a to 63t.a (63); 1t.b to 63t.b (63); 1t.c to 63t.c (63); 1t.d to 63t.d (63); 1t.e to 63t.e (63); 1b.f to 63b.f (63); 1b.g to 63b.g (63); 1b.h to 63b.h (63); 1b.i to 63b.i (63); 1b.j to 63b.j (63)
+  properties: none
+- breadboard-mini | Breadboard Mini | passive
+  170-point mini solderless breadboard: 17 columns x two 5-hole banks (a-e / f-j), no power rails. Holes in the same column strip are electrically connected.
+  pins: 170 pins in groups: 1t.a to 17t.a (17); 1t.b to 17t.b (17); 1t.c to 17t.c (17); 1t.d to 17t.d (17); 1t.e to 17t.e (17); 1b.f to 17b.f (17); 1b.g to 17b.g (17); 1b.h to 17b.h (17); 1b.i to 17b.i (17); 1b.j to 17b.j (17)
+  properties: none
+- cap-100n | Cap. 100 nF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 100n)
+- cap-100p | Cap. 100 pF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 100p)
+- cap-10n | Cap. 10 nF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 10n)
+- cap-10p | Cap. 10 pF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 10p)
+- cap-1n | Cap. 1 nF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1n)
+- cap-1u | Cap. 1 µF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1u)
+- cap-22p | Cap. 22 pF | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 22p)
+- cap-elec-1000u | Electrolytic 1000 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 1000u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- cap-elec-100u | Electrolytic 100 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 100u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- cap-elec-10u | Electrolytic 10 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 10u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- cap-elec-1u | Electrolytic 1 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 1u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- cap-elec-470u | Electrolytic 470 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 470u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- cap-elec-47u | Electrolytic 47 µF | passive
+  pins: +, −
+  properties:
+    - value (string, default 47u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- capacitor | Cap. ceramic (custom) | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1u)
+- capacitor-electrolytic | Electrolytic Cap. (custom) | passive
+  pins: +, −
+  properties:
+    - value (string, default 10u)
+    - voltage (string, default 25, one of 6.3|10|16|25|35|50|63|100|200|400)
+- franzininho | Franzininho | passive
+  pins: GND.1, VCC.1, PB4, PB5, PB3, PB2, PB1, PB0, VIN, GND.2, VCC.2
+  properties:
+    - led1 (string, default false)
+    - ledPower (string, default false)
+    - resetPressed (string, default false)
+- ind-100u | Inductor 100 µH | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 100u)
+- ind-10m | Inductor 10 mH | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 10m)
+- ind-1m | Inductor 1 mH | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1m)
+- inductor | Inductor (custom) | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1m)
+- ir-receiver | IR Receiver | passive
+  pins: GND, VCC, DAT
+  properties:
+    - irAddress (string, default 0x00): NEC address this receiver transmits when clicked
+    - irCommand (string, default 0x45): NEC command this receiver transmits when clicked
+    - channel (string, default ): Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one.
+- ir-remote | IR Remote | passive
+  pins: none listed
+  properties:
+    - irAddress (string, default 0x00): NEC address of this handset
+    - channel (string, default ): Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one.
+- junction | Junction | passive
+  Wire junction node - connects a wire to another wire so a shared rail (GND, VCC) can be one wire with taps. Created by dropping a wire end onto an existing wire or with the node…
+  pins: J
+  properties: none
+- resistor | Resistor (custom) | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-100k | Resistor 100 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 100000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-10k | Resistor 10 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 10000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-1k | Resistor 1 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-1m | Resistor 1 MΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 1000000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-220 | Resistor 220 Ω | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 220)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-22k | Resistor 22 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 22000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-2k2 | Resistor 2.2 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 2200)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-330 | Resistor 330 Ω | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 330)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-470 | Resistor 470 Ω | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 470)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-47k | Resistor 47 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 47000)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- resistor-4k7 | Resistor 4.7 kΩ | passive
+  pins: 1, 2
+  properties:
+    - value (string, default 4700)
+    - power (string, default 0.25, one of 0.125|0.25|0.5|1|2|5|10|25): Power rating (W)
+- 7segment | 7 Segment | other
+  pins: COM.1, COM.2, A, B, C, D, E, F, G, DP
+  properties:
+    - color (string, default red)
+    - offColor (string, default #444)
+    - background (string, default black)
+    - digits (string, default 1)
+    - colon (string, default false)
+    - colonValue (string, default false)
+    - pins (string, default top)
+    - values (number, default list of 8)
+    - common (string, default cathode, one of cathode|anode): Which end of the segment LEDs the common pins are. cathode: a segment lights while its pin is HIGH. anode…
+- analog-joystick | Analog Joystick | other
+  pins: VCC, VERT, HORZ, SEL, GND
+  properties:
+    - xValue (string, default 0)
+    - yValue (string, default 0)
+    - pressed (string, default false)
+- big-sound-sensor | Big Sound Sensor | other
+  pins: AOUT, GND, VCC, DOUT
+  properties:
+    - led1 (string, default false)
+    - led2 (string, default false)
+- ds1307 | DS1307 | other
+  pins: GND, 5V, SDA, SCL, SQW
+  properties: none
+- ds3231 | DS3231 RTC | other
+  pins: GND, VCC, SDA, SCL
+  properties:
+    - temperature (number, default 25): On-chip temperature sensor (°C), readable at registers 0x11/0x12
+- flame-sensor | Flame Sensor | other
+  pins: VCC, GND, DOUT, AOUT
+  properties:
+    - ledPower (string, default false)
+    - ledSignal (string, default false)
+- gas-sensor | Gas Sensor | other
+  pins: AOUT, DOUT, GND, VCC
+  properties:
+    - ledPower (string, default false)
+    - ledD0 (string, default false)
+- hx711 | HX711 | other
+  pins: VCC, DT, SCK, GND
+  properties:
+    - type (string)
+- ks2e-m-dc5 | KS2E-M-DC5 | other
+  pins: NO2, NC2, P2, COIL2, NO1, NC1, P1, COIL1
+  properties: none
+- led-ring | LED Ring | other
+  pins: GND, VCC, DIN, DOUT
+  properties:
+    - pixels (string, default 16)
+    - pixelSpacing (string, default 0)
+    - background (string, default #363)
+    - animation (string, default false)
+- microsd-card | microSD Card | other
+  pins: CD, DO, GND, SCK, VCC, DI, CS
+  properties: none
+- nano-rp2040-connect | Nano RP2040 Connect | other
+  pins: D12, D11, D10, D9, D8, D7, D6, D5, D4, D3, D2, GND.1, RESET, RX, TX, D13, 3.3V, AREF, A0, A1, A2, A3, A4, A5, A6, A7, 5V, RESET.2, GND.2, VIN
+  properties:
+    - ledRed (string, default 0)
+    - ledGreen (string, default 0)
+    - ledBlue (string, default 0)
+    - ledBuiltIn (string, default false)
+    - ledPower (string, default false)
+- neopixel-matrix | NeoPixel Matrix | other
+  pins: GND, VCC, DIN, DOUT
+  properties:
+    - rows (string, default 8)
+    - cols (string, default 8)
+    - rowSpacing (string, default 1)
+    - colSpacing (string, default 1)
+    - blurLight (string, default false)
+    - animation (string, default false)
+- pushbutton-6mm | Pushbutton 6mm | other
+  pins: 1.l, 2.l, 1.r, 2.r
+  properties:
+    - color (string, default red)
+    - pressed (string, default false)
+    - label (string, default )
+    - xray (string, default false)
+- rotary-dialer | Rotary Dialer | other
+  pins: GND, DIAL, PULSE
+  properties: none
+- slide-potentiometer | Slide Potentiometer | other
+  pins: VCC, SIG, GND
+  properties:
+    - travelLength (string, default 30)
+    - value (string, default 0)
+    - min (string, default 0)
+    - max (string, default 100)
+    - step (string, default 2)
+- small-sound-sensor | Small Sound Sensor | other
+  pins: AOUT, GND, VCC, DOUT
+  properties:
+    - ledPower (string, default false)
+    - ledSignal (string, default false)
+- tilt-switch | Tilt Switch | other
+  pins: GND, VCC, OUT
+  properties: none

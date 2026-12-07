@@ -57,9 +57,30 @@ export interface AdminSettings {
   rate_limit_per_minute: number;
 }
 
+/** One row of the admin model list. endpoint_id null means every endpoint. */
+export interface AdminModel {
+  id: number;
+  model_id: string;
+  endpoint_id: number | null;
+  vision: boolean;
+  reasoning: boolean;
+  enabled: boolean;
+}
+
+export interface AdminModelInput {
+  model_id: string;
+  endpoint_id: number | null;
+  vision: boolean;
+  reasoning: boolean;
+  enabled: boolean;
+}
+
 export interface AdminConfig {
   settings: AdminSettings;
   endpoints: AdminEndpoint[];
+  models: AdminModel[];
+  /** Legacy single model id. It serves requests only while the model list is empty. */
+  legacy_model: { model_id: string; in_use: boolean };
   context_sources: string[];
 }
 
@@ -143,6 +164,12 @@ export const adminApi = {
   patchKey: (id: number, patch: Partial<Pick<AdminKey, 'label' | 'enabled'>>) =>
     adminRequest<AdminConfig>('PATCH', `/keys/${id}`, patch),
   deleteKey: (id: number) => adminRequest<AdminConfig>('DELETE', `/keys/${id}`),
+  createModel: (input: AdminModelInput) => adminRequest<AdminConfig>('POST', '/models', input),
+  patchModel: (id: number, patch: Partial<AdminModelInput>) =>
+    adminRequest<AdminConfig>('PATCH', `/models/${id}`, patch),
+  deleteModel: (id: number) => adminRequest<AdminConfig>('DELETE', `/models/${id}`),
+  testModelRow: (id: number, prompt?: string) =>
+    adminRequest<KeyTestResult>('POST', `/models/${id}/test`, prompt ? { prompt } : {}),
   testKey: (id: number, prompt?: string) =>
     adminRequest<KeyTestResult>('POST', `/keys/${id}/test`, prompt ? { prompt } : {}),
   testModel: (prompt?: string) =>
@@ -151,7 +178,7 @@ export const adminApi = {
 
 // ── assistant ──────────────────────────────────────────────────────────────
 
-export type AssistantMode = 'act' | 'suggest' | 'draw';
+export type AssistantMode = 'act' | 'suggest';
 
 export interface ToolCall {
   id: string;
@@ -159,18 +186,54 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 /** Wire format of one chat message. `system` is never sent by the client. */
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'tool';
-  content?: string | null;
+  /** Plain text, or parts when a user message carries images. */
+  content?: string | ContentPart[] | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
 }
 
 export interface AssistantReply {
-  message: { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] };
+  message: {
+    role: 'assistant';
+    content: string | null;
+    tool_calls?: ToolCall[];
+    /** The model's reasoning, when it was asked to reason. Shown to the user, never sent back. */
+    reasoning?: string;
+  };
   finish_reason: string | null;
   mode: AssistantMode;
+}
+
+export interface AssistantCapabilities {
+  /** True when an enabled model can take image input. */
+  vision: boolean;
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/** What the browser may offer right now (for example, whether image attach is available). */
+export async function assistantCapabilities(signal?: AbortSignal): Promise<AssistantCapabilities> {
+  const res = await fetch(`${getApiBase()}/assistant/capabilities`, { headers: authHeaders(), signal });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as AssistantCapabilities;
+}
+
+/** The component reference the model reads once per chat through read_component_skill. */
+export async function assistantSkill(signal?: AbortSignal): Promise<string> {
+  const res = await fetch(`${getApiBase()}/assistant/skill`, { headers: authHeaders(), signal });
+  if (!res.ok) throw await readError(res);
+  const data = (await res.json()) as { content: string };
+  return data.content;
 }
 
 export async function assistantComplete(

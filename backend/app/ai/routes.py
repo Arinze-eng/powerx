@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -13,8 +17,9 @@ from pydantic import BaseModel, Field, ValidationError
 from app.ai import auth, client as client_mod, context as context_mod, limits
 from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
-from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service
-from app.ai.tools import tools_for_mode
+from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service, has_images
+from app.ai.store import KeyRef
+from app.ai.tools import SKILL_TOOL_NAME, TOOL_NAMES, skill_read, tools_for_mode
 from app.auth.routes import require_auth_enabled, require_user
 from app.billing import service as billing_service
 
@@ -25,6 +30,8 @@ _login_limiter = SlidingWindowLimiter()
 _assistant_limiter = SlidingWindowLimiter()
 _LOGIN_LIMIT = 10
 _LOGIN_WINDOW_S = 600.0
+
+SKILL_PATH = Path(__file__).resolve().parent / "skills" / "component_skill.txt"
 
 
 # ── admin ──────────────────────────────────────────────────────────────────
@@ -48,6 +55,7 @@ class LoginBody(BaseModel):
 
 
 class SettingsBody(BaseModel):
+    # Legacy single model id. Used only while no models are listed in the admin.
     model: str | None = Field(default=None, max_length=200)
     system_prompt: str | None = Field(default=None, max_length=8000)
     rate_limit_per_minute: int | None = Field(default=None, ge=1, le=10_000)
@@ -74,6 +82,24 @@ class KeyPatch(BaseModel):
     enabled: bool | None = None
 
 
+class ModelCreate(BaseModel):
+    model_id: str = Field(min_length=1, max_length=200)
+    # None means the model is offered on every endpoint.
+    endpoint_id: int | None = None
+    vision: bool = False
+    reasoning: bool = False
+    enabled: bool = True
+
+
+class ModelPatch(BaseModel):
+    # Send endpoint_id: null to make the model apply to every endpoint.
+    model_id: str | None = Field(default=None, min_length=1, max_length=200)
+    endpoint_id: int | None = None
+    vision: bool | None = None
+    reasoning: bool | None = None
+    enabled: bool | None = None
+
+
 def _normalise_base_url(url: str) -> str:
     url = url.strip().rstrip("/")
     if not (url.startswith("https://") or url.startswith("http://")):
@@ -81,17 +107,46 @@ def _normalise_base_url(url: str) -> str:
     return url
 
 
-def _config_view(service) -> dict[str, Any]:
+def _clean_model_id(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="Model id is empty.")
+    return cleaned
+
+
+def _check_endpoint(service, endpoint_id: int | None) -> None:
+    if endpoint_id is not None and not service.store.endpoint_exists(endpoint_id):
+        raise HTTPException(status_code=422, detail="Endpoint not found.")
+
+
+def _key_cooldown(service, key_id: int, model_ids: list[int]) -> tuple[float, str | None]:
+    """A key is free as soon as one of its routes is free, so report the shortest wait."""
+    if not model_ids:
+        return 0.0, None
     pool: KeyPool = service.pool
-    endpoints = service.store.list_endpoints()
+    best = min(model_ids, key=lambda mid: pool.cooldown_remaining((mid, key_id)))
+    remaining = pool.cooldown_remaining((best, key_id))
+    return remaining, (pool.last_error((best, key_id)) if remaining > 0 else None)
+
+
+def _config_view(service) -> dict[str, Any]:
+    store = service.store
+    endpoints = store.list_endpoints()
+    models = store.list_models()
+    effective = store.effective_models()
     for ep in endpoints:
+        model_ids = [m.id for m in effective if m.endpoint_id is None or m.endpoint_id == ep["id"]]
         for key in ep["keys"]:
-            remaining = pool.cooldown_remaining(key["id"])
+            remaining, error = _key_cooldown(service, key["id"], model_ids)
             key["cooldown_s"] = round(remaining, 1)
-            key["last_error"] = pool.last_error(key["id"]) if remaining > 0 else None
+            key["last_error"] = error
+    legacy = store.legacy_model()
     return {
-        "settings": service.store.get_settings(),
+        "settings": store.get_settings(),
         "endpoints": endpoints,
+        "models": models,
+        # The single model id from before the models list. It serves requests only while the list is empty.
+        "legacy_model": {"model_id": legacy, "in_use": bool(legacy) and not models},
         "context_sources": context_mod.registered_sources(),
     }
 
@@ -153,9 +208,12 @@ async def admin_patch_endpoint(endpoint_id: int, body: EndpointPatch) -> dict[st
 async def admin_delete_endpoint(endpoint_id: int) -> dict[str, Any]:
     service = get_service()
     key_ids = [k["id"] for ep in service.store.list_endpoints() if ep["id"] == endpoint_id for k in ep["keys"]]
+    model_ids = [m["id"] for m in service.store.list_models() if m["endpoint_id"] == endpoint_id]
     if not service.store.delete_endpoint(endpoint_id):
         raise HTTPException(status_code=404, detail="Endpoint not found.")
     service.pool.forget(key_ids)
+    for model_id in model_ids:
+        service.pool.forget_model(model_id)
     return _config_view(service)
 
 
@@ -190,6 +248,45 @@ async def admin_delete_key(key_id: int) -> dict[str, Any]:
     return _config_view(service)
 
 
+@admin_router.post("/models", dependencies=[Depends(require_admin)])
+async def admin_create_model(body: ModelCreate) -> dict[str, Any]:
+    service = get_service()
+    _check_endpoint(service, body.endpoint_id)
+    service.store.create_model(
+        _clean_model_id(body.model_id),
+        body.endpoint_id,
+        body.vision,
+        body.reasoning,
+        body.enabled,
+    )
+    return _config_view(service)
+
+
+@admin_router.patch("/models/{model_row_id}", dependencies=[Depends(require_admin)])
+async def admin_patch_model(model_row_id: int, body: ModelPatch) -> dict[str, Any]:
+    service = get_service()
+    fields = body.model_dump(exclude_unset=True)
+    if "model_id" in fields and fields["model_id"] is not None:
+        fields["model_id"] = _clean_model_id(fields["model_id"])
+    if fields.get("endpoint_id") is not None:
+        _check_endpoint(service, fields["endpoint_id"])
+    if not service.store.model_exists(model_row_id):
+        raise HTTPException(status_code=404, detail="Model not found.")
+    service.store.update_model(model_row_id, fields)
+    # Cooldowns on this model's routes belong to the old settings. Start them clean.
+    service.pool.forget_model(model_row_id)
+    return _config_view(service)
+
+
+@admin_router.delete("/models/{model_row_id}", dependencies=[Depends(require_admin)])
+async def admin_delete_model(model_row_id: int) -> dict[str, Any]:
+    service = get_service()
+    if not service.store.delete_model(model_row_id):
+        raise HTTPException(status_code=404, detail="Model not found.")
+    service.pool.forget_model(model_row_id)
+    return _config_view(service)
+
+
 class KeyTestBody(BaseModel):
     """Optional knobs for a test call. All default to a tiny smoke test."""
 
@@ -205,9 +302,22 @@ def _test_prompt(body: KeyTestBody | None) -> tuple[str, int]:
     return prompt, max_tokens
 
 
-async def _run_test(service, ref, model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
-    """One completion on one key. Returns a result dict; never raises upstream errors."""
+async def _run_test(
+    service,
+    ref: KeyRef,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    *,
+    reasoning: bool = False,
+) -> dict[str, Any]:
+    """One completion on one key. Returns a result dict; never raises upstream errors.
+
+    `reasoning` mirrors the live path: a reasoning-flagged model is tested with
+    the same reasoning_effort the assistant sends.
+    """
     started = time.perf_counter()
+    base = {"model": model, "endpoint": ref.endpoint_name}
     try:
         data = await client_mod.chat_completion(
             ref,
@@ -216,23 +326,23 @@ async def _run_test(service, ref, model: str, prompt: str, max_tokens: int) -> d
             None,
             http=service.http,
             max_tokens=max_tokens,
+            reasoning=reasoning,
         )
     except client_mod.UpstreamRequestError as exc:
-        return {"ok": False, "status": exc.status, "detail": exc.detail, "latency_ms": _ms(started)}
+        return {**base, "ok": False, "status": exc.status, "detail": exc.detail, "latency_ms": _ms(started)}
     except client_mod.UpstreamError as exc:
-        return {"ok": False, "status": exc.status or 0, "detail": exc.reason, "latency_ms": _ms(started)}
+        return {**base, "ok": False, "status": exc.status or 0, "detail": exc.reason, "latency_ms": _ms(started)}
     reply = ""
     try:
         reply = str((data["choices"][0].get("message") or {}).get("content") or "")
     except (KeyError, IndexError, TypeError, AttributeError):
         reply = ""
     return {
+        **base,
         "ok": True,
         "status": 200,
         "detail": "Key accepted.",
         "reply": reply[:500],
-        "model": model,
-        "endpoint": ref.endpoint_name,
         "latency_ms": _ms(started),
     }
 
@@ -241,61 +351,29 @@ def _ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
 
-@admin_router.post("/keys/{key_id}/test", dependencies=[Depends(require_admin)])
-async def admin_test_key(key_id: int, body: KeyTestBody | None = None) -> dict[str, Any]:
-    """Send one tiny request through this key. Does not touch the pool."""
-    service = get_service()
-    settings = service.store.get_settings()
-    model = str(settings.get("model") or "").strip()
-    if not model:
-        raise HTTPException(status_code=422, detail="Set a model id first.")
-    ref = next((r for r in service.store.active_keys() if r.key_id == key_id), None)
-    if ref is None:
-        raise HTTPException(status_code=404, detail="Key not found or disabled.")
+async def _test_many(service, targets: list[tuple[KeyRef, str, bool]], body) -> dict[str, Any]:
+    """Test each (key, model, reasoning) target. One target gives its result; several give a breakdown."""
     prompt, max_tokens = _test_prompt(body)
-    return await _run_test(service, ref, model, prompt, max_tokens)
-
-
-@admin_router.post("/test", dependencies=[Depends(require_admin)])
-async def admin_test_model(body: KeyTestBody | None = None) -> dict[str, Any]:
-    """Test the whole configuration end to end: model id + the first usable key.
-
-    A green result here means the assistant will answer, because it takes the
-    same path `/api/assistant/complete` takes. Reports the model, endpoint,
-    latency and reply text so the operator can tell a wrong model id from a
-    dead key at a glance.
-    """
-    service = get_service()
-    settings = service.store.get_settings()
-    model = str(settings.get("model") or "").strip()
-    if not model:
-        return {"ok": False, "status": 422, "detail": "No model id configured. Save a model first.", "latency_ms": 0}
-    candidates = service.store.active_keys()
-    if not candidates:
-        return {"ok": False, "status": 422, "detail": "No enabled API keys. Add a key to an endpoint first.", "latency_ms": 0}
-    if len(candidates) > 1:
-        return await _test_every_key(service, settings, model, body, candidates)
-    prompt, max_tokens = _test_prompt(body)
-    ref = service.pool.pick(candidates) or candidates[0]
-    return await _run_test(service, ref, model, prompt, max_tokens)
-
-
-async def _test_every_key(service, settings, model: str, body, candidates) -> dict[str, Any]:
-    """Several keys: test them all and report a per-key breakdown."""
-    prompt, max_tokens = _test_prompt(body)
-    results = [await _run_test(service, ref, model, prompt, max_tokens) for ref in candidates]
+    results = await asyncio.gather(
+        *(
+            _run_test(service, ref, model, prompt, max_tokens, reasoning=reasoning)
+            for ref, model, reasoning in targets
+        )
+    )
+    if len(results) == 1:
+        return dict(results[0])
     working = [r for r in results if r.get("ok")]
-    first = working[0] if working else results[0]
-    out = dict(first)
+    out = dict(working[0] if working else results[0])
     out["ok"] = bool(working)
     out["detail"] = (
-        f"{len(working)}/{len(results)} keys answered."
+        f"{len(working)}/{len(results)} routes answered."
         if working
-        else f"None of the {len(results)} keys answered."
+        else f"None of the {len(results)} routes answered."
     )
     out["keys"] = [
         {
             "endpoint": r.get("endpoint", ""),
+            "model": r.get("model", ""),
             "ok": bool(r.get("ok")),
             "status": r.get("status"),
             "detail": r.get("detail"),
@@ -306,6 +384,50 @@ async def _test_every_key(service, settings, model: str, body, candidates) -> di
     return out
 
 
+@admin_router.post("/keys/{key_id}/test", dependencies=[Depends(require_admin)])
+async def admin_test_key(key_id: int, body: KeyTestBody | None = None) -> dict[str, Any]:
+    """Send one tiny request through this key, on the first enabled model that can use it. Does not touch the pool."""
+    service = get_service()
+    ref = next((k for k in service.store.active_keys() if k.key_id == key_id), None)
+    if ref is None:
+        raise HTTPException(status_code=404, detail="Key not found or disabled.")
+    routes = [r for r in service.routes() if r.key.key_id == key_id]
+    if not routes:
+        raise HTTPException(status_code=422, detail="No enabled model can use this key. Add a model first.")
+    route = routes[0]
+    return await _test_many(service, [(route.key, route.model_id, route.reasoning)], body)
+
+
+@admin_router.post("/test", dependencies=[Depends(require_admin)])
+async def admin_test_model(body: KeyTestBody | None = None) -> dict[str, Any]:
+    """Test every route the assistant can take: each enabled model through each usable key.
+
+    A green result here means the assistant will answer, because each route is
+    sent the same request `/api/assistant/complete` sends.
+    """
+    service = get_service()
+    if not service.store.effective_models():
+        return {"ok": False, "status": 422, "detail": "No model configured. Add a model first.", "latency_ms": 0}
+    routes = service.routes()
+    if not routes:
+        return {"ok": False, "status": 422, "detail": "No enabled API keys reach a model. Add a key to an endpoint first.", "latency_ms": 0}
+    return await _test_many(service, [(r.key, r.model_id, r.reasoning) for r in routes], body)
+
+
+@admin_router.post("/models/{model_row_id}/test", dependencies=[Depends(require_admin)])
+async def admin_test_one_model(model_row_id: int, body: KeyTestBody | None = None) -> dict[str, Any]:
+    """Test one model through every enabled key on its endpoint (or every key, if it applies to any endpoint)."""
+    service = get_service()
+    row = next((m for m in service.store.list_models() if m["id"] == model_row_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Model not found.")
+    keys = [k for k in service.store.active_keys() if row["endpoint_id"] is None or k.endpoint_id == row["endpoint_id"]]
+    if not keys:
+        return {"ok": False, "status": 422, "detail": "No enabled key reaches this model's endpoint.", "latency_ms": 0}
+    targets = [(k, row["model_id"], bool(row["reasoning"])) for k in keys]
+    return await _test_many(service, targets, body)
+
+
 # ── assistant ──────────────────────────────────────────────────────────────
 
 _ROLES = {"user", "assistant", "tool"}
@@ -313,28 +435,21 @@ _ROLES = {"user", "assistant", "tool"}
 _MODE_INSTRUCTIONS = {
     "act": (
         "You can change the project and drive the simulator with the provided tools. "
+        "Before any other tool, call read_component_skill once in this chat. It is the "
+        "reference for every part's pins and properties and for how boards, wires, compile "
+        "and the simulator work. The other tools are not offered until it has been read. "
         "Read a file before you edit it. Make changes in small steps, check results "
         "(compile errors, serial output), and then tell the user what you changed. "
         "When asked to build a circuit, inspect list_boards and list_parts first. "
         "If the requested board is not already present, place it with add_board and "
         "make it active with set_active_board. Place parts with add_component, connect "
-        "the actual board/component pins with add_wire, then compile and run when asked. "
-        "Use move_board, remove_board and set_active_board to manage board instances. "
-        "While a sketch is running, use control_button to press or release a pushbutton "
-        "and read_serial to inspect the firmware response."
-    ),
-    "draw": (
-        "Build the requested circuit on the canvas and, when it is meant to work or be "
-        "demonstrated, run it in the simulator. Call list_boards and list_parts to confirm "
-        "available ids. Add a missing board with add_board, make it active with "
-        "set_active_board, place parts with add_component and connect the actual pins with "
-        "add_wire. For a working/demo request, write or update the active board's sketch "
-        "with write_file so it produces the requested behavior (for example, blink an LED "
-        "or drive a motor output), then call compile and start_simulation in that order. "
-        "Check compile errors and read_serial when useful; leave a successful simulation "
-        "running so the user can see the result. If compile or startup fails, diagnose and "
-        "report the real failure rather than claiming the circuit works. For a request to "
-        "draw only, do not invent firmware or start a simulation."
+        "the actual board/component pins with add_wire. "
+        "When the user wants a circuit that works or is demonstrated, write the active "
+        "board's sketch with write_file, call compile, then start_simulation, then check "
+        "read_serial. If compile or startup fails, report the real failure rather than "
+        "claiming it works. Use move_board, remove_board and set_active_board to manage "
+        "board instances. While a sketch is running, use control_button to press or release "
+        "a pushbutton and read_serial to inspect the firmware response."
     ),
     "suggest": (
         "Do not call tools. Answer in text. When you propose a complete file, put the "
@@ -343,32 +458,91 @@ _MODE_INSTRUCTIONS = {
     ),
 }
 
+_DATA_URL_PREFIX = re.compile(r"data:image/(png|jpeg|webp|gif);base64,")
+_BASE64_BODY = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
 
 class _Message(BaseModel):
     # "system" is accepted here only so it can be dropped: the server owns the system prompt.
     role: Literal["system", "user", "assistant", "tool"]
-    content: str | None = None
+    # Plain text, or a list of parts when a user message carries images.
+    content: str | list[dict[str, Any]] | None = None
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
     name: str | None = None
 
 
 class AssistantBody(BaseModel):
-    mode: Literal["act", "suggest", "draw"] = "suggest"
+    mode: Literal["act", "suggest"] = "suggest"
     messages: list[_Message] = Field(min_length=1, max_length=limits.MAX_MESSAGES)
     context: dict[str, Any] = Field(default_factory=dict)
+
+
+def _image_ok(url: str) -> bool:
+    match = _DATA_URL_PREFIX.match(url)
+    if not match:
+        return False
+    body = url[match.end():]
+    return bool(body) and _BASE64_BODY.fullmatch(body) is not None
+
+
+def _content_parts(m: _Message, images: list[str]) -> str | list[dict[str, Any]]:
+    """Validate one message's content. Images are collected into `images` to cap them per request."""
+    content = m.content
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    parts: list[dict[str, Any]] = []
+    for part in content:
+        ptype = part.get("type")
+        if ptype == "text":
+            text = part.get("text")
+            if not isinstance(text, str):
+                raise HTTPException(status_code=422, detail="Text parts need a text value.")
+            parts.append({"type": "text", "text": text})
+        elif ptype == "image_url":
+            if m.role != "user":
+                raise HTTPException(status_code=422, detail="Only user messages can carry images.")
+            image = part.get("image_url")
+            url = image.get("url") if isinstance(image, dict) else None
+            if not isinstance(url, str) or not _image_ok(url):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Images must be PNG, JPEG, WebP or GIF, sent as base64 data URLs.",
+                )
+            if len(url) > limits.MAX_IMAGE_CHARS:
+                raise HTTPException(status_code=413, detail="An image is too large. Attach a smaller one.")
+            images.append(url)
+            if len(images) > limits.MAX_IMAGES_PER_REQUEST:
+                raise HTTPException(status_code=413, detail="Too many images in one request.")
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+        else:
+            raise HTTPException(status_code=422, detail="Unsupported message part.")
+    if not any(p["type"] == "image_url" for p in parts):
+        # Text-only lists are sent as plain text, the same as before images existed.
+        return "\n".join(p["text"] for p in parts)
+    return parts
+
+
+def _text_chars(content: str | list[dict[str, Any]]) -> int:
+    if isinstance(content, str):
+        return len(content)
+    return sum(len(p["text"]) for p in content if p["type"] == "text")
 
 
 def _sanitise_messages(messages: list[_Message]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     total = 0
+    images: list[str] = []
     for m in messages:
         if m.role == "system":
             continue
-        content = m.content or ""
-        if len(content) > limits.MAX_MESSAGE_CHARS:
+        content = _content_parts(m, images)
+        chars = _text_chars(content)
+        if chars > limits.MAX_MESSAGE_CHARS:
             raise HTTPException(status_code=413, detail="A message is too long.")
-        total += len(content)
+        total += chars
         item: dict[str, Any] = {"role": m.role, "content": content}
         if m.role == "assistant" and m.tool_calls:
             item["tool_calls"] = m.tool_calls[: limits.MAX_TOOL_CALLS_PER_TURN]
@@ -392,11 +566,50 @@ def _build_system(settings: dict[str, Any], mode: str, context: dict[str, Any]) 
     return "\n\n".join(p for p in parts if p)
 
 
-def _clean_message(msg: dict[str, Any]) -> dict[str, Any]:
+def _allowed_tool_names(mode: str, gate_open: bool) -> frozenset[str]:
+    """Tool calls the server passes back to the browser. Suggest has none; act has the skill until it is read."""
+    if mode != "act":
+        return frozenset()
+    return TOOL_NAMES if gate_open else frozenset({SKILL_TOOL_NAME})
+
+
+def _clean_message(msg: dict[str, Any], allowed: frozenset[str]) -> dict[str, Any]:
+    """The assistant message the browser stores. Drops tool calls outside `allowed`."""
     out: dict[str, Any] = {"role": "assistant", "content": msg.get("content")}
-    if msg.get("tool_calls"):
-        out["tool_calls"] = msg["tool_calls"]
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+    if isinstance(reasoning, str) and reasoning.strip():
+        out["reasoning"] = reasoning
+    calls = [
+        c
+        for c in (msg.get("tool_calls") or [])
+        if isinstance(c, dict) and (c.get("function") or {}).get("name") in allowed
+    ]
+    if calls:
+        out["tool_calls"] = calls[: limits.MAX_TOOL_CALLS_PER_TURN]
     return out
+
+
+@lru_cache(maxsize=1)
+def _skill_text() -> str | None:
+    try:
+        return SKILL_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+@assistant_router.get("/skill", dependencies=[Depends(require_auth_enabled)])
+async def assistant_skill(user: dict[str, Any] = Depends(require_user)) -> dict[str, str]:
+    text = _skill_text()
+    if text is None:
+        raise HTTPException(status_code=503, detail="The component skill is missing on this server.")
+    return {"content": text}
+
+
+@assistant_router.get("/capabilities", dependencies=[Depends(require_auth_enabled)])
+async def assistant_capabilities(user: dict[str, Any] = Depends(require_user)) -> dict[str, bool]:
+    """What the browser may offer. `vision` says whether an enabled model can take image input."""
+    service = get_service()
+    return {"vision": any(r.vision for r in service.routes())}
 
 
 @assistant_router.post("/complete", dependencies=[Depends(require_auth_enabled)])
@@ -422,30 +635,37 @@ async def assistant_complete(
             headers={"Retry-After": str(int(wait) + 1)},
         )
 
-    settings = service.store.get_settings()
-    if not str(settings.get("model") or "").strip():
-        return JSONResponse(status_code=503, content={"detail": "The assistant has no model configured yet."})
-
     messages = _sanitise_messages(body.messages)
     if not messages:
         raise HTTPException(status_code=422, detail="No user messages.")
     if messages[-1]["role"] == "assistant":
         raise HTTPException(status_code=422, detail="Last message must be from the user or a tool.")
+
+    # Refuse before any credit is charged: no model, no key, or images without a vision model.
+    needs_vision = has_images(messages)
+    try:
+        service.check_routes(needs_vision=needs_vision)
+    except AIUnavailable as exc:
+        return JSONResponse(status_code=exc.status, content={"detail": exc.message})
+
+    gate_open = skill_read(messages)
+    tools = tools_for_mode(body.mode, gate_open)
+    settings = service.store.get_settings()
     system = {"role": "system", "content": _build_system(settings, body.mode, body.context)}
 
     try:
         charge_reference, _balance_after_charge = await billing_service.charge_ai_call(user["id"])
     except ValueError as exc:
         return JSONResponse(status_code=402, content={"detail": str(exc)})
-    except RuntimeError as exc:
+    except RuntimeError:
         return JSONResponse(status_code=503, content={"detail": "Credits are not available."})
 
     try:
-        data = await service.complete([system, *messages], tools_for_mode(body.mode))
+        data = await service.complete([system, *messages], tools)
     except AIUnavailable as exc:
         await billing_service.refund_ai_call(user["id"], charge_reference)
         headers = {"Retry-After": str(int(exc.retry_after) + 1)} if exc.retry_after else None
-        return JSONResponse(status_code=503, content={"detail": exc.message}, headers=headers)
+        return JSONResponse(status_code=exc.status, content={"detail": exc.message}, headers=headers)
     except AIUpstreamRejected as exc:
         await billing_service.refund_ai_call(user["id"], charge_reference)
         return JSONResponse(
@@ -457,11 +677,15 @@ async def assistant_complete(
         raise
 
     choice = data["choices"][0]
-    message = _clean_message(choice.get("message") or {})
+    message = _clean_message(choice.get("message") or {}, _allowed_tool_names(body.mode, gate_open))
+    finish_reason = choice.get("finish_reason")
+    if finish_reason == "tool_calls" and not message.get("tool_calls"):
+        # Every tool call was withheld by the gate or the mode, so the turn ends as plain text.
+        finish_reason = "stop"
     return JSONResponse(
         content={
             "message": message,
-            "finish_reason": choice.get("finish_reason"),
+            "finish_reason": finish_reason,
             "mode": body.mode,
         }
     )

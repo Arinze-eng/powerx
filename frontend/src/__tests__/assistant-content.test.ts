@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import {
+  contentChars,
+  fitSize,
+  imageChars,
+  imageCount,
+  joinContent,
+  messageText,
+  MAX_IMAGE_EDGE,
+} from '../components/assistant/assistantContent';
+import type { ContentPart } from '../lib/aiApi';
+
+const img = (url: string): ContentPart => ({ type: 'image_url', image_url: { url } });
+const txt = (text: string): ContentPart => ({ type: 'text', text });
+
+describe('messageText / contentChars', () => {
+  it('reads plain strings and nullish content', () => {
+    expect(messageText('hi')).toBe('hi');
+    expect(messageText(null)).toBe('');
+    expect(messageText(undefined)).toBe('');
+    expect(contentChars('abcd')).toBe(4);
+    expect(contentChars(null)).toBe(0);
+  });
+
+  it('joins text parts with a newline and skips images', () => {
+    const parts = [txt('one'), img('data:image/jpeg;base64,AAAA'), txt('two')];
+    expect(messageText(parts)).toBe('one\ntwo');
+    expect(contentChars(parts)).toBe('one\ntwo'.length);
+  });
+});
+
+describe('imageCount / imageChars', () => {
+  it('is zero for plain text', () => {
+    expect(imageCount('hello')).toBe(0);
+    expect(imageChars('hello')).toBe(0);
+    expect(imageCount(null)).toBe(0);
+    expect(imageChars(null)).toBe(0);
+  });
+
+  it('counts images and their data URL lengths', () => {
+    const a = 'data:image/jpeg;base64,' + 'A'.repeat(100);
+    const b = 'data:image/jpeg;base64,' + 'B'.repeat(50);
+    const parts = [txt('look'), img(a), img(b)];
+    expect(imageCount(parts)).toBe(2);
+    expect(imageChars(parts)).toBe(a.length + b.length);
+  });
+});
+
+describe('joinContent', () => {
+  it('stays a string when neither side has images', () => {
+    expect(joinContent('a', 'b')).toBe('a\n\nb');
+    expect(joinContent('', 'b')).toBe('b');
+    expect(joinContent('a', '')).toBe('a');
+    expect(joinContent(null, 'b')).toBe('b');
+    expect(joinContent(undefined, undefined)).toBe('');
+  });
+
+  it('becomes a parts list when either side has images', () => {
+    const out = joinContent([img('data:x')], 'after');
+    expect(Array.isArray(out)).toBe(true);
+    expect(out).toEqual([img('data:x'), txt('after')]);
+  });
+
+  it('merges adjacent text parts with a blank line', () => {
+    const out = joinContent([txt('first')], [txt('second'), img('data:y')]);
+    expect(out).toEqual([txt('first\n\nsecond'), img('data:y')]);
+  });
+
+  it('keeps images in order across a join', () => {
+    const out = joinContent([img('1'), txt('mid')], [img('2')]);
+    expect(out).toEqual([img('1'), txt('mid'), img('2')]);
+  });
+});
+
+describe('fitSize', () => {
+  it('leaves small images alone', () => {
+    expect(fitSize(800, 600, MAX_IMAGE_EDGE)).toEqual({ w: 800, h: 600 });
+  });
+
+  it('scales the longest side down to the limit and keeps the ratio', () => {
+    const out = fitSize(3136, 1568, MAX_IMAGE_EDGE);
+    expect(out).toEqual({ w: 1568, h: 784 });
+  });
+
+  it('handles portrait images', () => {
+    const out = fitSize(1000, 4000, 1000);
+    expect(out).toEqual({ w: 250, h: 1000 });
+  });
+
+  it('never returns a zero dimension', () => {
+    const out = fitSize(10000, 1, 100);
+    expect(out.w).toBe(100);
+    expect(out.h).toBeGreaterThanOrEqual(1);
+  });
+});

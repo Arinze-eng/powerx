@@ -1,8 +1,13 @@
 """SQLite persistence for the admin-managed AI model config.
 
-Holds three things: upstream endpoints (base URL), the API keys that belong
-to each endpoint, and a small key/value settings table (the upstream model
-id, the system prompt, the per-IP rate limit).
+Holds four things: upstream endpoints (base URL), the API keys that belong
+to each endpoint, the models the admin has enabled (each flagged for vision
+and reasoning, optionally pinned to one endpoint), and a small key/value
+settings table (the system prompt, the per-IP rate limit, and the legacy
+single model id that predates the models table).
+
+The assistant's candidate list is the cross product of enabled models and
+usable keys (`active_routes`). Every pair goes into one round-robin rotation.
 
 API keys are Fernet-encrypted at rest. Plaintext only leaves this module
 through `active_keys()`, which the server-side key pool uses to call the
@@ -56,7 +61,19 @@ CREATE TABLE IF NOT EXISTS ai_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ai_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint_id INTEGER NULL,
+    model_id TEXT NOT NULL,
+    vision INTEGER NOT NULL DEFAULT 0,
+    reasoning INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL
+);
 """
+
+# Pool identity of a legacy single-model route (settings.model, no models rows).
+LEGACY_MODEL_ROW_ID = 0
 
 
 @dataclass(frozen=True)
@@ -70,6 +87,31 @@ class KeyRef:
     api_key: str
     label: str
     last4: str
+
+
+@dataclass(frozen=True)
+class Route:
+    """One assistant candidate: a model id served through one key.
+
+    `key_id` is the pool identity, (model_row_id, key id), so a cooldown on
+    one model does not park the key for the others.
+    """
+
+    key_id: tuple[int, int]
+    model_row_id: int
+    model_id: str
+    vision: bool
+    reasoning: bool
+    key: KeyRef
+
+
+@dataclass(frozen=True)
+class ModelRow:
+    id: int
+    endpoint_id: int | None
+    model_id: str
+    vision: bool
+    reasoning: bool
 
 
 def mask_last4(secret: str) -> str:
@@ -185,6 +227,7 @@ class AIStore:
     def delete_endpoint(self, endpoint_id: int) -> bool:
         with self._lock:
             self._conn.execute("DELETE FROM ai_api_keys WHERE endpoint_id = ?", (endpoint_id,))
+            self._conn.execute("DELETE FROM ai_models WHERE endpoint_id = ?", (endpoint_id,))
             cur = self._conn.execute("DELETE FROM ai_endpoints WHERE id = ?", (endpoint_id,))
             self._conn.commit()
             return cur.rowcount > 0
@@ -192,6 +235,109 @@ class AIStore:
     def endpoint_exists(self, endpoint_id: int) -> bool:
         with self._lock:
             return self._exists("ai_endpoints", endpoint_id)
+
+    # ── models ──────────────────────────────────────────────────────────
+
+    def list_models(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM ai_models ORDER BY id").fetchall()
+        return [_model_view(r) for r in rows]
+
+    def model_rows(self, *, enabled_only: bool = True) -> list[ModelRow]:
+        sql = "SELECT * FROM ai_models"
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        with self._lock:
+            rows = self._conn.execute(sql + " ORDER BY id").fetchall()
+        return [_model_row(r) for r in rows]
+
+    def create_model(
+        self,
+        model_id: str,
+        endpoint_id: int | None,
+        vision: bool,
+        reasoning: bool,
+        enabled: bool = True,
+    ) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO ai_models(endpoint_id, model_id, vision, reasoning, enabled, created_at) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (endpoint_id, model_id, int(vision), int(reasoning), int(enabled), time.time()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def update_model(self, model_row_id: int, fields: dict[str, Any]) -> bool:
+        """`fields` holds only the keys the caller set. endpoint_id may be None (any endpoint)."""
+        cols, args = [], []
+        for col in ("model_id", "endpoint_id", "vision", "reasoning", "enabled"):
+            if col not in fields:
+                continue
+            value = fields[col]
+            if col in ("vision", "reasoning", "enabled"):
+                if value is None:
+                    continue
+                value = int(bool(value))
+            if col == "model_id" and value is None:
+                continue
+            cols.append(f"{col} = ?")
+            args.append(value)
+        with self._lock:
+            if cols:
+                args.append(model_row_id)
+                cur = self._conn.execute(f"UPDATE ai_models SET {', '.join(cols)} WHERE id = ?", args)
+                self._conn.commit()
+                return cur.rowcount > 0
+            return self._exists("ai_models", model_row_id)
+
+    def delete_model(self, model_row_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM ai_models WHERE id = ?", (model_row_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def model_exists(self, model_row_id: int) -> bool:
+        with self._lock:
+            return self._exists("ai_models", model_row_id)
+
+    def legacy_model(self) -> str:
+        """The single model id from before the models table. Used only when no models rows exist."""
+        return str(self.get_settings().get("model") or "").strip()
+
+    def effective_models(self) -> list[ModelRow]:
+        """Enabled model rows, or the legacy single model when no rows exist at all."""
+        with self._lock:
+            any_rows = self._conn.execute("SELECT 1 FROM ai_models LIMIT 1").fetchone() is not None
+        if any_rows:
+            return self.model_rows(enabled_only=True)
+        legacy = self.legacy_model()
+        if not legacy:
+            return []
+        return [ModelRow(id=LEGACY_MODEL_ROW_ID, endpoint_id=None, model_id=legacy, vision=False, reasoning=False)]
+
+    def active_routes(self) -> list[Route]:
+        """Every (model, key) pair that can serve a request, models first, keys in id order."""
+        models = self.effective_models()
+        if not models:
+            return []
+        keys = self.active_keys()
+        routes: list[Route] = []
+        for m in models:
+            for k in keys:
+                if m.endpoint_id is not None and k.endpoint_id != m.endpoint_id:
+                    continue
+                routes.append(
+                    Route(
+                        key_id=(m.id, k.key_id),
+                        model_row_id=m.id,
+                        model_id=m.model_id,
+                        vision=m.vision,
+                        reasoning=m.reasoning,
+                        key=k,
+                    )
+                )
+        return routes
 
     # ── keys ────────────────────────────────────────────────────────────
 
@@ -270,6 +416,28 @@ class AIStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+
+def _model_row(row: sqlite3.Row) -> ModelRow:
+    return ModelRow(
+        id=int(row["id"]),
+        endpoint_id=row["endpoint_id"],
+        model_id=row["model_id"],
+        vision=bool(row["vision"]),
+        reasoning=bool(row["reasoning"]),
+    )
+
+
+def _model_view(row: sqlite3.Row) -> dict[str, Any]:
+    """Admin-facing view of a model row."""
+    return {
+        "id": row["id"],
+        "model_id": row["model_id"],
+        "endpoint_id": row["endpoint_id"],
+        "vision": bool(row["vision"]),
+        "reasoning": bool(row["reasoning"]),
+        "enabled": bool(row["enabled"]),
+    }
 
 
 def _key_view(row: sqlite3.Row) -> dict[str, Any]:
