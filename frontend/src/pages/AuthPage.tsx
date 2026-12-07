@@ -1,7 +1,7 @@
 /** /login — sign in, sign up, and recovery, against the shared account system. */
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { authApi, setToken, type PublicUser } from '../lib/authApi';
 import './AuthPage.css';
 
@@ -10,11 +10,15 @@ type Tab = 'signin' | 'signup' | 'recover';
 export function AuthPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  // /signup opens on the create-account tab, /login on sign in. Deep links to
+  // either are shared from the landing page and the nav, so the entry point
+  // should decide what the visitor sees first.
+  const startsOn = location.pathname.replace(/\/+$/, '').endsWith('/signup') ? 'signup' : 'signin';
   // Where RequireAuth bounced them from. Defaults to the editor; never back to
   // /login itself, which would loop.
   const from = (location.state as { from?: string } | null)?.from || '/editor';
-  const target = from.startsWith('/login') ? '/editor' : from;
-  const [tab, setTab] = useState<Tab>('signin');
+  const target = from.startsWith('/login') || from.startsWith('/signup') ? '/editor' : from;
+  const [tab, setTab] = useState<Tab>(startsOn);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -187,6 +191,9 @@ export function AuthPage() {
           >
             Sign out
           </button>
+          <Link to="/" className="auth-link">
+            Back to the landing page
+          </Link>
         </div>
       </div>
     );
@@ -194,8 +201,18 @@ export function AuthPage() {
 
   return (
     <div className="auth-page">
+      <Link to="/" className="auth-brand">
+        <span className="auth-brand__mark">⚡</span> powerx
+      </Link>
       <form className="auth-card" onSubmit={tab === 'signin' ? doSignIn : tab === 'signup' ? doSignUp : doRecover}>
         <h1>{tab === 'signin' ? 'Sign in' : tab === 'signup' ? 'Create an account' : 'Recover your account'}</h1>
+        <p className="auth-muted">
+          {tab === 'signup'
+            ? 'One account for the simulator. Your circuits still stay on your device.'
+            : tab === 'recover'
+              ? 'Use the 16-character code you were given at sign-up.'
+              : 'Welcome back.'}
+        </p>
         <div className="auth-tabs">
           {(['signin', 'signup', 'recover'] as Tab[]).map((t) => (
             <button key={t} type="button" className={tab === t ? 'is-on' : ''} onClick={() => { setTab(t); setError(''); }}>

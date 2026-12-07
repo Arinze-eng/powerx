@@ -12,6 +12,7 @@ import { ExampleEditorPage } from './pages/ExampleEditorPage';
 import { ImageToCodePage } from './pages/ImageToCodePage';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
+import { LandingPage } from './pages/LandingPage';
 import { RequireAuth } from './components/auth/RequireAuth';
 import { LocaleSync } from './i18n/LocaleSync';
 import { NON_DEFAULT_LOCALES } from './i18n/config';
@@ -43,7 +44,10 @@ function RootRoute(): ReactElement | null {
   const proHome = proRoutes.find((r) => r.index);
   if (proHome) return proHome.element;
   if (import.meta.env.VITE_PRO_BUILD && !settled) return null;
-  return <Navigate to="/editor" replace />;
+  // OSS build: '/' is the landing page, not the editor. The editor is gated by
+  // RequireAuth, so sending a signed-out visitor straight there would just
+  // bounce them to /login with no idea what the site is.
+  return <LandingPage />;
 }
 
 const ROOT_ELEMENT: ReactElement = <RootRoute />;

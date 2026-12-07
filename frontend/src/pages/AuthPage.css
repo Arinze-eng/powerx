@@ -143,3 +143,42 @@
   padding: 0;
   font-family: inherit;
 }
+
+.auth-brand {
+  position: fixed;
+  top: 20px;
+  left: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 17px;
+  color: #0b1020;
+  text-decoration: none;
+}
+
+.auth-brand__mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #5b5bf0, #17b6a8);
+  font-size: 14px;
+}
+
+.auth-page {
+  background:
+    radial-gradient(900px 420px at 12% -10%, rgba(91, 91, 240, 0.14), transparent 60%),
+    radial-gradient(700px 380px at 88% 0%, rgba(23, 182, 168, 0.14), transparent 55%),
+    #fff;
+}
+
+.auth-card {
+  margin-top: 34px;
+}
+
+.auth-foot-link {
+  text-align: center;
+  font-size: 13px;
+}
