@@ -271,6 +271,22 @@ COPY backend/sdk/ ./sdk/
 # run with: docker exec velxio-app python /app/scripts/<script> --apply
 COPY backend/scripts/ ./scripts/
 
+# Compact library index for the library manager search. arduino-cli's own
+# `lib search` loads the whole 62 MB index per query and got the 512 MB
+# container OOM-killed on short queries; the backend searches this small
+# file instead (see backend/app/services/library_index.py). Built in an
+# isolated data dir (--config-file), so /root/.arduino15 stays untouched: the
+# entrypoint treats that dir's arduino-cli.yaml as "already configured".
+# A failed download does not fail the image; search then uses the fallback.
+RUN set -e; \
+    d=/tmp/acli-index; mkdir -p "$d"; \
+    printf 'directories:\n  data: %s/data\n  downloads: %s/downloads\n  user: %s/user\n' "$d" "$d" "$d" > "$d/cli.yaml"; \
+    if arduino-cli --config-file "$d/cli.yaml" lib update-index \
+        && python3 scripts/build_library_index.py "$d/data/library_index.json" /opt/velxio/library-index.json.gz; \
+    then echo "[library-index] built"; \
+    else echo "[library-index] build failed; library search will use the arduino-cli fallback"; fi; \
+    rm -rf "$d"
+
 # Setup Nginx configuration. Remove Debian's stock site so it doesn't shadow
 # ours as the default_server (was Issue #108: users behind reverse proxies got
 # the "Welcome to nginx" page because the stock site claimed default_server).

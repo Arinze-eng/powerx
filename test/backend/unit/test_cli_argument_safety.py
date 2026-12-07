@@ -45,6 +45,11 @@ class LibCommandsEndOptionsFirst(unittest.TestCase):
         patcher = mock.patch.object(subprocess, "run", side_effect=fake_run)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Search uses the compact index when one is built; pin it absent so
+        # these cases exercise the arduino-cli fallback they are about.
+        index_patch = mock.patch("app.services.library_index.load_compact", return_value=None)
+        index_patch.start()
+        self.addCleanup(index_patch.stop)
         self.svc = ArduinoCLIService.__new__(ArduinoCLIService)
         self.svc.cli_path = "arduino-cli"
 
@@ -53,7 +58,9 @@ class LibCommandsEndOptionsFirst(unittest.TestCase):
         self.assertEqual(argv[argv.index("--") + 1:], [text], argv)
 
     def test_a_search_that_looks_like_an_option_is_searched_for(self):
-        for q in ("-v", "--log-file=/srv/example/x", "Servo"):
+        # "--v": option-shaped, and three characters so it reaches arduino-cli (the
+        # fallback refuses shorter queries).
+        for q in ("--v", "--log-file=/srv/example/x", "Servo"):
             self.calls.clear()
             asyncio.run(self.svc.search_libraries(q))
             self.assertEqual(len(self.calls), 1)

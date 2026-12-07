@@ -1243,6 +1243,27 @@ class ArduinoCLIService:
         """
         Search for Arduino libraries
         """
+        # Primary path: the compact index built at image build time. It is
+        # searched in memory, so a search costs milliseconds and a few MB.
+        # See app/services/library_index.py for why arduino-cli is not used here.
+        from app.services import library_index
+        try:
+            compact = library_index.load_compact()
+        except Exception as e:
+            print(f"Library index load failed, using arduino-cli: {e}")
+            compact = None
+        if compact is not None:
+            return {"success": True, "libraries": library_index.search(compact, query)}
+
+        # Fallback (no compact index, e.g. a local dev run). arduino-cli loads
+        # the whole index per call, and a short query matches most of it, so
+        # refuse short queries here rather than blow the memory limit.
+        if len(query.strip()) < library_index.FALLBACK_MIN_QUERY:
+            return {
+                "success": False,
+                "error": f"Type at least {library_index.FALLBACK_MIN_QUERY} characters to search libraries.",
+            }
+
         try:
             def _run():
                 return subprocess.run(
