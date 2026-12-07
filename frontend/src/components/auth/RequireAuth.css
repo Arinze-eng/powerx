@@ -1,0 +1,35 @@
+.account-chip {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+}
+
+.account-chip__name {
+  font-weight: 600;
+}
+
+.account-chip__out {
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: transparent;
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.account-chip__out:hover {
+  border-color: #f87171;
+  color: #fecaca;
+}

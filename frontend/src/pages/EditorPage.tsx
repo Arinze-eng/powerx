@@ -39,7 +39,10 @@ import { EditorMenuBar } from '../components/editor/EditorMenuBar';
 import type { CompilationLog } from '../utils/compilationLogger';
 import { isTypingTarget } from '../utils/isTypingTarget';
 import { AssistantPanel } from '../components/assistant/AssistantPanel';
+import { useNavigate } from 'react-router-dom';
+import { authApi } from '../lib/authApi';
 import '../App.css';
+import '../components/auth/RequireAuth.css';
 import '../components/editor/Workspace.css';
 
 const MOBILE_BREAKPOINT = 768;
@@ -889,9 +892,52 @@ export const EditorPage: React.FC = () => {
         onClose={() => setShowNewProjectDialog(false)}
       />
       <AssistantPanel />
+      <AccountChip />
       {/* Slot reserved for the private pro overlay (e.g. agent chat panel).
           Self-hosted builds without an overlay see nothing here. */}
       <div data-velxio-slot="agent-chat" />
     </div>
   );
 };
+
+/**
+ * Who you are signed in as, with a sign-out. Renders nothing when the host has
+ * auth disabled and there is no session, so self-hosted anonymous builds keep
+ * their original chrome.
+ */
+function AccountChip() {
+  const navigate = useNavigate();
+  const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([authApi.status().catch(() => ({ enabled: false })), authApi.me().catch(() => ({ user: null }))]).then(
+      ([status, me]) => {
+        if (!alive) return;
+        setEnabled(Boolean(status.enabled));
+        if (me.user) setUser({ name: me.user.name, email: me.user.email });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!enabled || !user) return null;
+  return (
+    <div className="account-chip" title={`${user.email} — click to sign out`}>
+      <span className="account-chip__name">{user.name.split(' ')[0]}</span>
+      <button
+        type="button"
+        className="account-chip__out"
+        onClick={() => {
+          authApi.signOut();
+          navigate('/login');
+        }}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}

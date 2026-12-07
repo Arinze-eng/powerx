@@ -1,7 +1,7 @@
 /** /login — sign in, sign up, and recovery, against the shared account system. */
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { authApi, setToken, type PublicUser } from '../lib/authApi';
 import './AuthPage.css';
 
@@ -9,6 +9,11 @@ type Tab = 'signin' | 'signup' | 'recover';
 
 export function AuthPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  // Where RequireAuth bounced them from. Defaults to the editor; never back to
+  // /login itself, which would loop.
+  const from = (location.state as { from?: string } | null)?.from || '/editor';
+  const target = from.startsWith('/login') ? '/editor' : from;
   const [tab, setTab] = useState<Tab>('signin');
   const [user, setUser] = useState<PublicUser | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,10 +60,10 @@ export function AuthPage() {
         setRecoveryCode(result.recoveryCode);
         setConfirming(true);
       } else {
-        navigate('/editor');
+        navigate(target, { replace: true });
       }
     },
-    [navigate],
+    [navigate, target],
   );
 
   const run = async (fn: () => Promise<unknown>, okText = '') => {
@@ -105,7 +110,7 @@ export function AuthPage() {
       setConfirming(false);
       setRecoveryCode(null);
       setCodeEntry('');
-      navigate('/editor');
+      navigate(target, { replace: true });
     });
   };
 
@@ -164,7 +169,7 @@ export function AuthPage() {
             {user.name} · {user.email}
             {user.role === 'admin' ? ' · admin' : ''}
           </p>
-          <button type="button" className="auth-btn auth-btn--primary" onClick={() => navigate('/editor')}>
+          <button type="button" className="auth-btn auth-btn--primary" onClick={() => navigate(target, { replace: true })}>
             Open the editor
           </button>
           {user.role === 'admin' && (

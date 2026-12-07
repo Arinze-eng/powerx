@@ -12,6 +12,7 @@ import { ExampleEditorPage } from './pages/ExampleEditorPage';
 import { ImageToCodePage } from './pages/ImageToCodePage';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
+import { RequireAuth } from './components/auth/RequireAuth';
 import { LocaleSync } from './i18n/LocaleSync';
 import { NON_DEFAULT_LOCALES } from './i18n/config';
 import { useProRoutes, useProRoutesSettled } from './lib/proRoutes';
@@ -49,20 +50,22 @@ const ROOT_ELEMENT: ReactElement = <RootRoute />;
 
 const ROUTES: { path: string; element: ReactElement; index?: boolean }[] = [
   { path: '/', element: ROOT_ELEMENT, index: true },
-  { path: 'editor', element: <EditorPage /> },
-  { path: 'examples', element: <ExamplesPage /> },
+  // Sign-in is the only unauthenticated page besides the SEO example landings.
+  { path: 'login', element: <AuthPage /> },
+  { path: 'signup', element: <AuthPage /> },
+  // Everything below needs an account while auth is enabled on the host.
+  { path: 'editor', element: <RequireAuth><EditorPage /></RequireAuth> },
+  { path: 'examples', element: <RequireAuth><ExamplesPage /></RequireAuth> },
   // /examples/<id> = SEO landing (preview, badges, "Open in Simulator" CTA).
   // /example/<id>  = live editor with the example pre-loaded; the URL
   //                  stays pinned so links are shareable + bookmarkable.
   // Singular vs plural is intentional — Google indexes the plural landings.
   { path: 'examples/:exampleId', element: <ExampleDetailPage /> },
-  { path: 'example/:exampleId', element: <ExampleEditorPage /> },
+  { path: 'example/:exampleId', element: <RequireAuth><ExampleEditorPage /></RequireAuth> },
   // Standalone tool: image to monochrome C byte array for OLED displays.
-  { path: 'tools/image-to-code', element: <ImageToCodePage /> },
+  { path: 'tools/image-to-code', element: <RequireAuth><ImageToCodePage /></RequireAuth> },
   // AI admin panel: model + endpoints + keys. Login gate is inside the page.
   { path: 'admin', element: <AdminPage /> },
-  { path: 'login', element: <AuthPage /> },
-  { path: 'signup', element: <AuthPage /> },
   // Everything a VISITOR sees — landing, about, pricing, docs, the SEO
   // simulator landings, version showcases — moved to the pro overlay
   // (registerProRoutes, see pro pages/marketing). The OSS build is the
