@@ -11,6 +11,7 @@ import { ExampleDetailPage } from './pages/ExampleDetailPage';
 import { ExampleEditorPage } from './pages/ExampleEditorPage';
 import { ImageToCodePage } from './pages/ImageToCodePage';
 import { AdminPage } from './pages/AdminPage';
+import { AuthPage } from './pages/AuthPage';
 import { LocaleSync } from './i18n/LocaleSync';
 import { NON_DEFAULT_LOCALES } from './i18n/config';
 import { useProRoutes, useProRoutesSettled } from './lib/proRoutes';
@@ -60,6 +61,8 @@ const ROUTES: { path: string; element: ReactElement; index?: boolean }[] = [
   { path: 'tools/image-to-code', element: <ImageToCodePage /> },
   // AI admin panel: model + endpoints + keys. Login gate is inside the page.
   { path: 'admin', element: <AdminPage /> },
+  { path: 'login', element: <AuthPage /> },
+  { path: 'signup', element: <AuthPage /> },
   // Everything a VISITOR sees — landing, about, pricing, docs, the SEO
   // simulator landings, version showcases — moved to the pro overlay
   // (registerProRoutes, see pro pages/marketing). The OSS build is the

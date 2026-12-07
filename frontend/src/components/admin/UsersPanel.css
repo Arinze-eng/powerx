@@ -1,0 +1,160 @@
+.users-panel {
+  margin-top: 24px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+
+.users-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.users-head h2 {
+  margin: 0 0 2px;
+}
+
+.users-muted {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.users-tools {
+  display: flex;
+  gap: 8px;
+}
+
+.users-tools input {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 13px;
+  min-width: 240px;
+  font-family: inherit;
+}
+
+.users-table-wrap {
+  overflow-x: auto;
+}
+
+.users-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.users-table th {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #475569;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.users-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: top;
+}
+
+.users-table tr.is-blocked td {
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.users-email {
+  word-break: break-all;
+}
+
+.users-reveal {
+  margin-top: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  background: #eef2ff;
+  color: #312e81;
+  border: 1px dashed #6366f1;
+  border-radius: 6px;
+  padding: 4px 8px;
+  display: inline-block;
+  user-select: all;
+}
+
+.users-role {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.users-role--admin {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.users-role--user {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.users-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.users-btn {
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  margin-left: 4px;
+}
+
+.users-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.users-btn--block {
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.users-btn--unblock {
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.users-empty {
+  text-align: center;
+  color: #94a3b8;
+  padding: 24px !important;
+}
+
+.users-error {
+  color: #dc2626;
+  font-size: 13px;
+}
+
+.users-audit {
+  margin-top: 14px;
+  font-size: 13px;
+  color: #475569;
+}
+
+.users-audit ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}

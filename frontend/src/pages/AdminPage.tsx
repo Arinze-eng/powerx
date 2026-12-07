@@ -18,6 +18,8 @@ import {
   type AdminKey,
   type KeyTestResult,
 } from '../lib/aiApi';
+import { authApi, type PublicUser } from '../lib/authApi';
+import { UsersPanel } from '../components/admin/UsersPanel';
 import './AdminPage.css';
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
@@ -145,10 +147,43 @@ export function AdminPage() {
               Registered on the server: {config.context_sources.join(', ') || 'none'}.
             </p>
           </section>
+          <UsersPanelForAdmin />
         </>
       )}
     </div>
   );
+}
+
+/**
+ * The users table is gated by its own account session (a JWT from /api/auth),
+ * separate from this page's ADMIN_PASSWORD sign-in, so an operator can be
+ * signed in here and still not be a role=admin account. Renders nothing until
+ * such an account is present.
+ */
+function UsersPanelForAdmin() {
+  const [viewer, setViewer] = useState<PublicUser | null>(null);
+
+  useEffect(() => {
+    void authApi
+      .me()
+      .then((r) => {
+        if (r.user?.role === 'admin') setViewer(r.user);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  if (!viewer) {
+    return (
+      <section className="admin-card">
+        <h2>Users</h2>
+        <p className="admin-muted">
+          Sign in at <a href="/login">/login</a> with a role=admin account to list, block and reveal user recovery
+          codes.
+        </p>
+      </section>
+    );
+  }
+  return <UsersPanel viewer={viewer} />;
 }
 
 // ── login ──────────────────────────────────────────────────────────────────

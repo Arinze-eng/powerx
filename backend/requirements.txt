@@ -28,3 +28,6 @@ wasmtime>=20.0
 zstandard>=0.22.0
 # AI assistant: encrypts the admin-entered upstream API keys at rest (app/ai/store.py).
 cryptography>=42.0
+
+# Auth: shared Postgres account system (signup/signin/recovery/admin).
+asyncpg>=0.29

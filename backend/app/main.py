@@ -133,8 +133,10 @@ app.include_router(news.router, prefix="/api/news", tags=["news"])
 # AI assistant + admin model config. Admin routes need ADMIN_PASSWORD; the
 # assistant is open to anyone and rate-limited per IP (see app/ai/routes.py).
 from app.ai.routes import admin_router as ai_admin_router, assistant_router as ai_assistant_router
+from app.auth import auth_router
 app.include_router(ai_admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(ai_assistant_router, prefix="/api/assistant", tags=["assistant"])
+app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
 
 # Optional pro extension. The `app.pro` package only exists in private builds
 # (overlaid at Docker build time by an external repo) — its absence in the
