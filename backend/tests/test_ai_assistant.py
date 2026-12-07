@@ -517,8 +517,13 @@ def test_tool_surface_by_mode():
     act = {t["function"]["name"] for t in tools_for_mode("act")}
     assert draw == {t["function"]["name"] for t in DRAW_TOOLS}
     assert act == {t["function"]["name"] for t in ACT_TOOLS}
-    # Draw authors the canvas but must not build.
-    assert {"add_component", "add_wire", "move_component", "list_parts"} <= draw
+    # Draw authors the complete canvas, including board instances and their wiring.
+    assert {
+        "add_component", "add_wire", "move_component", "list_parts",
+        "list_boards", "add_board", "move_board", "remove_board", "set_active_board",
+    } <= draw
+    assert "control_button" not in draw
+    assert "control_button" in act
     assert not {"compile", "start_simulation", "write_serial"} & draw
     assert act > draw
 
@@ -535,7 +540,7 @@ def test_draw_mode_gets_the_drawing_tools(app_env):
     )
     assert r.status_code == 200, r.text
     names = {t["function"]["name"] for t in seen[-1]["body"]["tools"]}
-    assert {"add_component", "add_wire"} <= names
+    assert {"add_component", "add_wire", "list_boards", "add_board", "set_active_board"} <= names
     assert "compile" not in names
     assert "Draw the requested circuit" in seen[-1]["body"]["messages"][0]["content"]
 

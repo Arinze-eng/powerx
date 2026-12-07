@@ -16,7 +16,8 @@ import { boardPinPosition } from '../../utils/boardGeometry';
 import { collectComponentObstacles, routeAroundObstacles } from '../../utils/wireAutoRoute';
 import { autoWireColor } from '../../utils/wireUtils';
 import { generateUUID } from '../../utils/uuid';
-import { BOARD_KIND_LABELS } from '../../types/board';
+import { BOARD_KIND_LABELS, isKnownBoardKind, type BoardKind } from '../../types/board';
+import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 
@@ -152,6 +153,105 @@ function listParts(args: Record<string, unknown>): ToolOutcome {
   return ok({ query, total, shown: parts.length, parts });
 }
 
+function listBoards(args: Record<string, unknown>): ToolOutcome {
+  const query = String(args.query ?? '').trim().toLowerCase();
+  const kinds = [
+    ...Object.entries(BOARD_KIND_LABELS).map(([id, name]) => ({ id, name })),
+    ...listProBoards().map((board) => ({ id: board.kind, name: board.label })),
+  ]
+    .filter((board, index, all) => all.findIndex((candidate) => candidate.id === board.id) === index)
+    .filter(({ id, name }) => !query || `${id} ${name}`.toLowerCase().includes(query));
+  const sim = useSimulatorStore.getState();
+  const boards = sim.boards.map((board) => ({
+    id: board.id,
+    type: board.boardKind,
+    name: board.name || boardLabel(board.boardKind),
+    x: board.x,
+    y: board.y,
+    active: board.id === sim.activeBoardId,
+    running: board.running,
+    language: board.languageMode,
+  }));
+  return ok({ supported: kinds, boards, active_board_id: sim.activeBoardId });
+}
+
+function boardLabel(kind: string): string {
+  return BOARD_KIND_LABELS[kind as BoardKind] ?? listProBoards().find((board) => board.kind === kind)?.label ?? kind;
+}
+
+function addBoard(args: Record<string, unknown>): ToolOutcome {
+  const type = String(args.type ?? '').trim();
+  const x = Number(args.x);
+  const y = Number(args.y);
+  if (!type || !isKnownBoardKind(type)) return fail(`Unknown board type "${type}". Call list_boards for supported types.`);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
+  const sim = useSimulatorStore.getState();
+  const id = sim.addBoard(type as BoardKind, x, y, `${type}-${generateUUID()}`);
+  // Building a new board normally means compiling/running it next. Explicitly
+  // activate it so the editor file group and compiler target follow the agent.
+  useSimulatorStore.getState().setActiveBoardId(id);
+  return ok({ id, type, name: boardLabel(type), x, y, active: true });
+}
+
+function moveBoard(args: Record<string, unknown>): ToolOutcome {
+  const boardId = String(args.board_id ?? '');
+  const x = Number(args.x);
+  const y = Number(args.y);
+  const sim = useSimulatorStore.getState();
+  const board = sim.boards.find((entry) => entry.id === boardId);
+  if (!board) return fail(`No board with id "${boardId}".`);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
+  const from = { x: board.x, y: board.y };
+  const to = { x, y };
+  if (from.x === to.x && from.y === to.y) return ok({ id: boardId, x, y, unchanged: true });
+  sim.setBoardPosition(to, boardId);
+  const moved = useSimulatorStore.getState().boards.find((entry) => entry.id === boardId);
+  if (!moved || moved.x !== x || moved.y !== y) return fail('The board could not be moved, possibly because its simulation is running.');
+  const setPose = (pos: { x: number; y: number }) => {
+    const state = useSimulatorStore.getState();
+    state.setBoardPosition(pos, boardId);
+    state.updateWirePositions(boardId);
+  };
+  useSimulatorStore.getState().pushCommand({
+    description: 'Move board',
+    execute: () => setPose(to),
+    undo: () => setPose(from),
+  }, { applyNow: false });
+  useSimulatorStore.getState().updateWirePositions(boardId);
+  return ok({ id: boardId, x, y });
+}
+
+function removeBoard(args: Record<string, unknown>): ToolOutcome {
+  const boardId = String(args.board_id ?? '');
+  const sim = useSimulatorStore.getState();
+  if (!sim.boards.some((board) => board.id === boardId)) return fail(`No board with id "${boardId}".`);
+  sim.removeBoard(boardId);
+  return ok({ removed: boardId });
+}
+
+function setActiveBoard(args: Record<string, unknown>): ToolOutcome {
+  const boardId = String(args.board_id ?? '');
+  const before = useSimulatorStore.getState();
+  if (!before.boards.some((board) => board.id === boardId)) return fail(`No board with id "${boardId}".`);
+  before.setActiveBoardId(boardId);
+  return ok({ active_board_id: useSimulatorStore.getState().activeBoardId });
+}
+
+function controlButton(args: Record<string, unknown>): ToolOutcome {
+  const componentId = String(args.component_id ?? '');
+  const action = String(args.action ?? '');
+  const component = findPart(componentId);
+  if (!component) return fail(`No component with id "${componentId}".`);
+  if (action !== 'press' && action !== 'release') return fail('action must be "press" or "release".');
+  const el = document.getElementById(componentId) as (HTMLElement & { pressed?: boolean }) | null;
+  if (!el || el.tagName.toLowerCase() !== 'wokwi-pushbutton') {
+    return fail(`Component "${componentId}" is not a mounted pushbutton.`);
+  }
+  el.pressed = action === 'press';
+  el.dispatchEvent(new CustomEvent(action === 'press' ? 'button-press' : 'button-release', { bubbles: true }));
+  return ok({ id: componentId, action, simulation_running: useSimulatorStore.getState().running });
+}
+
 function addPart(args: Record<string, unknown>): ToolOutcome {
   const type = String(args.type ?? '').trim();
   const x = Number(args.x);
@@ -190,9 +290,12 @@ function movePart(args: Record<string, unknown>): ToolOutcome {
   const y = Number(args.y);
   if (!findPart(componentId)) return fail(`No part with id "${componentId}".`);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
-  // updateComponent carries its own undo record and re-routes attached wires,
-  // which is exactly what dragging the part does.
-  useSimulatorStore.getState().updateComponent(componentId, { x, y });
+  const from = { x: findPart(componentId)!.x, y: findPart(componentId)!.y };
+  // Match the canvas drag-end path: mutate/reroute first, then record the
+  // already-applied move so Ctrl+Z and redo work for assistant-authored edits.
+  const sim = useSimulatorStore.getState();
+  sim.updateComponent(componentId, { x, y });
+  sim.recordMove(componentId, from, { x, y });
   return ok({ id: componentId, x, y });
 }
 
@@ -362,6 +465,18 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return applyProjectFile(String(args.path ?? ''), String(args.content ?? ''));
       case 'list_parts':
         return listParts(args);
+      case 'list_boards':
+        return listBoards(args);
+      case 'add_board':
+        return addBoard(args);
+      case 'move_board':
+        return moveBoard(args);
+      case 'remove_board':
+        return removeBoard(args);
+      case 'set_active_board':
+        return setActiveBoard(args);
+      case 'control_button':
+        return controlButton(args);
       case 'add_component':
         return addPart(args);
       case 'set_property':

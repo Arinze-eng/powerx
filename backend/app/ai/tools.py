@@ -68,6 +68,38 @@ _DRAW_TOOLS: list[dict[str, Any]] = [
         [],
     ),
     _fn(
+        "list_boards",
+        "List supported board types and the boards currently placed on the canvas. "
+        "Use this before add_board when choosing an Arduino, ESP32, Pico, STM32 or Pi.",
+        {"query": _STR},
+        [],
+    ),
+    _fn(
+        "add_board",
+        "Place a supported development board on the canvas. `type` must be a board kind "
+        "returned by list_boards. Returns the board instance id; use that id for wires and board tools.",
+        {"type": _STR, "x": _NUM, "y": _NUM},
+        ["type", "x", "y"],
+    ),
+    _fn(
+        "move_board",
+        "Move a board instance on the canvas. Attached wires follow the board pins.",
+        {"board_id": _STR, "x": _NUM, "y": _NUM},
+        ["board_id", "x", "y"],
+    ),
+    _fn(
+        "remove_board",
+        "Remove a board from the canvas, including wires attached to it. This does not delete other boards.",
+        {"board_id": _STR},
+        ["board_id"],
+    ),
+    _fn(
+        "set_active_board",
+        "Select which placed board is active for editing, compiling and running code.",
+        {"board_id": _STR},
+        ["board_id"],
+    ),
+    _fn(
         "add_component",
         "Place a part on the canvas. `type` is the part's metadata id from list_parts "
         "(e.g. 'led', 'resistor', 'pushbutton'). Returns the new component id. "
@@ -82,7 +114,7 @@ _DRAW_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "set_property",
-        "Set one property of a placed part (e.g. an LED colour, a resistor value, a board's kind).",
+        "Set one property of a placed component (e.g. an LED colour, resistor value or sensor setting).",
         {"component_id": _STR, "key": _STR, "value": {}},
         ["component_id", "key", "value"],
     ),
@@ -119,6 +151,12 @@ _DRAW_TOOLS: list[dict[str, Any]] = [
 ]
 
 _SIM_TOOLS: list[dict[str, Any]] = [
+    _fn(
+        "control_button",
+        "Press or release a pushbutton component on the canvas. The board's simulation should be running to observe the input in firmware.",
+        {"component_id": _STR, "action": {"type": "string", "enum": ["press", "release"]}},
+        ["component_id", "action"],
+    ),
     _fn(
         "compile",
         "Compile the project's sketch for the active board. Returns success and any errors.",
