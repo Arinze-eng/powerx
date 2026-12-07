@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.auth import crypto, db, store
+from app.billing import service as billing_service
 
 router = APIRouter()
 
@@ -274,6 +275,7 @@ async def admin_users(
     search: str = "",
     admin: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
+    await billing_service.ensure_schema()
     rows = await store.list_users(search.strip()[:120])
     stats = await store.user_stats()
     return {
@@ -290,6 +292,7 @@ async def admin_users(
                 "recoveryConfirmed": r["recovery_confirmed_at"] is not None,
                 "creditChecks": r.get("credit_checks"),
                 "unlimited": r.get("unlimited"),
+                "credits": int(r.get("credits") or 0),
             }
             for r in rows
         ],

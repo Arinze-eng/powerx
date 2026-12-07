@@ -1,0 +1,145 @@
+.simulation-history-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 58%);
+}
+
+.simulation-history-dialog {
+  width: min(620px, 100%);
+  max-height: min(720px, 90vh);
+  overflow: auto;
+  padding: 20px;
+  color: var(--wb-12);
+  background: var(--wb-3);
+  border: 1px solid var(--wb-7);
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgb(0 0 0 / 40%);
+}
+
+.simulation-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.simulation-history-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.simulation-history-header p {
+  margin: 6px 0 0;
+  color: var(--wb-10);
+  font-size: 13px;
+}
+
+.simulation-history-close {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--wb-11);
+  background: transparent;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.simulation-history-close:hover {
+  background: var(--wb-5);
+}
+
+.simulation-history-list {
+  display: grid;
+  gap: 8px;
+}
+
+.simulation-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--wb-6);
+  border-radius: 8px;
+}
+
+.simulation-history-meta {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.simulation-history-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.simulation-history-meta span {
+  color: var(--wb-10);
+  font-size: 12px;
+}
+
+.simulation-history-item button,
+.simulation-history-more {
+  flex-shrink: 0;
+  padding: 7px 11px;
+  color: var(--wb-12);
+  background: var(--wb-5);
+  border: 1px solid var(--wb-7);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.simulation-history-item button:hover:not(:disabled),
+.simulation-history-more:hover:not(:disabled) {
+  background: var(--wb-6);
+}
+
+.simulation-history-item button:disabled,
+.simulation-history-more:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.simulation-history-more {
+  display: block;
+  margin: 14px auto 0;
+}
+
+.simulation-history-empty {
+  padding: 24px 8px;
+  color: var(--wb-10);
+  text-align: center;
+}
+
+.simulation-history-error {
+  padding: 10px 12px;
+  color: var(--color-feedback-error);
+  background: var(--color-feedback-error-soft);
+  border-radius: 6px;
+}
+
+@media (max-width: 520px) {
+  .simulation-history-backdrop {
+    padding: 10px;
+  }
+
+  .simulation-history-dialog {
+    padding: 16px;
+  }
+
+  .simulation-history-item {
+    align-items: flex-start;
+  }
+
+  .simulation-history-meta span {
+    line-height: 1.4;
+  }
+}

@@ -9,6 +9,7 @@ import { useLocalizedHref, useCurrentLocale } from '../../i18n/useLocalizedNavig
 import { blogUrlFor } from '../../i18n/path';
 import { trackVisitGitHub, trackVisitDiscord } from '../../utils/analytics';
 import { applyStripLayout, STRIP_BELOW_CLASS } from './headerStripFit';
+import { CreditBalanceBadge } from '../billing/CreditBalanceBadge';
 import './LanguageSwitcher.css';
 
 const GITHUB_URL = 'https://github.com/davidmonterocrespo24/velxio';
@@ -254,6 +255,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
             the single-row layout. */}
         {!editorToolbar && (
         <div className="header-right">
+          <CreditBalanceBadge />
           {/* Hidden on the marketing pages, which pin themselves to dark
               (pro DarkSurface) — offering a switch that visibly does nothing
               would be worse than not offering one. */}

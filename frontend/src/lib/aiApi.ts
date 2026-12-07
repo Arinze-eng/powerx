@@ -5,6 +5,7 @@
  */
 
 import { getApiBase } from './apiBase';
+import { getToken } from './authApi';
 
 const TOKEN_KEY = 'velxio.admin.token';
 
@@ -178,12 +179,15 @@ export async function assistantComplete(
   context: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<AssistantReply> {
+  const token = getToken();
   const res = await fetch(`${getApiBase()}/assistant/complete`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ mode, messages, context }),
     signal,
   });
   if (!res.ok) throw await readError(res);
-  return (await res.json()) as AssistantReply;
+  const result = (await res.json()) as AssistantReply;
+  window.dispatchEvent(new Event('credits-balance-update'));
+  return result;
 }

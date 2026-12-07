@@ -15,6 +15,8 @@ from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service
 from app.ai.tools import tools_for_mode
+from app.auth.routes import require_auth_enabled, require_user
+from app.billing import service as billing_service
 
 admin_router = APIRouter()
 assistant_router = APIRouter()
@@ -397,8 +399,11 @@ def _clean_message(msg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@assistant_router.post("/complete")
-async def assistant_complete(request: Request) -> JSONResponse:
+@assistant_router.post("/complete", dependencies=[Depends(require_auth_enabled)])
+async def assistant_complete(
+    request: Request,
+    user: dict[str, Any] = Depends(require_user),
+) -> JSONResponse:
     raw = await request.body()
     if len(raw) > limits.MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail="Request is too large.")
@@ -429,15 +434,27 @@ async def assistant_complete(request: Request) -> JSONResponse:
     system = {"role": "system", "content": _build_system(settings, body.mode, body.context)}
 
     try:
+        charge_reference, _balance_after_charge = await billing_service.charge_ai_call(user["id"])
+    except ValueError as exc:
+        return JSONResponse(status_code=402, content={"detail": str(exc)})
+    except RuntimeError as exc:
+        return JSONResponse(status_code=503, content={"detail": "Credits are not available."})
+
+    try:
         data = await service.complete([system, *messages], tools_for_mode(body.mode))
     except AIUnavailable as exc:
+        await billing_service.refund_ai_call(user["id"], charge_reference)
         headers = {"Retry-After": str(int(exc.retry_after) + 1)} if exc.retry_after else None
         return JSONResponse(status_code=503, content={"detail": exc.message}, headers=headers)
     except AIUpstreamRejected as exc:
+        await billing_service.refund_ai_call(user["id"], charge_reference)
         return JSONResponse(
             status_code=502,
             content={"detail": f"The model rejected the request ({exc.status}): {exc.detail}"},
         )
+    except Exception:
+        await billing_service.refund_ai_call(user["id"], charge_reference)
+        raise
 
     choice = data["choices"][0]
     message = _clean_message(choice.get("message") or {})

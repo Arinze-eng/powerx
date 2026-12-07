@@ -1,0 +1,136 @@
+.credits-page {
+  min-height: 100vh;
+  padding: 18px 20px 48px;
+  color: #f2f6f8;
+  background: #091116;
+  box-sizing: border-box;
+  font-family: Inter, system-ui, sans-serif;
+}
+.credits-page__header {
+  max-width: 880px;
+  margin: 0 auto 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.credits-page__back {
+  color: #a8bac3;
+  text-decoration: none;
+  font-size: 14px;
+}
+.credits-page__back:hover {
+  color: #fff;
+}
+.credits-card {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: clamp(22px, 5vw, 42px);
+  border: 1px solid #26343b;
+  border-radius: 20px;
+  background: #101a20;
+  box-sizing: border-box;
+}
+.credits-eyebrow {
+  margin: 0 0 8px;
+  color: #35d0b8;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+.credits-card h1 {
+  margin: 0;
+  font-size: clamp(26px, 5vw, 38px);
+}
+.credits-lead {
+  margin: 12px 0 5px;
+  color: #b6c5cc;
+}
+.credits-lead strong {
+  color: #35d0b8;
+}
+.credits-copy {
+  margin: 0 0 24px;
+  color: #91a3ad;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.credits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.credits-pack {
+  padding: 20px;
+  border: 1px solid #26343b;
+  border-radius: 16px;
+  background: #0d171d;
+}
+.credits-pack__quantity {
+  font-size: clamp(26px, 5vw, 34px);
+  font-weight: 750;
+  line-height: 1.05;
+}
+.credits-pack__label {
+  color: #91a3ad;
+  font-size: 14px;
+}
+.credits-pack__price {
+  margin: 18px 0 15px;
+  font-size: 20px;
+}
+.credits-pack__button {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: #31cfb5;
+  color: #062420;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.credits-pack__button:hover {
+  background: #55e0c9;
+}
+.credits-footnote {
+  margin: 20px 0 0;
+  color: #90a0a8;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.credits-alert {
+  margin: 12px 0;
+  color: #b1f7e9;
+  font-size: 14px;
+}
+.credits-alert--error {
+  color: #ffb8b8;
+}
+.credits-refresh {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border: 1px solid #41525a;
+  border-radius: 8px;
+  background: transparent;
+  color: #d7e2e7;
+  cursor: pointer;
+}
+.credits-refresh:hover {
+  border-color: #31cfb5;
+}
+@media (max-width: 600px) {
+  .credits-page {
+    padding: 12px 12px 36px;
+  }
+  .credits-page__header {
+    margin-bottom: 16px;
+  }
+  .credits-grid {
+    grid-template-columns: 1fr;
+  }
+  .credits-pack {
+    padding: 18px;
+  }
+}

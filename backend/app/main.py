@@ -134,9 +134,13 @@ app.include_router(news.router, prefix="/api/news", tags=["news"])
 # assistant is open to anyone and rate-limited per IP (see app/ai/routes.py).
 from app.ai.routes import admin_router as ai_admin_router, assistant_router as ai_assistant_router
 from app.auth import auth_router
+from app.billing.routes import router as billing_router
+from app.simulation_history.routes import router as simulation_history_router
 app.include_router(ai_admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(ai_assistant_router, prefix="/api/assistant", tags=["assistant"])
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
+app.include_router(billing_router, prefix="/api", tags=["credits and payments"])
+app.include_router(simulation_history_router, prefix="/api", tags=["simulation history"])
 
 # Optional pro extension. The `app.pro` package only exists in private builds
 # (overlaid at Docker build time by an external repo) — its absence in the
@@ -198,4 +202,3 @@ def health_libcache():
     nothing to detail."""
     detail = health_detail()
     return detail if detail is not None else {"status": "healthy", "overlay": "oss"}
-

@@ -1,0 +1,36 @@
+.credit-balance-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(40, 209, 183, 0.42);
+  border-radius: 999px;
+  color: #dffbf6;
+  background: rgba(22, 143, 125, 0.18);
+  font:
+    600 12px/1.1 system-ui,
+    sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.credit-balance-badge:hover {
+  border-color: #28d1b7;
+  background: rgba(22, 143, 125, 0.3);
+}
+
+.credit-balance-badge__mark,
+.credit-balance-badge__plus {
+  color: #28d1b7;
+  font-size: 15px;
+  line-height: 1;
+}
+
+@media (max-width: 520px) {
+  .credit-balance-badge {
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+}

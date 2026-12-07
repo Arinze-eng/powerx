@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { authApi, AuthError, type PublicUser } from '../../lib/authApi';
+import { creditsApi } from '../../lib/creditsApi';
 import './UsersPanel.css';
 
 type AdminUser = {
@@ -20,7 +21,10 @@ type AdminUser = {
   lastSeen: string | null;
   createdAt: string | null;
   recoveryConfirmed: boolean;
+  credits: number;
 };
+
+type AdminPayment = Awaited<ReturnType<typeof creditsApi.adminPayments>>['payments'][number];
 
 function timeAgo(iso: string | null): string {
   if (!iso) return 'never';
@@ -38,21 +42,30 @@ function timeAgo(iso: string | null): string {
 
 export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [stats, setStats] = useState<{ total: number; blocked: number; active7: number } | null>(null);
+  const [stats, setStats] = useState<{ total: number; blocked: number; active7: number } | null>(
+    null,
+  );
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
-  const [reveals, setReveals] = useState<{ at: string | null; admin: string | null; user: string | null }[]>([]);
+  const [reveals, setReveals] = useState<
+    { at: string | null; admin: string | null; user: string | null }[]
+  >([]);
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
     try {
-      const r = await authApi.adminUsers(search.trim());
+      const [r, paymentResult] = await Promise.all([
+        authApi.adminUsers(search.trim()),
+        creditsApi.adminPayments(),
+      ]);
       setUsers(r.users);
       setStats(r.stats);
+      setPayments(paymentResult.payments);
     } catch (err) {
       setError(err instanceof AuthError ? err.message : 'Could not load users.');
     } finally {
@@ -61,11 +74,15 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   }, [search]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   useEffect(() => {
-    void authApi.adminReveals().then((r) => setReveals(r.reveals)).catch(() => undefined);
+    void authApi
+      .adminReveals()
+      .then((r) => setReveals(r.reveals))
+      .catch(() => undefined);
   }, []);
 
   const toggleBlock = async (u: AdminUser) => {
@@ -95,9 +112,33 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
     try {
       const r = await authApi.adminRecoveryCode(u.id);
       setRevealed((prev) => ({ ...prev, [u.id]: r.code }));
-      setReveals((prev) => [{ at: new Date().toISOString(), admin: viewer.email, user: u.email }, ...prev]);
+      setReveals((prev) => [
+        { at: new Date().toISOString(), admin: viewer.email, user: u.email },
+        ...prev,
+      ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No recovery code stored for that user.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const grantCredits = async (u: AdminUser) => {
+    const amount = Number(grantAmounts[u.id]);
+    if (!Number.isInteger(amount) || amount <= 0) {
+      setError('Enter a positive whole number of credits to grant.');
+      return;
+    }
+    setBusyId(u.id);
+    setError('');
+    setNotice('');
+    try {
+      const result = await creditsApi.adminGrant(u.id, amount, 'Manual admin grant');
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, credits: result.credits } : x)));
+      setGrantAmounts((prev) => ({ ...prev, [u.id]: '' }));
+      setNotice(`Granted ${amount.toLocaleString()} credits to ${u.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not grant credits.');
     } finally {
       setBusyId(null);
     }
@@ -109,23 +150,39 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
         <div>
           <h2>Users</h2>
           <p className="users-muted">
-            {stats ? `${stats.total} accounts · ${stats.blocked} blocked · ${stats.active7} active in 7 days` : '…'}
+            {stats
+              ? `${stats.total} accounts · ${stats.blocked} blocked · ${stats.active7} active in 7 days`
+              : '…'}
           </p>
         </div>
         <div className="users-tools">
           <input
             placeholder="Search name, email or phone"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setLoading(true);
+              setError('');
+            }}
             maxLength={120}
           />
-          <button type="button" className="users-btn" onClick={() => void load()} disabled={loading}>
+          <button
+            type="button"
+            className="users-btn"
+            onClick={() => {
+              setLoading(true);
+              setError('');
+              void load();
+            }}
+            disabled={loading}
+          >
             {loading ? 'Loading…' : 'Refresh'}
           </button>
         </div>
       </header>
 
       {error && <p className="users-error">{error}</p>}
+      {notice && <p className="users-muted">{notice}</p>}
 
       <div className="users-table-wrap">
         <table className="users-table">
@@ -137,6 +194,8 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
               <th>Role</th>
               <th>Last seen</th>
               <th>Recovery</th>
+              <th>Credits</th>
+              <th>Grant</th>
               <th></th>
             </tr>
           </thead>
@@ -150,12 +209,43 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                 </td>
                 <td>{u.phone || '—'}</td>
                 <td>
-                  <span className={`users-role users-role--${u.role === 'admin' ? 'admin' : 'user'}`}>{u.role}</span>
+                  <span
+                    className={`users-role users-role--${u.role === 'admin' ? 'admin' : 'user'}`}
+                  >
+                    {u.role}
+                  </span>
                 </td>
                 <td title={u.lastSeen ?? ''}>{timeAgo(u.lastSeen)}</td>
                 <td>{u.recoveryConfirmed ? 'confirmed' : 'pending'}</td>
+                <td>{u.credits.toLocaleString()}</td>
                 <td className="users-actions">
-                  <button type="button" className="users-btn" onClick={() => void reveal(u)} disabled={busyId === u.id}>
+                  <input
+                    className="credits-grant-input"
+                    aria-label={`Credits to grant to ${u.email}`}
+                    type="number"
+                    min="1"
+                    max="1000000"
+                    value={grantAmounts[u.id] ?? ''}
+                    onChange={(e) =>
+                      setGrantAmounts((prev) => ({ ...prev, [u.id]: e.target.value }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="users-btn"
+                    onClick={() => void grantCredits(u)}
+                    disabled={busyId === u.id}
+                  >
+                    Grant
+                  </button>
+                </td>
+                <td className="users-actions">
+                  <button
+                    type="button"
+                    className="users-btn"
+                    onClick={() => void reveal(u)}
+                    disabled={busyId === u.id}
+                  >
                     {revealed[u.id] ? 'Hide code' : 'Reveal code'}
                   </button>
                   <button
@@ -171,13 +261,56 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
             ))}
             {!loading && users.length === 0 && (
               <tr>
-                <td colSpan={7} className="users-empty">
+                <td colSpan={9} className="users-empty">
                   No users match that search.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+      </div>
+
+      <div className="users-payments">
+        <h3>Flutterwave payments</h3>
+        <p className="users-muted">
+          Verified payments are matched to the account email and exact pack price. Unmatched
+          payments are not credited automatically.
+        </p>
+        <div className="users-table-wrap">
+          <table className="users-table">
+            <thead>
+              <tr>
+                <th>Payer</th>
+                <th>Account</th>
+                <th>Amount</th>
+                <th>Credits</th>
+                <th>Status</th>
+                <th>Transaction</th>
+                <th>Received</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map((p) => (
+                <tr key={p.transactionId}>
+                  <td>{p.email || '—'}</td>
+                  <td>{p.name || 'Unmatched'}</td>
+                  <td>₦{p.amountNgn.toLocaleString('en-NG')}</td>
+                  <td>{p.credits.toLocaleString()}</td>
+                  <td>{p.status}</td>
+                  <td>{p.transactionId}</td>
+                  <td>{timeAgo(p.createdAt)}</td>
+                </tr>
+              ))}
+              {payments.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="users-empty">
+                    No verified payments recorded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {reveals.length > 0 && (

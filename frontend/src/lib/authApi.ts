@@ -107,6 +107,7 @@ export const authApi = {
         lastSeen: string | null;
         createdAt: string | null;
         recoveryConfirmed: boolean;
+        credits: number;
       }[];
       stats: { total: number; blocked: number; active7: number };
       viewer: string;

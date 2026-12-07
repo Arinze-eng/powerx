@@ -137,6 +137,27 @@
   color: #15803d;
 }
 
+.credits-grant-input {
+  width: 82px;
+  padding: 5px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.users-payments {
+  margin-top: 24px;
+}
+
+.users-payments h3 {
+  margin: 0 0 6px;
+}
+
+.users-payments .users-muted {
+  margin-bottom: 10px;
+}
+
 .users-empty {
   text-align: center;
   color: #94a3b8;

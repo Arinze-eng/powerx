@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { CircleAlert, X } from 'lucide-react';
+import { CircleAlert, History, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
@@ -15,7 +15,15 @@ import { type VerificationResult } from '../../simulation/verify/circuitVerifier
 import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal';
 import type { BoardKind, LanguageMode } from '../../types/board';
-import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
+import {
+  BOARD_KIND_FQBN,
+  BOARD_SUPPORTS_ESPIDF,
+  BOARD_SUPPORTS_MICROPYTHON,
+  fqbnForLanguage,
+  isKnownBoardKind,
+  isPiBoardKind,
+  boardDisplayName,
+} from '../../types/board';
 import { compileCode } from '../../services/compilation';
 import { compileOptionsForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
 import {
@@ -29,15 +37,20 @@ import { clearChipDrives } from '../../simulation/customChips/chipPinDrives';
 import { requestElectricalResolve } from '../../simulation/spice/electricalResolveHook';
 import { reportRunEvent } from '../../services/metricsService';
 import { useProjectStore } from '../../store/useProjectStore';
+import { getToken } from '../../lib/authApi';
+import { simulationHistoryApi, type SimulationSnapshot } from '../../lib/simulationHistoryApi';
+import { buildSavePayload } from '../../utils/projectPayload';
 import { triggerDownloadVlx } from '../../utils/vlxFile';
-import {
-  compileProgress,
-  MULTI_BOARD_PROGRESS_ID,
-} from '../../store/useCompileProgressStore';
+import { compileProgress, MULTI_BOARD_PROGRESS_ID } from '../../store/useCompileProgressStore';
 import { LibraryManagerModal } from '../simulator/LibraryManagerModal';
 import { InstallLibrariesModal } from '../simulator/InstallLibrariesModal';
+import { SimulationHistoryModal } from './SimulationHistoryModal';
 import { mergeSuggestedLibraries } from '../../utils/libraryManifest';
-import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET_ID } from '../../utils/compilationLogger';
+import {
+  parseCompileResult,
+  isNoiseBuildLine,
+  CIRCUIT_CHECK_TARGET_ID,
+} from '../../utils/compilationLogger';
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
@@ -234,7 +247,10 @@ export const EditorToolbar = ({
     for (const c of s.components) {
       if (c.metadataId !== 'custom-chip') continue;
       const p = c.properties as Record<string, unknown>;
-      if (String(p?.programFile ?? '').trim() || String(p?.chipJson ?? '').includes('"programTargets"'))
+      if (
+        String(p?.programFile ?? '').trim() ||
+        String(p?.chipJson ?? '').includes('"programTargets"')
+      )
         chips++;
     }
     return s.boards.length + chips;
@@ -279,6 +295,7 @@ export const EditorToolbar = ({
   const [missingLibHint, setMissingLibHint] = useState(false);
   // Split-button menu for the multi-board Run control ("Run all" / "Run active only").
   const [runMenuOpen, setRunMenuOpen] = useState(false);
+  const [simulationHistoryOpen, setSimulationHistoryOpen] = useState(false);
   const runMenuRef = useRef<HTMLDivElement>(null);
   // "Flash to real board" next to Run. It used to live only in the board's
   // context menu, where almost nobody found it. One flashable board flashes
@@ -328,7 +345,6 @@ export const EditorToolbar = ({
     window.addEventListener('velxio-circuit-fault', onFault);
     return () => window.removeEventListener('velxio-circuit-fault', onFault);
   }, [setCompileLogs]);
-
 
   // Close the Run split-menu on outside click / Escape (mirrors the more-menu).
   useEffect(() => {
@@ -430,14 +446,15 @@ export const EditorToolbar = ({
           // section in the file explorer), separate from the board sketch.
           // Fall back to the board files for older projects that still carried
           // the program alongside sketch.ino in the board group.
-          const chipGroupFiles = useEditorStore
-            .getState()
-            .getGroupFiles(chipFileGroupId(chip.id));
+          const chipGroupFiles = useEditorStore.getState().getGroupFiles(chipFileGroupId(chip.id));
           const file =
             chipGroupFiles.find((f) => f.name === programFile) ??
             boardFiles.find((f) => f.name === programFile);
           if (!file) {
-            clog('error', `Chip "${chipLabel}": program file "${programFile}" not found in the chip's files.`);
+            clog(
+              'error',
+              `Chip "${chipLabel}": program file "${programFile}" not found in the chip's files.`,
+            );
             failed++;
           } else {
             const target = targetForChip(chipJson);
@@ -634,9 +651,7 @@ export const EditorToolbar = ({
           const grew = stdout.length > lastStreamedLen;
           const delta = grew ? stdout.slice(lastStreamedLen) : '';
           if (grew) lastStreamedLen = stdout.length;
-          const newLines = delta
-            .split('\n')
-            .filter((s) => s.trim() && !isNoiseBuildLine(s));
+          const newLines = delta.split('\n').filter((s) => s.trim() && !isNoiseBuildLine(s));
           // The card shows the newest line under the bar, so it updates on
           // every poll — including the ones that brought no output at all,
           // which is exactly when the queue/stage fields matter most.
@@ -687,10 +702,13 @@ export const EditorToolbar = ({
           // really used; fold single-candidate ones into this board's
           // declared manifest so the NEXT compile runs scoped instead of
           // scan-all (the mode where unrelated libraries could leak in).
-          const liveBoard = useSimulatorStore.getState().boards.find((board) => board.id === activeBoardId);
-          const mergedLibs = liveBoard && liveBoard.libraries === activeBoard?.libraries
-            ? mergeSuggestedLibraries(activeBoard?.libraries, result.manifest_suggested_libraries)
-            : null;
+          const liveBoard = useSimulatorStore
+            .getState()
+            .boards.find((board) => board.id === activeBoardId);
+          const mergedLibs =
+            liveBoard && liveBoard.libraries === activeBoard?.libraries
+              ? mergeSuggestedLibraries(activeBoard?.libraries, result.manifest_suggested_libraries)
+              : null;
           compileBoardProgram(activeBoardId, program, {
             wifiRewritten: result.wifi_rewritten,
             buildSettings: activeBoard && {
@@ -810,6 +828,32 @@ export const EditorToolbar = ({
     [runVerification, setCompileLogs, setConsoleOpen],
   );
 
+  const saveSimulationHistory = () => {
+    if (!getToken()) return;
+    const sim = useSimulatorStore.getState();
+    const board =
+      sim.boards.find((candidate) => candidate.id === sim.activeBoardId) ?? sim.boards[0];
+    const name = (
+      currentProject?.slug ||
+      board?.name ||
+      board?.boardKind ||
+      'Boardless circuit'
+    ).trim();
+    const payload = buildSavePayload({ name, isPublic: false });
+    const snapshot: SimulationSnapshot = { ...payload, active_board_id: sim.activeBoardId };
+    void simulationHistoryApi
+      .create(name, payload.board_type, snapshot)
+      .then(() => window.dispatchEvent(new Event('simulation-history-updated')))
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : 'Unknown error';
+        console.warn('[simulation-history] could not save run snapshot', error);
+        setMessage({
+          type: 'error',
+          text: `Simulation ran, but its history could not be saved: ${detail}`,
+        });
+      });
+  };
+
   const handleRun = async (skipVerify = false) => {
     console.log('[handleRun] click', { activeBoardId, running, codeChangedSinceLastCompile });
 
@@ -876,6 +920,7 @@ export const EditorToolbar = ({
         // board: a canvas with no board has no Reset (velxio/velxio-prod#257).
         useSimulatorStore.getState().restartParts();
       }
+      saveSimulationHistory();
       setElectricalPaused(false);
       setMessage(null);
       return;
@@ -927,6 +972,7 @@ export const EditorToolbar = ({
           return;
         }
         setCompiling(false);
+        saveSimulationHistory();
         startBoard(activeBoardId);
         setMessage(null);
         return;
@@ -947,10 +993,7 @@ export const EditorToolbar = ({
         // generic stop-then-boot restart below.
         if (isPiBoardKind(board?.boardKind ?? '')) {
           trackRunSimulation(board?.boardKind);
-          reportRun(
-            board?.boardKind,
-            decideEngine(activeBoardId, board?.enginePinned).engine,
-          );
+          reportRun(board?.boardKind, decideEngine(activeBoardId, board?.enginePinned).engine);
           if (board?.running) {
             // Zombie/edge case (Run is normally disabled while running):
             // power-cycle for a clean boot.
@@ -958,6 +1001,7 @@ export const EditorToolbar = ({
             await new Promise((resolve) => setTimeout(resolve, 300));
           }
           console.log('[handleRun] → startBoard (QEMU-Linux, no firmware)', activeBoardId);
+          saveSimulationHistory();
           startBoard(activeBoardId);
           setMessage(null);
           return;
@@ -993,6 +1037,7 @@ export const EditorToolbar = ({
               trackRunSimulation(updatedBoard.boardKind);
               reportRun(updatedBoard.boardKind);
               console.log('[handleRun] → startBoard', activeBoardId);
+              saveSimulationHistory();
               startBoard(activeBoardId);
               setMessage(null);
             } else {
@@ -1017,6 +1062,7 @@ export const EditorToolbar = ({
         trackRunSimulation(board?.boardKind);
         reportRun(board?.boardKind);
         console.log('[handleRun] → startBoard (already compiled)', activeBoardId);
+        saveSimulationHistory();
         startBoard(activeBoardId);
         setMessage(null);
         return;
@@ -1034,6 +1080,7 @@ export const EditorToolbar = ({
           autoRunAfterCompile.current = false;
           trackRunSimulation(updatedBoard.boardKind);
           reportRun(updatedBoard.boardKind);
+          saveSimulationHistory();
           startBoard(activeBoardId);
           setMessage(null);
         } else {
@@ -1044,6 +1091,7 @@ export const EditorToolbar = ({
 
       trackRunSimulation(board?.boardKind);
       reportRun(board?.boardKind);
+      saveSimulationHistory();
       startBoard(activeBoardId);
       setMessage(null);
       return;
@@ -1058,6 +1106,7 @@ export const EditorToolbar = ({
         autoRunAfterCompile.current = false;
         trackRunSimulation();
         reportRun(undefined);
+        saveSimulationHistory();
         startSimulation();
         setMessage(null);
       } else {
@@ -1066,6 +1115,7 @@ export const EditorToolbar = ({
     } else {
       trackRunSimulation();
       reportRun(undefined);
+      saveSimulationHistory();
       startSimulation();
       setMessage(null);
     }
@@ -1129,7 +1179,9 @@ export const EditorToolbar = ({
     setConsoleOpen(true);
     const targetSummary = [
       boardsList.length ? `${boardsList.length} board${boardsList.length === 1 ? '' : 's'}` : '',
-      allCustomChips.length ? `${allCustomChips.length} chip${allCustomChips.length === 1 ? '' : 's'}` : '',
+      allCustomChips.length
+        ? `${allCustomChips.length} chip${allCustomChips.length === 1 ? '' : 's'}`
+        : '',
     ]
       .filter(Boolean)
       .join(' + ');
@@ -1230,7 +1282,9 @@ export const EditorToolbar = ({
 
       try {
         const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
-        const sourceFiles = groupFiles.filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name));
+        const sourceFiles = groupFiles.filter(
+          (f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name),
+        );
         const sketchFiles = sourceFiles.map((f) => ({ name: f.name, content: f.content }));
 
         // Stream live cmake + ninja output per-board (Compile-All flow).
@@ -1244,12 +1298,8 @@ export const EditorToolbar = ({
             const grew = stdout.length > lastStreamedLen;
             const delta = grew ? stdout.slice(lastStreamedLen) : '';
             if (grew) lastStreamedLen = stdout.length;
-            const newLines = delta
-            .split('\n')
-            .filter((s) => s.trim() && !isNoiseBuildLine(s));
-            compileProgress.update(
-              MULTI_BOARD_PROGRESS_ID, info, newLines[newLines.length - 1],
-            );
+            const newLines = delta.split('\n').filter((s) => s.trim() && !isNoiseBuildLine(s));
+            compileProgress.update(MULTI_BOARD_PROGRESS_ID, info, newLines[newLines.length - 1]);
             if (!newLines.length) return;
             const now = new Date();
             setCompileLogs((prev: CompilationLog[]) => [
@@ -1263,7 +1313,14 @@ export const EditorToolbar = ({
               })),
             ]);
           },
-          { boardOptions: board.boardOptions, spiffsFiles: board.spiffsFiles, boardKind: board.boardKind, exampleId: useProjectStore.getState().currentExampleId, libraries: board.libraries, language: board.languageMode === 'espidf' ? 'espidf' : undefined },
+          {
+            boardOptions: board.boardOptions,
+            spiffsFiles: board.spiffsFiles,
+            boardKind: board.boardKind,
+            exampleId: useProjectStore.getState().currentExampleId,
+            libraries: board.libraries,
+            language: board.languageMode === 'espidf' ? 'espidf' : undefined,
+          },
         );
 
         const resultLogs = parseCompileResult(result, label, boardTarget, lastStreamedLen > 0, {
@@ -1295,18 +1352,20 @@ export const EditorToolbar = ({
     }
 
     if (compiledIndex > 0) {
-      compileProgress.finish(
-        MULTI_BOARD_PROGRESS_ID, boardFailed > 0 ? 'error' : 'success',
-      );
+      compileProgress.finish(MULTI_BOARD_PROGRESS_ID, boardFailed > 0 ? 'error' : 'success');
     }
 
     const failed = boardFailed + chipFailed;
     const chipOk = allCustomChips.length - chipFailed;
     const doneParts = [];
     if (boardsList.length)
-      doneParts.push(`${ok} board${ok === 1 ? '' : 's'} ok${boardFailed > 0 ? `, ${boardFailed} failed` : ''}`);
+      doneParts.push(
+        `${ok} board${ok === 1 ? '' : 's'} ok${boardFailed > 0 ? `, ${boardFailed} failed` : ''}`,
+      );
     if (allCustomChips.length)
-      doneParts.push(`${chipOk} chip${chipOk === 1 ? '' : 's'} ok${chipFailed > 0 ? `, ${chipFailed} failed` : ''}`);
+      doneParts.push(
+        `${chipOk} chip${chipOk === 1 ? '' : 's'} ok${chipFailed > 0 ? `, ${chipFailed} failed` : ''}`,
+      );
     addLog({
       timestamp: new Date(),
       type: failed > 0 ? 'error' : 'success',
@@ -1362,9 +1421,7 @@ export const EditorToolbar = ({
       chipNeedsCompile ||
       boardsList.some(
         (b) =>
-          !isPiBoardKind(b.boardKind) &&
-          b.languageMode !== 'micropython' &&
-          !b.compiledProgram,
+          !isPiBoardKind(b.boardKind) && b.languageMode !== 'micropython' && !b.compiledProgram,
       );
 
     if (needsCompile) {
@@ -1374,9 +1431,14 @@ export const EditorToolbar = ({
 
     // Start every board (compiledProgram may have changed during compile).
     const refreshed = useSimulatorStore.getState().boards;
+    let started = false;
     for (const board of refreshed) {
       if (board.running) continue;
-      if (isQemuBoardKind(board.boardKind) || board.compiledProgram || board.languageMode === 'micropython') {
+      if (
+        isQemuBoardKind(board.boardKind) ||
+        board.compiledProgram ||
+        board.languageMode === 'micropython'
+      ) {
         // MicroPython boards get their firmware + project (re)loaded before
         // every start, exactly like single Run does: the pending-program slot
         // is consumed by each boot, so a re-run that skipped compileAllBoards
@@ -1390,6 +1452,7 @@ export const EditorToolbar = ({
         trackRunSimulation(board.boardKind);
         reportRun(board.boardKind);
         startBoard(board.id);
+        started = true;
       }
     }
 
@@ -1399,9 +1462,11 @@ export const EditorToolbar = ({
     // solver instead, otherwise the chips would stay frozen.
     if (chips.length > 0) {
       useSimulatorStore.getState().restartParts();
+      started = true;
       const anyBoardRunning = useSimulatorStore.getState().boards.some((b) => b.running);
       if (!anyBoardRunning) setElectricalPaused(false);
     }
+    if (started) saveSimulationHistory();
   };
 
   /** Export the workspace as a portable .vlx — the lossless format, unlike
@@ -1454,7 +1519,10 @@ export const EditorToolbar = ({
       );
       const strandedWires = wires.filter(
         (w) =>
-          !(isSeatWire(w) && (seatedForeign.has(w.start.componentId) || seatedForeign.has(w.end.componentId))) &&
+          !(
+            isSeatWire(w) &&
+            (seatedForeign.has(w.start.componentId) || seatedForeign.has(w.end.componentId))
+          ) &&
           (foreign.has(w.start.componentId) || foreign.has(w.end.componentId)),
       ).length;
       await exportToWokwiZip(
@@ -1508,9 +1576,11 @@ export const EditorToolbar = ({
         // Fire the in-place upgrade modal instead of bouncing to /pricing —
         // keeps the user in the editor with full context. The pro overlay's
         // UpgradeGate listens for this event and opens UpgradePromptModal.
-        window.dispatchEvent(new CustomEvent('velxio-pro-upgrade-prompt', {
-          detail: { componentName: 'Schematic screenshot export' },
-        }));
+        window.dispatchEvent(
+          new CustomEvent('velxio-pro-upgrade-prompt', {
+            detail: { componentName: 'Schematic screenshot export' },
+          }),
+        );
         return;
       }
       if (resp.status === 401) {
@@ -1560,9 +1630,11 @@ export const EditorToolbar = ({
         // Fire the in-place upgrade modal instead of bouncing to /pricing —
         // keeps the user in the editor with full context. The pro overlay's
         // UpgradeGate listens for this event and opens UpgradePromptModal.
-        window.dispatchEvent(new CustomEvent('velxio-pro-upgrade-prompt', {
-          detail: { componentName: 'BOM export' },
-        }));
+        window.dispatchEvent(
+          new CustomEvent('velxio-pro-upgrade-prompt', {
+            detail: { componentName: 'BOM export' },
+          }),
+        );
         return;
       }
       if (resp.status === 401) {
@@ -1675,17 +1747,12 @@ export const EditorToolbar = ({
       let boardId: string | null = null;
       if (result.boardType && isKnownBoardKind(result.boardType)) {
         const sim = useSimulatorStore.getState();
-        const current =
-          sim.boards.find((b) => b.id === sim.activeBoardId) ?? sim.boards[0] ?? null;
+        const current = sim.boards.find((b) => b.id === sim.activeBoardId) ?? sim.boards[0] ?? null;
         if (current) {
           setBoardType(result.boardType);
           boardId = current.id;
         } else {
-          boardId = sim.addBoard(
-            result.boardType,
-            result.boardPosition.x,
-            result.boardPosition.y,
-          );
+          boardId = sim.addBoard(result.boardType, result.boardPosition.x, result.boardPosition.y);
           // addBoard promotes the first board to active but does not sync the
           // flat legacy fields; setActiveBoardId is where that happens, and
           // whatever still reads `boardType` would otherwise see the board
@@ -1736,7 +1803,7 @@ export const EditorToolbar = ({
     }
   };
 
-    // File-menu commands owned by this toolbar (the handlers close over its
+  // File-menu commands owned by this toolbar (the handlers close over its
   // state). Registered through a latest-ref so the one-time registration
   // always invokes the current render's closure, never a stale one.
   const makeMenuCommands = () => ({
@@ -1750,17 +1817,23 @@ export const EditorToolbar = ({
     // fired; without the overlay they are silent no-ops, which is fine —
     // OSS builds cannot have linked repos or shared projects anyway.
     share: () =>
-      window.dispatchEvent(new CustomEvent('velxio-pro-share-prompt', {
-        detail: { projectId: currentProject?.id ?? null },
-      })),
+      window.dispatchEvent(
+        new CustomEvent('velxio-pro-share-prompt', {
+          detail: { projectId: currentProject?.id ?? null },
+        }),
+      ),
     githubSync: () =>
-      window.dispatchEvent(new CustomEvent('velxio-pro-github-sync-prompt', {
-        detail: { projectId: currentProject?.id ?? null },
-      })),
+      window.dispatchEvent(
+        new CustomEvent('velxio-pro-github-sync-prompt', {
+          detail: { projectId: currentProject?.id ?? null },
+        }),
+      ),
     record: () =>
-      window.dispatchEvent(new CustomEvent('velxio-pro-replay-record-toggle', {
-        detail: { projectId: currentProject?.id ?? null },
-      })),
+      window.dispatchEvent(
+        new CustomEvent('velxio-pro-replay-record-toggle', {
+          detail: { projectId: currentProject?.id ?? null },
+        }),
+      ),
     compile: () => void handleCompile(),
     run: () => void handleRun(),
     stop: () => handleStop(),
@@ -1801,43 +1874,43 @@ export const EditorToolbar = ({
           {activeBoard &&
             (BOARD_SUPPORTS_MICROPYTHON.has(activeBoard.boardKind) ||
               BOARD_SUPPORTS_ESPIDF.has(activeBoard.boardKind)) && (
-            <select
-              className="tb-lang-select"
-              value={activeBoard.languageMode ?? 'arduino'}
-              onChange={(e) => {
-                if (activeBoardId)
-                  setBoardLanguageMode(activeBoardId, e.target.value as LanguageMode);
-              }}
-              title={t('editor.toolbar.languageMode')}
-              style={{
-                background: 'var(--wb-5)',
-                color: 'var(--wb-12)',
-                border: '1px solid var(--wb-7)',
-                borderRadius: 4,
-                height: 28,
-                alignSelf: 'center',
-                padding: '0 6px',
-                fontSize: 12,
-                cursor: 'pointer',
-                outline: 'none',
-                marginRight: 4,
-              }}
-            >
-              {/* Arduino only when the kind actually HAS an FQBN: a board
+              <select
+                className="tb-lang-select"
+                value={activeBoard.languageMode ?? 'arduino'}
+                onChange={(e) => {
+                  if (activeBoardId)
+                    setBoardLanguageMode(activeBoardId, e.target.value as LanguageMode);
+                }}
+                title={t('editor.toolbar.languageMode')}
+                style={{
+                  background: 'var(--wb-5)',
+                  color: 'var(--wb-12)',
+                  border: '1px solid var(--wb-7)',
+                  borderRadius: 4,
+                  height: 28,
+                  alignSelf: 'center',
+                  padding: '0 6px',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  outline: 'none',
+                  marginRight: 4,
+                }}
+              >
+                {/* Arduino only when the kind actually HAS an FQBN: a board
                   with none (the ESP32-C5 kits — no arduino-esp32 core exists)
                   cannot compile in this mode, and offering it just lands the
                   user on "No FQBN for board kind". */}
-              {!!BOARD_KIND_FQBN[activeBoard.boardKind] && (
-                <option value="arduino">Arduino C++</option>
-              )}
-              {BOARD_SUPPORTS_MICROPYTHON.has(activeBoard.boardKind) && (
-                <option value="micropython">MicroPython</option>
-              )}
-              {BOARD_SUPPORTS_ESPIDF.has(activeBoard.boardKind) && (
-                <option value="espidf">ESP-IDF</option>
-              )}
-            </select>
-          )}
+                {!!BOARD_KIND_FQBN[activeBoard.boardKind] && (
+                  <option value="arduino">Arduino C++</option>
+                )}
+                {BOARD_SUPPORTS_MICROPYTHON.has(activeBoard.boardKind) && (
+                  <option value="micropython">MicroPython</option>
+                )}
+                {BOARD_SUPPORTS_ESPIDF.has(activeBoard.boardKind) && (
+                  <option value="espidf">ESP-IDF</option>
+                )}
+              </select>
+            )}
 
           <div className="toolbar-group">
             {/* Compile */}
@@ -1991,6 +2064,16 @@ export const EditorToolbar = ({
               )}
             </div>
 
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => setSimulationHistoryOpen(true)}
+              title="Simulation history"
+              aria-label="Open simulation history"
+            >
+              <History size={18} />
+            </button>
+
             {/* Stop */}
             <button
               onClick={handleStop}
@@ -2140,7 +2223,13 @@ export const EditorToolbar = ({
                     className="tb-btn tb-btn-run-all"
                     title={t('editor.toolbar.runAll')}
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      stroke="none"
+                    >
                       <polygon points="3,3 11,12 3,21" />
                       <polygon points="13,3 21,12 13,21" />
                     </svg>
@@ -2296,6 +2385,10 @@ export const EditorToolbar = ({
         isOpen={installModalOpen}
         onClose={() => setInstallModalOpen(false)}
         libraries={pendingLibraries}
+      />
+      <SimulationHistoryModal
+        isOpen={simulationHistoryOpen}
+        onClose={() => setSimulationHistoryOpen(false)}
       />
       {verification && (
         <CircuitVerificationModal

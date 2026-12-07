@@ -20,6 +20,7 @@ import { SerialMonitor } from '../components/simulator/SerialMonitor';
 import { Oscilloscope } from '../components/simulator/Oscilloscope';
 import { tradeHeight } from '../utils/panelSplit';
 import { AppHeader } from '../components/layout/AppHeader';
+import { CreditBalanceBadge } from '../components/billing/CreditBalanceBadge';
 import { triggerSaveAction } from '../lib/proSaveAction';
 import { GitHubStarBanner } from '../components/layout/GitHubStarBanner';
 import { NewsAnnouncer } from '../components/layout/NewsAnnouncer';
@@ -628,6 +629,7 @@ export const EditorPage: React.FC = () => {
             />
           </div>
           <div className="unified-toolbar-canvas" ref={setCanvasHeaderSlot} />
+          <div className="unified-toolbar-account"><CreditBalanceBadge /></div>
         </div>
   ) : undefined;
 

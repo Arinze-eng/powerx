@@ -149,7 +149,7 @@ async def list_users(search: str = "", limit: int = 200) -> list[dict[str, Any]]
         return await db.fetch_all(
             """
             SELECT id, name, phone, email, role, blocked, last_seen, created_at,
-                   recovery_confirmed_at, credit_checks, unlimited, subscription_until
+                   recovery_confirmed_at, credit_checks, unlimited, subscription_until, credits
             FROM users
             WHERE email ILIKE $2 OR name ILIKE $2 OR phone ILIKE $2
             ORDER BY created_at DESC
@@ -161,7 +161,7 @@ async def list_users(search: str = "", limit: int = 200) -> list[dict[str, Any]]
     return await db.fetch_all(
         """
         SELECT id, name, phone, email, role, blocked, last_seen, created_at,
-               recovery_confirmed_at, credit_checks, unlimited, subscription_until
+               recovery_confirmed_at, credit_checks, unlimited, subscription_until, credits
         FROM users
         ORDER BY created_at DESC
         LIMIT $1
