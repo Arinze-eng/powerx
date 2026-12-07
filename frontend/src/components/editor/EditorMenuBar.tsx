@@ -150,6 +150,9 @@ export const EditorMenuBar: React.FC = () => {
       shortcut: 'Ctrl+S',
     },
     { kind: 'separator' },
+    // History section: past simulation runs, restorable from the modal.
+    { kind: 'command', id: 'sim.history', label: t('editor.menu.simulationHistory', 'Simulation history…') },
+    { kind: 'separator' },
     { kind: 'command', id: 'project.import', label: t('editor.toolbar.importLabel', 'Import project') },
     { kind: 'command', id: 'project.exportVlx', label: t('editor.toolbar.exportVlxLabel', 'Export project (.vlx)') },
     { kind: 'command', id: 'project.export', label: t('editor.toolbar.exportLabel', 'Export project (.zip)') },

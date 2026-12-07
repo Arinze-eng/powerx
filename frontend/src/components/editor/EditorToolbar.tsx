@@ -1853,6 +1853,7 @@ export const EditorToolbar = ({
       registerEditorCommand('project.share', () => menuCommandsRef.current.share()),
       registerEditorCommand('project.githubSync', () => menuCommandsRef.current.githubSync()),
       registerEditorCommand('sim.record', () => menuCommandsRef.current.record()),
+      registerEditorCommand('sim.history', () => setSimulationHistoryOpen(true)),
       registerEditorCommand('sim.compile', () => menuCommandsRef.current.compile()),
       registerEditorCommand('sim.run', () => menuCommandsRef.current.run()),
       registerEditorCommand('sim.stop', () => menuCommandsRef.current.stop()),

@@ -55,6 +55,9 @@ export type EditorCommandId =
   | 'project.connectAgent'
   | 'firmware.upload'
   | 'sim.record'
+  // Opens the simulation history modal (File ▸ History). Registered by
+  // EditorToolbar, which owns the modal.
+  | 'sim.history'
   | 'sim.compile'
   | 'sim.run'
   | 'sim.stop'
