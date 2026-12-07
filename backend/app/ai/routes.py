@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -187,8 +188,59 @@ async def admin_delete_key(key_id: int) -> dict[str, Any]:
     return _config_view(service)
 
 
+class KeyTestBody(BaseModel):
+    """Optional knobs for a test call. All default to a tiny smoke test."""
+
+    prompt: str | None = Field(default=None, max_length=2000)
+    max_tokens: int | None = Field(default=None, ge=1, le=2048)
+
+
+def _test_prompt(body: KeyTestBody | None) -> tuple[str, int]:
+    prompt = (body.prompt or "").strip() if body else ""
+    if not prompt:
+        prompt = "Reply with the single word: ok"
+    max_tokens = (body.max_tokens if body and body.max_tokens else None) or 32
+    return prompt, max_tokens
+
+
+async def _run_test(service, ref, model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
+    """One completion on one key. Returns a result dict; never raises upstream errors."""
+    started = time.perf_counter()
+    try:
+        data = await client_mod.chat_completion(
+            ref,
+            model,
+            [{"role": "user", "content": prompt}],
+            None,
+            http=service.http,
+            max_tokens=max_tokens,
+        )
+    except client_mod.UpstreamRequestError as exc:
+        return {"ok": False, "status": exc.status, "detail": exc.detail, "latency_ms": _ms(started)}
+    except client_mod.UpstreamError as exc:
+        return {"ok": False, "status": exc.status or 0, "detail": exc.reason, "latency_ms": _ms(started)}
+    reply = ""
+    try:
+        reply = str((data["choices"][0].get("message") or {}).get("content") or "")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        reply = ""
+    return {
+        "ok": True,
+        "status": 200,
+        "detail": "Key accepted.",
+        "reply": reply[:500],
+        "model": model,
+        "endpoint": ref.endpoint_name,
+        "latency_ms": _ms(started),
+    }
+
+
+def _ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
 @admin_router.post("/keys/{key_id}/test", dependencies=[Depends(require_admin)])
-async def admin_test_key(key_id: int) -> dict[str, Any]:
+async def admin_test_key(key_id: int, body: KeyTestBody | None = None) -> dict[str, Any]:
     """Send one tiny request through this key. Does not touch the pool."""
     service = get_service()
     settings = service.store.get_settings()
@@ -198,20 +250,58 @@ async def admin_test_key(key_id: int) -> dict[str, Any]:
     ref = next((r for r in service.store.active_keys() if r.key_id == key_id), None)
     if ref is None:
         raise HTTPException(status_code=404, detail="Key not found or disabled.")
-    try:
-        await client_mod.chat_completion(
-            ref,
-            model,
-            [{"role": "user", "content": "Reply with the word ok."}],
-            None,
-            http=service.http,
-            max_tokens=8,
-        )
-    except client_mod.UpstreamRequestError as exc:
-        return {"ok": False, "status": exc.status, "detail": exc.detail}
-    except client_mod.UpstreamError as exc:
-        return {"ok": False, "status": exc.status, "detail": exc.reason}
-    return {"ok": True, "status": 200, "detail": "Key accepted."}
+    prompt, max_tokens = _test_prompt(body)
+    return await _run_test(service, ref, model, prompt, max_tokens)
+
+
+@admin_router.post("/test", dependencies=[Depends(require_admin)])
+async def admin_test_model(body: KeyTestBody | None = None) -> dict[str, Any]:
+    """Test the whole configuration end to end: model id + the first usable key.
+
+    A green result here means the assistant will answer, because it takes the
+    same path `/api/assistant/complete` takes. Reports the model, endpoint,
+    latency and reply text so the operator can tell a wrong model id from a
+    dead key at a glance.
+    """
+    service = get_service()
+    settings = service.store.get_settings()
+    model = str(settings.get("model") or "").strip()
+    if not model:
+        return {"ok": False, "status": 422, "detail": "No model id configured. Save a model first.", "latency_ms": 0}
+    candidates = service.store.active_keys()
+    if not candidates:
+        return {"ok": False, "status": 422, "detail": "No enabled API keys. Add a key to an endpoint first.", "latency_ms": 0}
+    if len(candidates) > 1:
+        return await _test_every_key(service, settings, model, body, candidates)
+    prompt, max_tokens = _test_prompt(body)
+    ref = service.pool.pick(candidates) or candidates[0]
+    return await _run_test(service, ref, model, prompt, max_tokens)
+
+
+async def _test_every_key(service, settings, model: str, body, candidates) -> dict[str, Any]:
+    """Several keys: test them all and report a per-key breakdown."""
+    prompt, max_tokens = _test_prompt(body)
+    results = [await _run_test(service, ref, model, prompt, max_tokens) for ref in candidates]
+    working = [r for r in results if r.get("ok")]
+    first = working[0] if working else results[0]
+    out = dict(first)
+    out["ok"] = bool(working)
+    out["detail"] = (
+        f"{len(working)}/{len(results)} keys answered."
+        if working
+        else f"None of the {len(results)} keys answered."
+    )
+    out["keys"] = [
+        {
+            "endpoint": r.get("endpoint", ""),
+            "ok": bool(r.get("ok")),
+            "status": r.get("status"),
+            "detail": r.get("detail"),
+            "latency_ms": r.get("latency_ms"),
+        }
+        for r in results
+    ]
+    return out
 
 
 # ── assistant ──────────────────────────────────────────────────────────────
@@ -222,7 +312,17 @@ _MODE_INSTRUCTIONS = {
     "act": (
         "You can change the project and drive the simulator with the provided tools. "
         "Read a file before you edit it. Make changes in small steps, check results "
-        "(compile errors, serial output), and then tell the user what you changed."
+        "(compile errors, serial output), and then tell the user what you changed. "
+        "When asked to build a circuit, read the existing parts, call list_parts to "
+        "confirm component ids, place every part with add_component and lay the wires "
+        "with add_wire before compiling."
+    ),
+    "draw": (
+        "Draw the requested circuit on the canvas. Call list_parts to confirm component "
+        "ids, then place every part with add_component and connect the pins with add_wire. "
+        "Do not stop at a description — the canvas must contain the finished circuit. "
+        "You cannot compile or simulate in this mode, so make the wiring correct from the "
+        "start and then summarise what you drew."
     ),
     "suggest": (
         "Do not call tools. Answer in text. When you propose a complete file, put the "
@@ -242,7 +342,7 @@ class _Message(BaseModel):
 
 
 class AssistantBody(BaseModel):
-    mode: Literal["act", "suggest"] = "suggest"
+    mode: Literal["act", "suggest", "draw"] = "suggest"
     messages: list[_Message] = Field(min_length=1, max_length=limits.MAX_MESSAGES)
     context: dict[str, Any] = Field(default_factory=dict)
 

@@ -66,6 +66,19 @@ export interface KeyTestResult {
   ok: boolean;
   status: number;
   detail: string;
+  /** Model's answer to the probe prompt. Absent on failure. */
+  reply?: string;
+  model?: string;
+  endpoint?: string;
+  latency_ms?: number;
+  /** Present when the config has more than one key and every key was tried. */
+  keys?: {
+    endpoint: string;
+    ok: boolean;
+    status: number | null;
+    detail: string | null;
+    latency_ms: number | null;
+  }[];
 }
 
 export function getAdminToken(): string | null {
@@ -129,12 +142,15 @@ export const adminApi = {
   patchKey: (id: number, patch: Partial<Pick<AdminKey, 'label' | 'enabled'>>) =>
     adminRequest<AdminConfig>('PATCH', `/keys/${id}`, patch),
   deleteKey: (id: number) => adminRequest<AdminConfig>('DELETE', `/keys/${id}`),
-  testKey: (id: number) => adminRequest<KeyTestResult>('POST', `/keys/${id}/test`),
+  testKey: (id: number, prompt?: string) =>
+    adminRequest<KeyTestResult>('POST', `/keys/${id}/test`, prompt ? { prompt } : {}),
+  testModel: (prompt?: string) =>
+    adminRequest<KeyTestResult>('POST', '/test', prompt ? { prompt } : {}),
 };
 
 // ── assistant ──────────────────────────────────────────────────────────────
 
-export type AssistantMode = 'act' | 'suggest';
+export type AssistantMode = 'act' | 'suggest' | 'draw';
 
 export interface ToolCall {
   id: string;

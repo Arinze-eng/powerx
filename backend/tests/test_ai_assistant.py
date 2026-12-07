@@ -416,3 +416,125 @@ def test_admin_token_round_trip_and_expiry(monkeypatch):
     assert auth.verify_token(tok, now=1_001)
     assert not auth.verify_token(tok, now=1_000 + auth.TOKEN_TTL_S + 5)
     assert not auth.verify_token(tok + "x", now=1_001)
+
+
+# ── model test endpoint ────────────────────────────────────────────────────
+
+
+def test_admin_test_model_reports_reply_and_latency(app_env):
+    client, svc, seen = app_env
+    h = {"Authorization": f"Bearer {_admin_token(client)}"}
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "solo")
+
+    r = client.post("/api/admin/test", json={}, headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["reply"] == "from model"
+    assert body["model"] == "gpt-test"
+    assert body["endpoint"] == "m"
+    assert isinstance(body["latency_ms"], int)
+    assert seen[-1]["body"]["messages"] == [{"role": "user", "content": "Reply with the single word: ok"}]
+
+
+def test_admin_test_model_uses_operator_prompt(app_env):
+    client, svc, seen = app_env
+    h = {"Authorization": f"Bearer {_admin_token(client)}"}
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+
+    r = client.post("/api/admin/test", json={"prompt": "Blink an LED on pin 13"}, headers=h)
+    assert r.status_code == 200
+    assert seen[-1]["body"]["messages"][0]["content"] == "Blink an LED on pin 13"
+
+
+def test_admin_test_model_without_model_or_keys_is_a_clean_failure(app_env):
+    client, svc, _ = app_env
+    h = {"Authorization": f"Bearer {_admin_token(client)}"}
+
+    svc.store.update_settings({"model": ""})
+    r = client.post("/api/admin/test", json={}, headers=h)
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
+    assert "model" in r.json()["detail"].lower()
+
+    svc.store.update_settings({"model": "gpt-test"})
+    r = client.post("/api/admin/test", json={}, headers=h)
+    assert r.json()["ok"] is False
+    assert "key" in r.json()["detail"].lower()
+
+
+def test_admin_test_model_reports_upstream_failure(app_env):
+    client, svc, _ = app_env
+    h = {"Authorization": f"Bearer {_admin_token(client)}"}
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+
+    async def boom(*_a, **_kw):
+        raise ai_routes.client_mod.UpstreamRequestError(404, "model not found")
+
+    original = ai_routes.client_mod.chat_completion
+    ai_routes.client_mod.chat_completion = boom
+    try:
+        r = client.post("/api/admin/test", json={}, headers=h)
+    finally:
+        ai_routes.client_mod.chat_completion = original
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False
+    assert body["status"] == 404
+    assert "model not found" in body["detail"]
+
+
+def test_admin_test_model_reports_per_key_breakdown(app_env):
+    client, svc, _ = app_env
+    h = {"Authorization": f"Bearer {_admin_token(client)}"}
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "a")
+    svc.store.create_key(ep, "sk-abcdefgh0002", "b")
+
+    r = client.post("/api/admin/test", json={}, headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert len(body["keys"]) == 2
+    assert all(k["ok"] for k in body["keys"])
+
+
+# ── tool surface ───────────────────────────────────────────────────────────
+
+
+def test_tool_surface_by_mode():
+    from app.ai.tools import ACT_TOOLS, DRAW_TOOLS, tools_for_mode
+
+    assert tools_for_mode("suggest") is None
+    draw = {t["function"]["name"] for t in tools_for_mode("draw")}
+    act = {t["function"]["name"] for t in tools_for_mode("act")}
+    assert draw == {t["function"]["name"] for t in DRAW_TOOLS}
+    assert act == {t["function"]["name"] for t in ACT_TOOLS}
+    # Draw authors the canvas but must not build.
+    assert {"add_component", "add_wire", "move_component", "list_parts"} <= draw
+    assert not {"compile", "start_simulation", "write_serial"} & draw
+    assert act > draw
+
+
+def test_draw_mode_gets_the_drawing_tools(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+
+    r = client.post(
+        "/api/assistant/complete",
+        json={"mode": "draw", "messages": [{"role": "user", "content": "draw an led"}]},
+    )
+    assert r.status_code == 200, r.text
+    names = {t["function"]["name"] for t in seen[-1]["body"]["tools"]}
+    assert {"add_component", "add_wire"} <= names
+    assert "compile" not in names
+    assert "Draw the requested circuit" in seen[-1]["body"]["messages"][0]["content"]

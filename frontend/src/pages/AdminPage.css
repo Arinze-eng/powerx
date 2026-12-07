@@ -238,3 +238,66 @@
 .admin-add-key input {
   flex: 1 1 200px;
 }
+
+/* ── model test panel ─────────────────────────────────────────────────────── */
+
+.admin-test {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.admin-test h3 {
+  margin: 0 0 4px;
+}
+
+.admin-test-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border-left: 3px solid #94a3b8;
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.admin-test-result.is-ok {
+  border-left-color: #16a34a;
+  background: rgba(22, 163, 74, 0.07);
+}
+
+.admin-test-result.is-fail {
+  border-left-color: #dc2626;
+  background: rgba(220, 38, 38, 0.07);
+}
+
+.admin-test-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-test-reply {
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.05);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.admin-test-keys {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.admin-test-keys li {
+  padding: 2px 0;
+}

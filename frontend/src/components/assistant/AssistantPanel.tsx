@@ -66,7 +66,7 @@ function parseSegments(text: string): Segment[] {
 
 /** Turn the UI-facing wire history into what the backend should see for a mode. */
 function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] {
-  if (mode === 'act') return history;
+  if (mode !== 'suggest') return history;
   // Suggest mode: no tools, so flatten tool traffic into plain user text.
   const names = new Map<string, string>();
   for (const m of history) {
@@ -188,7 +188,7 @@ export function AssistantPanel() {
             ctrl.signal,
           );
           const msg = reply.message;
-          const calls = turnMode === 'act' ? msg.tool_calls ?? [] : [];
+          const calls = turnMode === 'suggest' ? [] : msg.tool_calls ?? [];
           history.current.push({
             role: 'assistant',
             content: msg.content ?? null,
@@ -355,6 +355,14 @@ export function AssistantPanel() {
             <div className="ai-modes" role="group" aria-label="Mode for the next message">
               <button
                 type="button"
+                className={mode === 'draw' ? 'is-on' : ''}
+                onClick={() => setMode('draw')}
+                title="Draw the circuit on the canvas — parts and wires, no compile"
+              >
+                Draw
+              </button>
+              <button
+                type="button"
                 className={mode === 'act' ? 'is-on' : ''}
                 onClick={() => setMode('act')}
                 title="Tools can edit the project and run the simulator"
@@ -381,9 +389,11 @@ export function AssistantPanel() {
           <div className="ai-list" ref={listRef}>
             {items.length === 0 && (
               <div className="ai-empty">
-                {mode === 'act'
-                  ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
-                  : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
+                {mode === 'draw'
+                  ? 'Draw mode: I place the parts and wires for the circuit you describe. No compile or simulation.'
+                  : mode === 'act'
+                    ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
+                    : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
@@ -395,7 +405,13 @@ export function AssistantPanel() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder={mode === 'act' ? 'Ask me to change the project…' : 'Ask a question…'}
+              placeholder={
+                mode === 'act'
+                  ? 'Ask me to change the project…'
+                  : mode === 'draw'
+                    ? 'Describe the circuit to draw…'
+                    : 'Ask a question…'
+              }
               rows={2}
               maxLength={4000}
             />

@@ -130,6 +130,28 @@ async function resolvePin(componentId: string, pinName: string): Promise<{ x: nu
   return null;
 }
 
+const LIST_PARTS_CAP = 60;
+
+/** Search the part catalogue. Mirrors what the component picker shows. */
+function listParts(args: Record<string, unknown>): ToolOutcome {
+  const registry = ComponentRegistry.getInstance();
+  const query = String(args.query ?? '').trim();
+  const requested = Number(args.limit);
+  const limit = Number.isFinite(requested) && requested > 0
+    ? Math.min(Math.floor(requested), LIST_PARTS_CAP)
+    : 25;
+
+  const matches = query ? registry.search(query) : registry.getAllComponents();
+  const total = matches.length;
+  const parts = matches.slice(0, limit).map((c) => ({
+    id: c.id,
+    name: c.name,
+    category: c.category,
+    pins: c.pinCount,
+  }));
+  return ok({ query, total, shown: parts.length, parts });
+}
+
 function addPart(args: Record<string, unknown>): ToolOutcome {
   const type = String(args.type ?? '').trim();
   const x = Number(args.x);
@@ -160,6 +182,18 @@ function setPartProperty(args: Record<string, unknown>): ToolOutcome {
   const prev = part.properties?.[key];
   useSimulatorStore.getState().recordSetProperty(componentId, key, prev, args.value);
   return ok({ id: componentId, key, value: args.value });
+}
+
+function movePart(args: Record<string, unknown>): ToolOutcome {
+  const componentId = String(args.component_id ?? '');
+  const x = Number(args.x);
+  const y = Number(args.y);
+  if (!findPart(componentId)) return fail(`No part with id "${componentId}".`);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
+  // updateComponent carries its own undo record and re-routes attached wires,
+  // which is exactly what dragging the part does.
+  useSimulatorStore.getState().updateComponent(componentId, { x, y });
+  return ok({ id: componentId, x, y });
 }
 
 function removePart(args: Record<string, unknown>): ToolOutcome {
@@ -286,6 +320,24 @@ function readSerial(args: Record<string, unknown>): ToolOutcome {
   return ok({ serial: text.slice(-limit), truncated: text.length > limit });
 }
 
+const SERIAL_WRITE_CAP = 2000;
+
+/**
+ * Type into the board's serial input. Goes through the store's `serialWrite`,
+ * the same path the Serial Monitor's send box uses, so the sketch sees it as
+ * keystrokes. Needed to answer a sketch that blocks on Serial input.
+ */
+function writeSerial(args: Record<string, unknown>): ToolOutcome {
+  const text = String(args.text ?? '');
+  if (!text) return fail('text is required.');
+  if (text.length > SERIAL_WRITE_CAP) return fail(`text is longer than ${SERIAL_WRITE_CAP} characters.`);
+  const s = useSimulatorStore.getState();
+  if (!s.running) return fail('The simulation is not running. Start it before writing to serial.');
+  const payload = args.newline === false ? text : text.endsWith('\n') ? text : `${text}\n`;
+  s.serialWrite(payload);
+  return ok({ wrote: payload.length, text: payload.slice(0, 120) });
+}
+
 // ── dispatch ───────────────────────────────────────────────────────────────
 
 /** Run one tool call. Never throws: failures come back as `ok: false`. */
@@ -308,10 +360,14 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return readProjectFile(String(args.path ?? ''));
       case 'write_file':
         return applyProjectFile(String(args.path ?? ''), String(args.content ?? ''));
+      case 'list_parts':
+        return listParts(args);
       case 'add_component':
         return addPart(args);
       case 'set_property':
         return setPartProperty(args);
+      case 'move_component':
+        return movePart(args);
       case 'remove_component':
         return removePart(args);
       case 'add_wire':
@@ -326,6 +382,8 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return await stopSimulation();
       case 'read_serial':
         return readSerial(args);
+      case 'write_serial':
+        return writeSerial(args);
       default:
         return fail(`Unknown tool "${name}".`);
     }

@@ -22,6 +22,31 @@ import './AdminPage.css';
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
 
+/**
+ * Common model ids, offered as autocomplete only — the field stays free-text
+ * so any OpenAI-compatible name works. Grouped by the endpoint family that
+ * usually serves it.
+ */
+const MODEL_SUGGESTIONS = [
+  // OpenAI
+  'gpt-4o-mini',
+  'gpt-4o',
+  'gpt-4.1-mini',
+  'gpt-4.1',
+  // Google
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.0-flash',
+  // Anthropic (via an OpenAI-compatible gateway)
+  'claude-sonnet-4-5',
+  'claude-haiku-4-5',
+  // Meta / open weights on common gateways
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'qwen2.5-coder-32b-instruct',
+  'deepseek-chat',
+];
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : 'Something went wrong.';
 }
@@ -179,6 +204,9 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
   const [model, setModel] = useState(config.settings.model);
   const [prompt, setPrompt] = useState(config.settings.system_prompt);
   const [rate, setRate] = useState(String(config.settings.rate_limit_per_minute));
+  const [testPrompt, setTestPrompt] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<KeyTestResult | null>(null);
 
   useEffect(() => {
     setModel(config.settings.model);
@@ -200,13 +228,39 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
     );
   };
 
+  const testModel = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      setTestResult(await adminApi.testModel(testPrompt.trim() || undefined));
+    } catch (err) {
+      setTestResult({ ok: false, status: 0, detail: errorText(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const dirty = model.trim() !== config.settings.model;
+
   return (
     <form className="admin-card" onSubmit={save}>
       <h2>Model</h2>
       <label className="admin-field">
         <span>Model id (shared by every endpoint)</span>
-        <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-4o-mini" maxLength={200} />
+        <input
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          placeholder="gpt-4o-mini, gemini-2.5-flash, llama-3.3-70b…"
+          maxLength={200}
+          list="admin-model-suggestions"
+        />
+        <datalist id="admin-model-suggestions">
+          {MODEL_SUGGESTIONS.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
       </label>
+      {dirty && <p className="admin-muted">Unsaved model change — save before testing.</p>}
       <label className="admin-field">
         <span>System prompt</span>
         <textarea rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} />
@@ -227,7 +281,63 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
           Save settings
         </button>
       </div>
+
+      <div className="admin-test">
+        <h3>Test the model</h3>
+        <p className="admin-muted">
+          Sends one real request through the saved model id and the first usable key — the same path the
+          editor assistant takes. Leave the prompt blank for a smoke test.
+        </p>
+        <div className="admin-row">
+          <input
+            placeholder="Prompt (optional, e.g. 'Blink an LED on pin 13')"
+            value={testPrompt}
+            onChange={(e) => setTestPrompt(e.target.value)}
+            maxLength={2000}
+            className="admin-grow"
+          />
+          <button
+            type="button"
+            className="admin-btn admin-btn--primary"
+            onClick={testModel}
+            disabled={busy || testing || dirty || !config.settings.model.trim()}
+            title={dirty ? 'Save the model id first' : undefined}
+          >
+            {testing ? 'Testing…' : 'Test model'}
+          </button>
+        </div>
+        {testResult && <TestResultView result={testResult} />}
+      </div>
     </form>
+  );
+}
+
+/** Shared rendering for a test result: the badge, latency, reply and per-key rows. */
+function TestResultView({ result }: { result: KeyTestResult }) {
+  return (
+    <div className={`admin-test-result${result.ok ? ' is-ok' : ' is-fail'}`}>
+      <div className="admin-test-head">
+        <span className={`admin-status admin-status--${result.ok ? 'ok' : 'warn'}`}>
+          {result.ok ? 'PASS' : `FAIL${result.status ? ` ${result.status}` : ''}`}
+        </span>
+        {result.model && <span className="admin-mono">{result.model}</span>}
+        {typeof result.latency_ms === 'number' && result.latency_ms > 0 && (
+          <span className="admin-muted">{result.latency_ms} ms</span>
+        )}
+      </div>
+      <div>{result.detail}</div>
+      {result.reply && <pre className="admin-test-reply">{result.reply}</pre>}
+      {result.keys && result.keys.length > 0 && (
+        <ul className="admin-test-keys">
+          {result.keys.map((k, i) => (
+            <li key={i} className={k.ok ? 'admin-ok-text' : 'admin-error-text'}>
+              {k.ok ? '✓' : '✕'} {k.endpoint || 'key'} — {k.detail ?? (k.ok ? 'ok' : 'failed')}
+              {typeof k.latency_ms === 'number' && k.latency_ms > 0 ? ` (${k.latency_ms} ms)` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -320,7 +430,9 @@ function KeyRow({ keyView, busy, run }: { keyView: AdminKey; busy: boolean; run:
         </span>
         {result && (
           <div className={result.ok ? 'admin-ok-text' : 'admin-error-text'}>
-            {result.ok ? 'Key accepted.' : `Failed${result.status ? ` (${result.status})` : ''}: ${result.detail}`}
+            {result.ok
+              ? `Key accepted${result.latency_ms ? ` (${result.latency_ms} ms)` : ''}${result.reply ? `: "${result.reply.trim().slice(0, 80)}"` : ''}`
+              : `Failed${result.status ? ` (${result.status})` : ''}: ${result.detail}`}
           </div>
         )}
       </td>
