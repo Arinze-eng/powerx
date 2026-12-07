@@ -7,6 +7,7 @@ import hashlib
 import shutil
 import re
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -430,7 +431,16 @@ class ArduinoCLIService:
         # wherever a core is installed so a fresh install is seen immediately.
         self._installed_cores: str | None = None
         self._ensure_board_urls()
-        self._ensure_core_installed()
+        # Runs at import time: the module-level instance is built before
+        # uvicorn binds its port. arduino:avr is a ~100 MB download on a fresh
+        # container, so installing it inline kept the server down for minutes
+        # and the platform health check failed. Install in the background; a
+        # compile that lands first still gets the core via ensure_core_for_board.
+        threading.Thread(
+            target=self._ensure_core_installed,
+            name="arduino-core-ensure",
+            daemon=True,
+        ).start()
 
     def _all_core_urls(self) -> dict[str, str]:
         """Built-in cores plus whatever an overlay registered."""
