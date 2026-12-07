@@ -19,8 +19,16 @@ import { buildProjectContext } from './assistantContext';
 import { applyProjectFile, executeAssistantTool } from './assistantTools';
 import './AssistantPanel.css';
 
-/** Upper bound on model round-trips for one user message. */
-const MAX_ROUNDS = 12;
+/**
+ * Upper bound on model round-trips for one user message.
+ *
+ * Raised to 700 so a single instruction can carry a long build-then-debug
+ * session (draw, compile, read the errors, patch, recompile, simulate, answer
+ * a serial prompt…) without the user having to re-send. The loop still exits
+ * as soon as the model stops asking for tools, and the Stop button aborts at
+ * any point, so a high ceiling costs nothing on an ordinary turn.
+ */
+const MAX_ROUNDS = 700;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -62,6 +70,40 @@ function parseSegments(text: string): Segment[] {
   const rest = text.slice(last);
   if (rest.trim()) out.push({ kind: 'text', text: rest });
   return out;
+}
+
+/**
+ * Caps on one request, mirroring backend/app/ai/limits.py. Long sessions must
+ * be trimmed client-side: the backend rejects an oversized transcript
+ * outright, and the upstream bills every token in it on every round.
+ */
+const TRIM_MAX_MESSAGES = 400;
+const TRIM_MAX_CHARS = 600_000;
+
+/**
+ * Drop the oldest turns so the request fits the caps, without ever cutting
+ * into the middle of a tool exchange.
+ *
+ * A turn starts at a `user` message. We walk back from the newest message
+ * until either cap would be exceeded, then cut at the nearest user boundary,
+ * so every `tool` message keeps the `assistant` message that requested it.
+ * The last message is always kept: it is what the model is answering.
+ */
+function trimHistory(history: ChatMessage[]): ChatMessage[] {
+  if (history.length === 0) return history;
+  let chars = 0;
+  let start = history.length;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    const cost = (m.content?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+    const tooMany = start - i >= TRIM_MAX_MESSAGES;
+    if (i + 1 < history.length && (tooMany || chars + cost > TRIM_MAX_CHARS)) break;
+    chars += cost;
+    start = i;
+  }
+  // Walk forward to the first user message so a tool exchange is never split.
+  while (start < history.length - 1 && history[start].role !== 'user') start++;
+  return start === 0 ? history : history.slice(start);
 }
 
 /** Turn the UI-facing wire history into what the backend should see for a mode. */
@@ -183,7 +225,7 @@ export function AssistantPanel() {
         for (let round = 0; round < MAX_ROUNDS; round++) {
           const reply = await assistantComplete(
             turnMode,
-            payloadFor(turnMode, history.current),
+            payloadFor(turnMode, trimHistory(history.current)),
             buildProjectContext() as unknown as Record<string, unknown>,
             ctrl.signal,
           );
@@ -214,7 +256,10 @@ export function AssistantPanel() {
           }
 
           if (round === MAX_ROUNDS - 1) {
-            push({ kind: 'notice', text: 'Stopped after the maximum number of steps. Send a message to continue.' });
+            push({
+              kind: 'notice',
+              text: `Stopped after ${MAX_ROUNDS} steps. Send a message to continue.`,
+            });
           }
         }
       } catch (err) {

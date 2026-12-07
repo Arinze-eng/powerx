@@ -538,3 +538,58 @@ def test_draw_mode_gets_the_drawing_tools(app_env):
     assert {"add_component", "add_wire"} <= names
     assert "compile" not in names
     assert "Draw the requested circuit" in seen[-1]["body"]["messages"][0]["content"]
+
+
+# ── long turns ─────────────────────────────────────────────────────────────
+# One user message may run 700 model round-trips, ~3 messages each. The caps
+# must not cut a turn the client is still running.
+
+
+def test_message_cap_allows_a_700_step_turn():
+    from app.ai import limits
+
+    # Assistant message + one tool message per call, across 700 rounds.
+    worst_case = 700 * (1 + limits.MAX_TOOL_CALLS_PER_TURN)
+    assert limits.MAX_MESSAGES >= worst_case + 100
+
+
+def test_long_turn_is_accepted(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+
+    messages: list[dict[str, object]] = [{"role": "user", "content": "build it"}]
+    for i in range(200):
+        cid = f"call_{i}"
+        messages.append(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": cid,
+                        "type": "function",
+                        "function": {"name": "read_serial", "arguments": "{}"},
+                    }
+                ],
+            }
+        )
+        messages.append({"role": "tool", "tool_call_id": cid, "content": '{"serial":""}'})
+    assert len(messages) == 401  # over the old MAX_MESSAGES of 80
+
+    r = client.post("/api/assistant/complete", json={"mode": "act", "messages": messages})
+    assert r.status_code == 200, r.text
+    # The request's messages plus the one system prompt the server prepends.
+    assert len(seen[-1]["body"]["messages"]) == 402
+
+
+def test_oversized_transcript_is_still_rejected(app_env):
+    client, svc, _ = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+
+    messages = [{"role": "user", "content": "x" * 60_000} for _ in range(40)]
+    r = client.post("/api/assistant/complete", json={"mode": "suggest", "messages": messages})
+    assert r.status_code == 413

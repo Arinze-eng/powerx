@@ -38,8 +38,27 @@ CALLS: list[dict] = []
 async def chat(request: Request):
     body = await request.json()
     CALLS.append({"auth": request.headers.get("authorization", ""), "body": body})
-    has_tool_result = any(m.get("role") == "tool" for m in body["messages"])
-    if body.get("tools") and not has_tool_result:
+    msgs = body["messages"]
+    tool_msgs = [m for m in msgs if m.get("role") == "tool"]
+    asked_rounds = len(tool_msgs)
+
+    # "long" scenario: keep asking for a tool for LONG_ROUNDS then finish.
+    # Selected by the user text so it never hijacks the other scenarios.
+    is_long = any(m.get("role") == "user" and "keep reading serial" in (m.get("content") or "") for m in msgs)
+    if body.get("tools") and is_long and asked_rounds < LONG_ROUNDS:
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": f"call_{asked_rounds}",
+                    "type": "function",
+                    "function": {"name": "read_serial", "arguments": "{}"},
+                }
+            ],
+        }
+        finish = "tool_calls"
+    elif body.get("tools") and not tool_msgs:
         message = {
             "role": "assistant",
             "content": None,
@@ -59,6 +78,9 @@ async def chat(request: Request):
         message = {"role": "assistant", "content": "Placed the LED on the canvas."}
         finish = "stop"
     return {"choices": [{"message": message, "finish_reason": finish}]}
+
+
+LONG_ROUNDS = 60  # > the old 12-round cap, small enough to run quickly
 
 
 def serve(app, port):
@@ -198,6 +220,30 @@ def main() -> int:
         timeout=30,
     )
     check("no tools key in suggest", "tools" not in CALLS[-1]["body"])
+
+    print(f"\n10. long turn runs {LONG_ROUNDS} rounds (old cap was 12)")
+    history = [{"role": "user", "content": "keep reading serial"}]
+    rounds = 0
+    for _ in range(120):  # well past the old 12 and past LONG_ROUNDS
+        r = httpx.post(
+            f"{base}/api/assistant/complete",
+            json={"mode": "act", "messages": history, "context": ctx},
+            timeout=60,
+        )
+        if r.status_code != 200:
+            check(f"round {rounds} accepted", False, f"HTTP {r.status_code} {r.text[:120]}")
+            break
+        reply = r.json()["message"]
+        calls = reply.get("tool_calls") or []
+        if not calls:
+            check("long turn reached the finish line", True)
+            break
+        history.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
+        for c in calls:
+            history.append({"role": "tool", "tool_call_id": c["id"], "content": '{"serial":"..."}'})
+        rounds += 1
+    check(f"ran {rounds} rounds (> old cap of 12)", rounds > 12, f"rounds={rounds}")
+    check("transcript grew but stayed accepted", len(history) > 100, f"messages={len(history)}")
 
     print("\n" + ("ALL CHECKS PASSED" if ok else "SOME CHECKS FAILED"))
     return 0 if ok else 1
