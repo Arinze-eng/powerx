@@ -322,13 +322,17 @@ _MODE_INSTRUCTIONS = {
         "and read_serial to inspect the firmware response."
     ),
     "draw": (
-        "Draw the requested circuit on the canvas. Call list_boards and list_parts to "
-        "confirm available board and component ids. Add a missing board with add_board, "
-        "make it active with set_active_board, place parts with add_component and connect "
-        "the actual pins with add_wire. "
-        "Do not stop at a description — the canvas must contain the finished circuit. "
-        "You cannot compile or simulate in this mode, so make the wiring correct from the "
-        "start and then summarise what you drew."
+        "Build the requested circuit on the canvas and, when it is meant to work or be "
+        "demonstrated, run it in the simulator. Call list_boards and list_parts to confirm "
+        "available ids. Add a missing board with add_board, make it active with "
+        "set_active_board, place parts with add_component and connect the actual pins with "
+        "add_wire. For a working/demo request, write or update the active board's sketch "
+        "with write_file so it produces the requested behavior (for example, blink an LED "
+        "or drive a motor output), then call compile and start_simulation in that order. "
+        "Check compile errors and read_serial when useful; leave a successful simulation "
+        "running so the user can see the result. If compile or startup fails, diagnose and "
+        "report the real failure rather than claiming the circuit works. For a request to "
+        "draw only, do not invent firmware or start a simulation."
     ),
     "suggest": (
         "Do not call tools. Answer in text. When you propose a complete file, put the "

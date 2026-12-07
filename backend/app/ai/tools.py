@@ -9,8 +9,8 @@ Two modes get a tool surface now:
 
 - ``act``: read and write the project, place and wire parts, move them, then
   build and drive the simulation.
-- ``draw``: the same authoring tools without build/simulation, for "just draw
-  this circuit" requests where a compile round-trip only adds latency.
+- ``draw``: the authoring tools plus compile/run controls, so a requested
+  circuit can be demonstrated in the simulator immediately after placement.
 
 Both are advertised server-side; which one a request sees is decided by
 ``tools_for_mode``.
@@ -191,7 +191,7 @@ _SIM_TOOLS: list[dict[str, Any]] = [
     ),
 ]
 
-DRAW_TOOLS: list[dict[str, Any]] = list(_DRAW_TOOLS)
+DRAW_TOOLS: list[dict[str, Any]] = _DRAW_TOOLS + _SIM_TOOLS
 
 ACT_TOOLS: list[dict[str, Any]] = _DRAW_TOOLS + _SIM_TOOLS
 
