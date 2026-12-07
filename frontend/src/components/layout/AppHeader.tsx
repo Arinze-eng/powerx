@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -10,6 +10,13 @@ import { blogUrlFor } from '../../i18n/path';
 import { trackVisitGitHub, trackVisitDiscord } from '../../utils/analytics';
 import { applyStripLayout, STRIP_BELOW_CLASS } from './headerStripFit';
 import { CreditBalanceBadge } from '../billing/CreditBalanceBadge';
+import { AccountNavItem } from '../auth/AccountSignOut';
+import {
+  hasEditorCommand,
+  runEditorCommand,
+  subscribeEditorCommands,
+  getEditorCommandsVersion,
+} from '../../lib/editorCommands';
 import './LanguageSwitcher.css';
 
 const GITHUB_URL = 'https://github.com/davidmonterocrespo24/velxio';
@@ -34,6 +41,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
   const currentProject = useProjectStore((s) => s.currentProject);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  // The editor registers 'sim.history' while it is mounted; re-render when
+  // that registry changes so the History entry appears and disappears.
+  useSyncExternalStore(subscribeEditorCommands, getEditorCommandsVersion);
+  const historyAvailable = hasEditorCommand('sim.history');
   const { t } = useTranslation();
   const localize = useLocalizedHref();
   const currentLocale = useCurrentLocale();
@@ -183,6 +194,18 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
             <Link to={localize('/editor/')} className={'header-nav-link' + isActive('/editor')}>
               {t('header.nav.editor')}
             </Link>
+            {historyAvailable && (
+              <button
+                type="button"
+                className="header-nav-link header-nav-button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  runEditorCommand('sim.history');
+                }}
+              >
+                {t('header.nav.history', 'Simulation history')}
+              </button>
+            )}
             {import.meta.env.VITE_PRO_BUILD && (
               <>
                 <Link to={localize('/about')} className={'header-nav-link' + isActive('/about')}>
@@ -207,7 +230,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
               href={GITHUB_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="header-nav-link"
+              className="header-nav-link header-nav-social"
               onClick={trackVisitGitHub}
             >
               <svg
@@ -225,7 +248,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
               href={DISCORD_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="header-nav-link header-nav-discord"
+              className="header-nav-link header-nav-discord header-nav-social"
               onClick={trackVisitDiscord}
             >
               <svg
@@ -239,6 +262,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
               </svg>
               {t('header.nav.discord')}
             </a>
+            <AccountNavItem />
           </nav>
           )}
         </div>

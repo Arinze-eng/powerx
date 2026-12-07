@@ -115,6 +115,52 @@ body {
   background: var(--color-wash-active);
 }
 
+/* A <button> rendered as a nav link: strip the browser button chrome. */
+.header-nav-button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+/* Mobile-only rows (hidden on desktop by default; the mobile media query
+   below turns them on). */
+.header-nav-account {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--color-border-default);
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--color-fg-muted);
+}
+
+.header-nav-account__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header-nav-account__out {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid var(--color-border-default);
+  border-radius: 100px;
+  padding: 4px 12px;
+  font: inherit;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+}
+
+.header-nav-account__out:hover {
+  color: var(--wb-13);
+  background: var(--color-wash-hover);
+}
+
 .header-nav-discord {
   color: #7289da;
 }
@@ -479,6 +525,15 @@ body {
   }
 
   .header-hamburger {
+    display: flex;
+  }
+
+  /* GitHub / Discord are not offered in the mobile menu. */
+  .header-nav-social {
+    display: none;
+  }
+
+  .header-nav-account {
     display: flex;
   }
 }
