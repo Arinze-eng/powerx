@@ -1,0 +1,335 @@
+/**
+ * Executes the assistant's tool calls against the live editor. The names and
+ * argument shapes mirror backend/app/ai/tools.py. Every canvas change goes
+ * through the recorded (undoable) store actions, the same ones the UI uses,
+ * so the user can Ctrl+Z whatever the assistant did.
+ */
+
+import { useEditorStore } from '../../store/useEditorStore';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { useCompileProgressStore } from '../../store/useCompileProgressStore';
+import { runEditorCommand } from '../../lib/editorCommands';
+import { ComponentRegistry } from '../../services/ComponentRegistry';
+import { createComponentFromMetadata } from '../DynamicComponent';
+import { calculatePinPosition } from '../../utils/pinPositionCalculator';
+import { boardPinPosition } from '../../utils/boardGeometry';
+import { collectComponentObstacles, routeAroundObstacles } from '../../utils/wireAutoRoute';
+import { autoWireColor } from '../../utils/wireUtils';
+import { generateUUID } from '../../utils/uuid';
+import { BOARD_KIND_LABELS } from '../../types/board';
+import type { Wire } from '../../types/wire';
+import { compileErrorsSince } from './assistantContext';
+
+/** Canvas offset of a part's pins from its stored x/y (matches the canvas). */
+const PART_PIN_OFFSET = 6;
+const COMPILE_TIMEOUT_MS = 180_000;
+const COMPILE_START_TIMEOUT_MS = 15_000;
+const READ_FILE_CAP = 12_000;
+const SERIAL_CAP = 8_000;
+
+export interface ToolOutcome {
+  ok: boolean;
+  data: Record<string, unknown>;
+}
+
+function fail(error: string): ToolOutcome {
+  return { ok: false, data: { error } };
+}
+
+function ok(data: Record<string, unknown>): ToolOutcome {
+  return { ok: true, data };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Poll a condition on the store until it holds or the time runs out. */
+async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) return false;
+    await sleep(100);
+  }
+  return true;
+}
+
+// ── files ──────────────────────────────────────────────────────────────────
+
+function cleanPath(path: string): string | null {
+  const p = path.trim().replace(/\\/g, '/');
+  if (!p || p.startsWith('/') || p.split('/').some((seg) => seg === '..' || seg === '')) return null;
+  return p;
+}
+
+/** Create or replace a project file. Shared by write_file and the Apply button. */
+export function applyProjectFile(path: string, content: string): ToolOutcome {
+  const clean = cleanPath(path);
+  if (!clean) return fail(`"${path}" is not a valid project file path.`);
+  const editor = useEditorStore.getState();
+  const existing = editor.files.find((f) => f.name === clean);
+  if (existing) {
+    editor.setFileContent(existing.id, content);
+    return ok({ path: clean, action: 'updated', bytes: content.length });
+  }
+  const id = editor.createFile(clean);
+  useEditorStore.getState().setFileContent(id, content);
+  return ok({ path: clean, action: 'created', bytes: content.length });
+}
+
+function readProjectFile(path: string): ToolOutcome {
+  const file = useEditorStore.getState().files.find((f) => f.name === path.trim());
+  if (!file) {
+    const names = useEditorStore.getState().files.map((f) => f.name);
+    return fail(`No file named "${path}". Files: ${names.join(', ') || '(none)'}`);
+  }
+  const truncated = file.content.length > READ_FILE_CAP;
+  return ok({
+    path: file.name,
+    content: truncated ? file.content.slice(0, READ_FILE_CAP) : file.content,
+    truncated,
+  });
+}
+
+// ── parts and wires ────────────────────────────────────────────────────────
+
+function findPart(componentId: string) {
+  return useSimulatorStore.getState().components.find((c) => c.id === componentId);
+}
+
+function pinNamesOf(componentId: string): string[] {
+  const el = document.getElementById(componentId) as
+    | (HTMLElement & { pinInfo?: Array<{ name: string }> })
+    | null;
+  return (el?.pinInfo ?? []).map((p) => p.name);
+}
+
+function pinPosition(componentId: string, pinName: string): { x: number; y: number } | null {
+  const s = useSimulatorStore.getState();
+  const board = s.boards.find((b) => b.id === componentId);
+  if (board) return boardPinPosition(board, pinName);
+  const part = s.components.find((c) => c.id === componentId);
+  if (!part) return null;
+  const rotation = Number(part.properties?.rotation) || 0;
+  return calculatePinPosition(
+    componentId,
+    pinName,
+    part.x + PART_PIN_OFFSET,
+    part.y + PART_PIN_OFFSET,
+    rotation,
+  );
+}
+
+/** A part mounts a frame after it is added, so pins can take a moment to exist. */
+async function resolvePin(componentId: string, pinName: string): Promise<{ x: number; y: number } | null> {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const pos = pinPosition(componentId, pinName);
+    if (pos) return pos;
+    await sleep(100);
+  }
+  return null;
+}
+
+function addPart(args: Record<string, unknown>): ToolOutcome {
+  const type = String(args.type ?? '').trim();
+  const x = Number(args.x);
+  const y = Number(args.y);
+  if (!type) return fail('type is required.');
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
+  if (type in BOARD_KIND_LABELS) return fail(`"${type}" is a board, not a part. Boards cannot be added this way.`);
+  const meta = ComponentRegistry.getInstance().getById(type);
+  if (!meta) return fail(`Unknown part type "${type}".`);
+
+  const component = createComponentFromMetadata(meta, x, y);
+  const extra = args.properties;
+  if (extra && typeof extra === 'object' && !Array.isArray(extra)) {
+    component.properties = { ...component.properties, ...(extra as Record<string, unknown>) };
+  }
+  useSimulatorStore.getState().recordAddComponent(component as Parameters<
+    ReturnType<typeof useSimulatorStore.getState>['recordAddComponent']
+  >[0]);
+  return ok({ id: component.id, type, x, y });
+}
+
+function setPartProperty(args: Record<string, unknown>): ToolOutcome {
+  const componentId = String(args.component_id ?? '');
+  const key = String(args.key ?? '').trim();
+  const part = findPart(componentId);
+  if (!part) return fail(`No part with id "${componentId}".`);
+  if (!key) return fail('key is required.');
+  const prev = part.properties?.[key];
+  useSimulatorStore.getState().recordSetProperty(componentId, key, prev, args.value);
+  return ok({ id: componentId, key, value: args.value });
+}
+
+function removePart(args: Record<string, unknown>): ToolOutcome {
+  const componentId = String(args.component_id ?? '');
+  if (!findPart(componentId)) return fail(`No part with id "${componentId}".`);
+  useSimulatorStore.getState().recordRemoveComponent(componentId);
+  return ok({ removed: componentId });
+}
+
+async function addWire(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const fromId = String(args.from_component_id ?? '');
+  const fromPin = String(args.from_pin ?? '');
+  const toId = String(args.to_component_id ?? '');
+  const toPin = String(args.to_pin ?? '');
+  if (!fromId || !fromPin || !toId || !toPin) return fail('from_component_id, from_pin, to_component_id and to_pin are required.');
+  if (fromId === toId && fromPin === toPin) return fail('A wire needs two different pins.');
+
+  const a = await resolvePin(fromId, fromPin);
+  if (!a) return fail(`Cannot find pin "${fromPin}" on "${fromId}". Pins: ${pinNamesOf(fromId).slice(0, 40).join(', ') || 'unknown'}`);
+  const b = await resolvePin(toId, toPin);
+  if (!b) return fail(`Cannot find pin "${toPin}" on "${toId}". Pins: ${pinNamesOf(toId).slice(0, 40).join(', ') || 'unknown'}`);
+
+  const s = useSimulatorStore.getState();
+  const obstacles = collectComponentObstacles(s.components, [fromId, toId]);
+  const waypoints = routeAroundObstacles(a, b, obstacles) ?? [];
+
+  const wire: Wire = {
+    id: generateUUID(),
+    start: { componentId: fromId, pinName: fromPin, x: a.x, y: a.y },
+    end: { componentId: toId, pinName: toPin, x: b.x, y: b.y },
+    waypoints,
+    color: autoWireColor(fromPin),
+    autoRouted: true,
+  };
+  s.recordAddWire(wire);
+  return ok({ id: wire.id, from: `${fromId}.${fromPin}`, to: `${toId}.${toPin}` });
+}
+
+function removeWire(args: Record<string, unknown>): ToolOutcome {
+  const wireId = String(args.wire_id ?? '');
+  if (!useSimulatorStore.getState().wires.some((w) => w.id === wireId)) {
+    return fail(`No wire with id "${wireId}".`);
+  }
+  useSimulatorStore.getState().recordRemoveWire(wireId);
+  return ok({ removed: wireId });
+}
+
+// ── build and simulate ─────────────────────────────────────────────────────
+
+type CompileWait = { ok: true; success: boolean; startedAt: number } | { ok: false; error: string };
+
+/** Resolves when the compile started by `runEditorCommand` finishes. */
+function waitForCompile(since: number): Promise<CompileWait> {
+  return new Promise((resolve) => {
+    let started = false;
+    let settled = false;
+    let startTimer: ReturnType<typeof setTimeout> | undefined;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+
+    const settle = (value: CompileWait) => {
+      if (settled) return;
+      settled = true;
+      if (startTimer) clearTimeout(startTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      unsubscribe?.();
+      resolve(value);
+    };
+
+    const check = (state: ReturnType<typeof useCompileProgressStore.getState>) => {
+      for (const entry of Object.values(state.entries)) {
+        if (entry.startedAt < since) continue;
+        started = true;
+        if (entry.outcome !== null) {
+          settle({ ok: true, success: entry.outcome === 'success', startedAt: entry.startedAt });
+          return;
+        }
+      }
+    };
+
+    unsubscribe = useCompileProgressStore.subscribe(check);
+    check(useCompileProgressStore.getState());
+    if (settled) return;
+
+    startTimer = setTimeout(() => {
+      if (!started) settle({ ok: false, error: 'The compile did not start. Check that a board is active.' });
+    }, COMPILE_START_TIMEOUT_MS);
+    hardTimer = setTimeout(
+      () => settle({ ok: false, error: `The compile did not finish within ${COMPILE_TIMEOUT_MS / 1000} seconds.` }),
+      COMPILE_TIMEOUT_MS,
+    );
+  });
+}
+
+async function compile(): Promise<ToolOutcome> {
+  const since = Date.now();
+  runEditorCommand('sim.compile');
+  const result = await waitForCompile(since);
+  if (!result.ok) return fail(result.error);
+  if (result.success) return ok({ success: true, errors: [] });
+  return ok({ success: false, errors: compileErrorsSince(result.startedAt) });
+}
+
+async function startSimulation(): Promise<ToolOutcome> {
+  runEditorCommand('sim.run');
+  const running = await waitUntil(() => useSimulatorStore.getState().running, 4000);
+  return ok(
+    running
+      ? { running: true }
+      : { running: false, hint: 'Not running. Compile the sketch first and check that a board is active.' },
+  );
+}
+
+async function stopSimulation(): Promise<ToolOutcome> {
+  runEditorCommand('sim.stop');
+  const stopped = await waitUntil(() => !useSimulatorStore.getState().running, 3000);
+  return ok({ running: !stopped });
+}
+
+function readSerial(args: Record<string, unknown>): ToolOutcome {
+  const requested = Number(args.max_chars);
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), SERIAL_CAP) : 2000;
+  const text = useSimulatorStore.getState().serialOutput;
+  return ok({ serial: text.slice(-limit), truncated: text.length > limit });
+}
+
+// ── dispatch ───────────────────────────────────────────────────────────────
+
+/** Run one tool call. Never throws: failures come back as `ok: false`. */
+export async function executeAssistantTool(name: string, rawArgs: string): Promise<ToolOutcome> {
+  let args: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = rawArgs?.trim() ? JSON.parse(rawArgs) : {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>;
+    } else {
+      return fail('Tool arguments must be a JSON object.');
+    }
+  } catch {
+    return fail('Tool arguments are not valid JSON.');
+  }
+
+  try {
+    switch (name) {
+      case 'read_file':
+        return readProjectFile(String(args.path ?? ''));
+      case 'write_file':
+        return applyProjectFile(String(args.path ?? ''), String(args.content ?? ''));
+      case 'add_component':
+        return addPart(args);
+      case 'set_property':
+        return setPartProperty(args);
+      case 'remove_component':
+        return removePart(args);
+      case 'add_wire':
+        return await addWire(args);
+      case 'remove_wire':
+        return removeWire(args);
+      case 'compile':
+        return await compile();
+      case 'start_simulation':
+        return await startSimulation();
+      case 'stop_simulation':
+        return await stopSimulation();
+      case 'read_serial':
+        return readSerial(args);
+      default:
+        return fail(`Unknown tool "${name}".`);
+    }
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : 'The tool failed.');
+  }
+}

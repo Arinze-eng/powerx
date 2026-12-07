@@ -1,0 +1,173 @@
+/**
+ * HTTP client for the AI admin panel (/api/admin) and the editor assistant
+ * (/api/assistant). Keys never reach the browser: the admin config only
+ * carries masked key views, and the assistant only sees model replies.
+ */
+
+import { getApiBase } from './apiBase';
+
+const TOKEN_KEY = 'velxio.admin.token';
+
+export class ApiError extends Error {
+  status: number;
+  retryAfter: number | null;
+  constructor(status: number, message: string, retryAfter: number | null = null) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+async function readError(res: Response): Promise<ApiError> {
+  let detail = `Request failed (${res.status})`;
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === 'string') detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Invalid request.';
+  } catch {
+    /* non-JSON body: keep the generic message */
+  }
+  const ra = Number(res.headers.get('Retry-After'));
+  return new ApiError(res.status, detail, Number.isFinite(ra) && ra > 0 ? ra : null);
+}
+
+// ── admin ──────────────────────────────────────────────────────────────────
+
+export interface AdminKey {
+  id: number;
+  label: string;
+  masked: string;
+  enabled: boolean;
+  cooldown_s: number;
+  last_error: string | null;
+}
+
+export interface AdminEndpoint {
+  id: number;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  keys: AdminKey[];
+}
+
+export interface AdminSettings {
+  model: string;
+  system_prompt: string;
+  rate_limit_per_minute: number;
+}
+
+export interface AdminConfig {
+  settings: AdminSettings;
+  endpoints: AdminEndpoint[];
+  context_sources: string[];
+}
+
+export interface KeyTestResult {
+  ok: boolean;
+  status: number;
+  detail: string;
+}
+
+export function getAdminToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setAdminToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable: the panel just asks again on reload */
+  }
+}
+
+async function adminRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const token = getAdminToken();
+  const res = await fetch(`${getApiBase()}/admin${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) setAdminToken(null);
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as T;
+}
+
+export async function adminLogin(password: string): Promise<void> {
+  const res = await fetch(`${getApiBase()}/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) throw await readError(res);
+  const data = (await res.json()) as { token: string };
+  setAdminToken(data.token);
+}
+
+export function adminSignOut(): void {
+  setAdminToken(null);
+}
+
+export const adminApi = {
+  config: () => adminRequest<AdminConfig>('GET', '/config'),
+  updateSettings: (patch: Partial<AdminSettings>) =>
+    adminRequest<AdminConfig>('PUT', '/settings', patch),
+  createEndpoint: (name: string, base_url: string) =>
+    adminRequest<AdminConfig>('POST', '/endpoints', { name, base_url }),
+  patchEndpoint: (id: number, patch: Partial<Pick<AdminEndpoint, 'name' | 'base_url' | 'enabled'>>) =>
+    adminRequest<AdminConfig>('PATCH', `/endpoints/${id}`, patch),
+  deleteEndpoint: (id: number) => adminRequest<AdminConfig>('DELETE', `/endpoints/${id}`),
+  createKey: (endpointId: number, key: string, label: string) =>
+    adminRequest<AdminConfig>('POST', `/endpoints/${endpointId}/keys`, { key, label }),
+  patchKey: (id: number, patch: Partial<Pick<AdminKey, 'label' | 'enabled'>>) =>
+    adminRequest<AdminConfig>('PATCH', `/keys/${id}`, patch),
+  deleteKey: (id: number) => adminRequest<AdminConfig>('DELETE', `/keys/${id}`),
+  testKey: (id: number) => adminRequest<KeyTestResult>('POST', `/keys/${id}/test`),
+};
+
+// ── assistant ──────────────────────────────────────────────────────────────
+
+export type AssistantMode = 'act' | 'suggest';
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+/** Wire format of one chat message. `system` is never sent by the client. */
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'tool';
+  content?: string | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+}
+
+export interface AssistantReply {
+  message: { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] };
+  finish_reason: string | null;
+  mode: AssistantMode;
+}
+
+export async function assistantComplete(
+  mode: AssistantMode,
+  messages: ChatMessage[],
+  context: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<AssistantReply> {
+  const res = await fetch(`${getApiBase()}/assistant/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, messages, context }),
+    signal,
+  });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as AssistantReply;
+}

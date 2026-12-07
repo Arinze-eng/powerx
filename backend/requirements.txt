@@ -26,3 +26,5 @@ wasmtime>=20.0
 # SD image ships as a .zst on the velxio.dev licence endpoint to save
 # ~75% of network transfer.
 zstandard>=0.22.0
+# AI assistant: encrypts the admin-entered upstream API keys at rest (app/ai/store.py).
+cryptography>=42.0

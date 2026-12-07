@@ -1,0 +1,418 @@
+/**
+ * Editor assistant: a floating chat drawer. Each send runs a short agent loop:
+ * the backend model replies (possibly with tool calls), the tool calls are run
+ * here against the live editor, and their results go back as `tool` messages
+ * until the model stops asking for tools.
+ *
+ * Act mode lets the model change the project and drive the simulator.
+ * Suggest mode is text only; `File:` code blocks get an Apply button.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  ApiError,
+  assistantComplete,
+  type AssistantMode,
+  type ChatMessage,
+} from '../../lib/aiApi';
+import { buildProjectContext } from './assistantContext';
+import { applyProjectFile, executeAssistantTool } from './assistantTools';
+import './AssistantPanel.css';
+
+/** Upper bound on model round-trips for one user message. */
+const MAX_ROUNDS = 12;
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+type UiItem =
+  | { id: number; kind: 'user'; text: string }
+  | { id: number; kind: 'assistant'; text: string }
+  | { id: number; kind: 'tool'; name: string; ok: boolean; summary: string }
+  | { id: number; kind: 'error'; text: string }
+  | { id: number; kind: 'notice'; text: string };
+
+/** Fenced code block, with the `File: <path>` line directly above it if present. */
+type Segment =
+  | { kind: 'text'; text: string }
+  | { kind: 'code'; text: string; file: string | null };
+
+const FILE_LINE = /^\s*`?File:\s*([^\s`]+)`?\s*$/i;
+
+function parseSegments(text: string): Segment[] {
+  const out: Segment[] = [];
+  const re = /```[^\n]*\n([\s\S]*?)(?:```|$)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    let before = text.slice(last, m.index);
+    let file: string | null = null;
+    const lines = before.replace(/\s+$/, '').split('\n');
+    const tail = lines[lines.length - 1] ?? '';
+    const fm = FILE_LINE.exec(tail);
+    if (fm) {
+      file = fm[1];
+      lines.pop();
+      before = lines.join('\n');
+    }
+    if (before.trim()) out.push({ kind: 'text', text: before });
+    out.push({ kind: 'code', text: m[1].replace(/\n$/, ''), file });
+    last = re.lastIndex;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  const rest = text.slice(last);
+  if (rest.trim()) out.push({ kind: 'text', text: rest });
+  return out;
+}
+
+/** Turn the UI-facing wire history into what the backend should see for a mode. */
+function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] {
+  if (mode === 'act') return history;
+  // Suggest mode: no tools, so flatten tool traffic into plain user text.
+  const names = new Map<string, string>();
+  for (const m of history) {
+    for (const c of m.tool_calls ?? []) names.set(c.id, c.function.name);
+  }
+  const out: ChatMessage[] = [];
+  for (const m of history) {
+    if (m.role === 'tool') {
+      const name = names.get(m.tool_call_id ?? '') ?? 'tool';
+      out.push({ role: 'user', content: `Tool result (${name}): ${m.content ?? ''}` });
+    } else if (m.role === 'assistant') {
+      const content = m.content ?? '';
+      if (content) out.push({ role: 'assistant', content });
+    } else {
+      out.push(m);
+    }
+  }
+  // Consecutive user messages are fine for the upstream, but merge them to keep it tidy.
+  const merged: ChatMessage[] = [];
+  for (const m of out) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === 'user' && m.role === 'user') {
+      prev.content = `${prev.content ?? ''}\n\n${m.content ?? ''}`;
+    } else {
+      merged.push({ ...m });
+    }
+  }
+  return merged;
+}
+
+/** Answer any tool call left without a result, so the next request stays valid. */
+function closeDanglingToolCalls(history: ChatMessage[], reason: string): void {
+  const answered = new Set(
+    history.filter((m) => m.role === 'tool').map((m) => m.tool_call_id ?? ''),
+  );
+  for (const m of history) {
+    if (m.role !== 'assistant') continue;
+    for (const c of m.tool_calls ?? []) {
+      if (!answered.has(c.id)) {
+        history.push({
+          role: 'tool',
+          tool_call_id: c.id,
+          content: JSON.stringify({ error: reason }),
+        });
+        answered.add(c.id);
+      }
+    }
+  }
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 429) {
+      const wait = err.retryAfter ? ` Try again in about ${err.retryAfter}s.` : ' Try again shortly.';
+      return `Too many requests.${wait}`;
+    }
+    if (err.status === 413) return 'This conversation is too long. Clear the chat to start over.';
+    if (err.status === 503) return err.message || 'The assistant is unavailable right now.';
+    return err.message;
+  }
+  if (err instanceof Error) return err.message || 'Something went wrong.';
+  return 'Something went wrong.';
+}
+
+function summarize(data: Record<string, unknown>): string {
+  if (typeof data.error === 'string') return data.error;
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      parts.push(`${k}: ${String(v)}`);
+    }
+  }
+  return parts.slice(0, 4).join(', ') || 'done';
+}
+
+export function AssistantPanel() {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<AssistantMode>('suggest');
+  const [input, setInput] = useState('');
+  const [items, setItems] = useState<UiItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [applied, setApplied] = useState<Record<string, string>>({});
+
+  const history = useRef<ChatMessage[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const nextId = useRef(1);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const push = useCallback((item: DistributiveOmit<UiItem, 'id'>) => {
+    const id = nextId.current++;
+    setItems((prev) => [...prev, { ...item, id } as UiItem]);
+  }, []);
+
+  // Keep the newest message in view.
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [items, busy]);
+
+  // Abort any in-flight request when the panel unmounts.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const runTurn = useCallback(
+    async (text: string) => {
+      const turnMode = mode;
+      const snapshot = history.current.length;
+      history.current.push({ role: 'user', content: text });
+      push({ kind: 'user', text });
+      setBusy(true);
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+
+      try {
+        for (let round = 0; round < MAX_ROUNDS; round++) {
+          const reply = await assistantComplete(
+            turnMode,
+            payloadFor(turnMode, history.current),
+            buildProjectContext() as unknown as Record<string, unknown>,
+            ctrl.signal,
+          );
+          const msg = reply.message;
+          const calls = turnMode === 'act' ? msg.tool_calls ?? [] : [];
+          history.current.push({
+            role: 'assistant',
+            content: msg.content ?? null,
+            ...(calls.length ? { tool_calls: calls } : {}),
+          });
+          if (msg.content && msg.content.trim()) push({ kind: 'assistant', text: msg.content });
+          if (!calls.length) break;
+
+          for (const call of calls) {
+            if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+            const outcome = await executeAssistantTool(call.function.name, call.function.arguments);
+            history.current.push({
+              role: 'tool',
+              tool_call_id: call.id,
+              content: JSON.stringify(outcome.data),
+            });
+            push({
+              kind: 'tool',
+              name: call.function.name,
+              ok: outcome.ok,
+              summary: summarize(outcome.data),
+            });
+          }
+
+          if (round === MAX_ROUNDS - 1) {
+            push({ kind: 'notice', text: 'Stopped after the maximum number of steps. Send a message to continue.' });
+          }
+        }
+      } catch (err) {
+        const stopped = err instanceof DOMException && err.name === 'AbortError';
+        closeDanglingToolCalls(history.current, stopped ? 'Stopped by the user.' : 'Interrupted.');
+        if (stopped) {
+          push({ kind: 'notice', text: 'Stopped.' });
+        } else {
+          // Nothing was answered: drop this user turn and give the text back.
+          if (history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
+            history.current.length = snapshot;
+            setInput((cur) => (cur ? cur : text));
+            setItems((prev) => {
+              // Remove the echoed user bubble for the failed turn.
+              const idx = [...prev].reverse().findIndex((i) => i.kind === 'user');
+              if (idx === -1) return prev;
+              const real = prev.length - 1 - idx;
+              return prev.filter((_, i) => i !== real);
+            });
+          }
+          push({ kind: 'error', text: errorMessage(err) });
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+      }
+    },
+    [mode, push],
+  );
+
+  const send = useCallback(() => {
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput('');
+    void runTurn(text);
+  }, [input, busy, runTurn]);
+
+  const clearChat = useCallback(() => {
+    abortRef.current?.abort();
+    history.current = [];
+    setItems([]);
+    setApplied({});
+  }, []);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const applyBlock = (file: string, content: string, key: string) => {
+    const outcome = applyProjectFile(file, content);
+    setApplied((prev) => ({ ...prev, [key]: outcome.ok ? 'applied' : outcome.data.error ? String(outcome.data.error) : 'failed' }));
+  };
+
+  const rendered = useMemo(
+    () =>
+      items.map((item) => {
+        if (item.kind === 'user') {
+          return (
+            <div key={item.id} className="ai-msg ai-msg--user">
+              {item.text}
+            </div>
+          );
+        }
+        if (item.kind === 'assistant') {
+          return (
+            <div key={item.id} className="ai-msg ai-msg--assistant">
+              {parseSegments(item.text).map((seg, i) =>
+                seg.kind === 'text' ? (
+                  <div key={i} className="ai-text">
+                    {seg.text}
+                  </div>
+                ) : (
+                  <div key={i} className="ai-code">
+                    <div className="ai-code__bar">
+                      <span>{seg.file ?? 'code'}</span>
+                      {seg.file && (
+                        <button
+                          type="button"
+                          className="ai-btn ai-btn--small"
+                          disabled={busy || applied[`${item.id}-${i}`] === 'applied'}
+                          onClick={() => applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)}
+                        >
+                          {applied[`${item.id}-${i}`] === 'applied' ? 'Applied' : 'Apply'}
+                        </button>
+                      )}
+                    </div>
+                    <pre>
+                      <code>{seg.text}</code>
+                    </pre>
+                    {applied[`${item.id}-${i}`] && applied[`${item.id}-${i}`] !== 'applied' && (
+                      <div className="ai-note ai-note--error">{applied[`${item.id}-${i}`]}</div>
+                    )}
+                  </div>
+                ),
+              )}
+            </div>
+          );
+        }
+        if (item.kind === 'tool') {
+          return (
+            <div key={item.id} className={`ai-tool ${item.ok ? '' : 'ai-tool--fail'}`}>
+              <span className="ai-tool__mark">{item.ok ? '✓' : '✕'}</span>
+              <code>{item.name}</code>
+              <span className="ai-tool__summary">{item.summary}</span>
+            </div>
+          );
+        }
+        if (item.kind === 'error') {
+          return (
+            <div key={item.id} className="ai-note ai-note--error">
+              {item.text}
+            </div>
+          );
+        }
+        return (
+          <div key={item.id} className="ai-note">
+            {item.text}
+          </div>
+        );
+      }),
+    [items, busy, applied],
+  );
+
+  return (
+    <div className="ai-root" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
+      {!open && (
+        <button type="button" className="ai-fab" onClick={() => setOpen(true)} aria-label="Open assistant">
+          AI
+        </button>
+      )}
+      {open && (
+        <section className="ai-drawer" aria-label="Assistant">
+          <header className="ai-header">
+            <span className="ai-title">Assistant</span>
+            <div className="ai-modes" role="group" aria-label="Mode for the next message">
+              <button
+                type="button"
+                className={mode === 'act' ? 'is-on' : ''}
+                onClick={() => setMode('act')}
+                title="Tools can edit the project and run the simulator"
+              >
+                Act
+              </button>
+              <button
+                type="button"
+                className={mode === 'suggest' ? 'is-on' : ''}
+                onClick={() => setMode('suggest')}
+                title="Text only. Apply file suggestions yourself"
+              >
+                Suggest
+              </button>
+            </div>
+            <button type="button" className="ai-icon" onClick={clearChat} disabled={busy} title="Clear chat">
+              Clear
+            </button>
+            <button type="button" className="ai-icon" onClick={() => setOpen(false)} aria-label="Close assistant">
+              ×
+            </button>
+          </header>
+
+          <div className="ai-list" ref={listRef}>
+            {items.length === 0 && (
+              <div className="ai-empty">
+                {mode === 'act'
+                  ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
+                  : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
+              </div>
+            )}
+            {rendered}
+            {busy && <div className="ai-note">Working…</div>}
+          </div>
+
+          <div className="ai-compose">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={mode === 'act' ? 'Ask me to change the project…' : 'Ask a question…'}
+              rows={2}
+              maxLength={4000}
+            />
+            {busy ? (
+              <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>
+                Stop
+              </button>
+            ) : (
+              <button type="button" className="ai-btn ai-btn--primary" onClick={send} disabled={!input.trim()}>
+                Send
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default AssistantPanel;

@@ -38,6 +38,7 @@ import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
 import type { CompilationLog } from '../utils/compilationLogger';
 import { isTypingTarget } from '../utils/isTypingTarget';
+import { AssistantPanel } from '../components/assistant/AssistantPanel';
 import '../App.css';
 import '../components/editor/Workspace.css';
 
@@ -887,6 +888,7 @@ export const EditorPage: React.FC = () => {
         isOpen={showNewProjectDialog}
         onClose={() => setShowNewProjectDialog(false)}
       />
+      <AssistantPanel />
       {/* Slot reserved for the private pro overlay (e.g. agent chat panel).
           Self-hosted builds without an overlay see nothing here. */}
       <div data-velxio-slot="agent-chat" />
