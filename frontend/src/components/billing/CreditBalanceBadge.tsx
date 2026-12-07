@@ -5,7 +5,7 @@ import { creditsApi } from '../../lib/creditsApi';
 import './CreditBalanceBadge.css';
 
 export function CreditBalanceBadge() {
-  const [credits, setCredits] = useState<number | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
   const signedIn = !!getToken();
 
   useEffect(() => {
@@ -15,7 +15,7 @@ export function CreditBalanceBadge() {
       creditsApi
         .balance()
         .then((r) => {
-          if (live) setCredits(r.credits);
+          if (live) setTotal(r.credits + r.freeCredits);
         })
         .catch(() => undefined);
     void load();
@@ -32,11 +32,11 @@ export function CreditBalanceBadge() {
 
   if (!signedIn) return null;
   return (
-    <Link className="credit-balance-badge" to="/credits" title="View and buy AI credits">
+    <Link className="credit-balance-badge" to="/credits" title="View your AI credits and buy more">
       <span className="credit-balance-badge__mark" aria-hidden="true">
         ◈
       </span>
-      <span>{credits === null ? 'Credits' : `${credits.toLocaleString()} credits`}</span>
+      <span>{total === null ? 'Credits' : `${total.toLocaleString()} credits`}</span>
       <span className="credit-balance-badge__plus" aria-hidden="true">
         +
       </span>

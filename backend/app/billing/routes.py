@@ -20,6 +20,10 @@ class GrantBody(BaseModel):
     note: str = Field(default="", max_length=240)
 
 
+class DailyFreeBody(BaseModel):
+    credits: int = Field(ge=0, le=service.MAX_DAILY_FREE_CREDITS)
+
+
 @router.get("/credits/packs")
 async def credit_packs() -> dict[str, Any]:
     return {
@@ -33,9 +37,9 @@ async def credit_packs() -> dict[str, Any]:
 
 
 @router.get("/credits/me", dependencies=[Depends(require_auth_enabled)])
-async def my_credits(user: dict[str, Any] = Depends(require_user)) -> dict[str, int]:
+async def my_credits(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
     try:
-        return {"credits": await service.balance(user["id"])}
+        return await service.wallet(user["id"])
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Credits are not available.") from exc
     except LookupError as exc:
@@ -88,6 +92,26 @@ async def admin_payments(_admin: dict[str, Any] = Depends(require_admin)) -> dic
         }
         for row in rows
     ]}
+
+
+@router.get("/admin/credits/daily-free", dependencies=[Depends(require_auth_enabled)])
+async def admin_get_daily_free(_admin: dict[str, Any] = Depends(require_admin)) -> dict[str, int]:
+    try:
+        return {"dailyFreeCredits": await service.daily_free_quota()}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Credits are not available.") from exc
+
+
+@router.put("/admin/credits/daily-free", dependencies=[Depends(require_auth_enabled)])
+async def admin_set_daily_free(
+    body: DailyFreeBody,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, int]:
+    try:
+        credits = await service.set_daily_free_quota(body.credits, admin["id"])
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Credits are not available.") from exc
+    return {"dailyFreeCredits": credits}
 
 
 @router.post("/admin/credits/users/{user_id}/grant", dependencies=[Depends(require_auth_enabled)])

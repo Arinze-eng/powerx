@@ -1,0 +1,236 @@
+"""Daily free AI credits: pure rules plus a Postgres integration pass.
+
+The integration tests need a throwaway database. Point POWERX_TEST_DATABASE_URL
+at one (never the shared account DB). Without it those tests are skipped.
+"""
+
+import asyncio
+import os
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from app.auth import db
+from app.billing import service
+
+TEST_URL = os.environ.get("POWERX_TEST_DATABASE_URL", "").strip()
+needs_db = pytest.mark.skipif(not TEST_URL, reason="POWERX_TEST_DATABASE_URL not set")
+
+
+# ---- pure rules -----------------------------------------------------------
+
+def test_default_daily_allowance_is_300():
+    assert service.DEFAULT_DAILY_FREE_CREDITS == 300
+    assert service.parse_daily_quota(None) == 300
+    assert service.parse_daily_quota("") == 300
+    assert service.parse_daily_quota("not a number") == 300
+
+
+def test_parse_daily_quota_accepts_admin_values_and_rejects_out_of_range():
+    assert service.parse_daily_quota("0") == 0
+    assert service.parse_daily_quota(" 750 ") == 750
+    assert service.parse_daily_quota("-1") == 300
+    assert service.parse_daily_quota(str(service.MAX_DAILY_FREE_CREDITS + 1)) == 300
+
+
+def test_free_credits_reset_on_a_new_day():
+    today = date(2026, 12, 7)
+    assert service.free_credits_left(300, today, 300, today) == 0
+    assert service.free_credits_left(300, today, 120, today) == 180
+    # Yesterday's usage does not count today.
+    assert service.free_credits_left(300, date(2026, 12, 6), 300, today) == 300
+    # Never stamped (new user) is a full allowance.
+    assert service.free_credits_left(300, None, 0, today) == 300
+
+
+def test_lowering_the_allowance_below_usage_never_goes_negative():
+    today = date(2026, 12, 7)
+    assert service.free_credits_left(50, today, 300, today) == 0
+
+
+def test_next_reset_is_utc_midnight():
+    reset = service.next_utc_midnight(date(2026, 12, 7))
+    assert reset == datetime(2026, 12, 8, tzinfo=timezone.utc)
+
+
+# ---- Postgres integration -------------------------------------------------
+
+async def _reset_database():
+    pool = await db.get_pool()
+    await pool.execute(
+        "DROP TABLE IF EXISTS credit_ledger, flutterwave_payments, app_settings, users CASCADE"
+    )
+    await pool.execute("""
+        CREATE TABLE users (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    await pool.execute("""
+        CREATE TABLE app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    service._schema_ready = False
+
+
+def _run(scenario, monkeypatch):
+    """Each scenario gets its own event loop and a fresh pool against the test DB."""
+    monkeypatch.setenv("AUTH_DATABASE_URL", TEST_URL)
+    db.reset_pool_for_tests()
+
+    async def wrapper():
+        try:
+            await _reset_database()
+            return await scenario()
+        finally:
+            await db.close_pool()
+            db.reset_pool_for_tests()
+
+    return asyncio.run(wrapper())
+
+
+async def _new_user(credits: int = 0) -> str:
+    await service.ensure_schema()
+    pool = await db.get_pool()
+    user_id = await pool.fetchval("INSERT INTO users(email) VALUES($1) RETURNING id", f"u{os.urandom(4).hex()}@x.test")
+    if credits:
+        await pool.execute("UPDATE users SET credits = $2 WHERE id = $1", user_id, credits)
+    return str(user_id)
+
+
+async def _user_row(user_id: str):
+    pool = await db.get_pool()
+    return await pool.fetchrow("SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid", user_id)
+
+
+@needs_db
+def test_new_user_spends_free_credits_before_paid(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=5)
+        ref, remaining = await service.charge_ai_call(user)
+        row = await _user_row(user)
+        assert row["credits"] == 5  # paid pool untouched
+        assert row["powerx_daily_used"] == 1
+        assert remaining == 299 + 5
+        wallet = await service.wallet(user)
+        assert wallet == {
+            "credits": 5,
+            "freeCredits": 299,
+            "dailyFreeCredits": 300,
+            "freeCreditsResetAt": wallet["freeCreditsResetAt"],
+        }
+        assert ref.startswith("ai:")
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_paid_credits_are_used_once_daily_allowance_is_gone(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=2)
+        pool = await db.get_pool()
+        await pool.execute(
+            "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = 300 WHERE id = $1",
+            user,
+            service.utc_today(),
+        )
+        _, remaining = await service.charge_ai_call(user)
+        row = await _user_row(user)
+        assert row["credits"] == 1
+        assert row["powerx_daily_used"] == 300
+        assert remaining == 1
+        source = await pool.fetchval("SELECT source FROM credit_ledger WHERE user_id = $1", user)
+        assert source == "paid"
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_no_free_and_no_paid_credits_is_refused(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=0)
+        pool = await db.get_pool()
+        await pool.execute("INSERT INTO app_settings(key, value) VALUES($1, '0')", service.DAILY_FREE_SETTING_KEY)
+        with pytest.raises(ValueError, match="No credits remaining"):
+            await service.charge_ai_call(user)
+        assert await pool.fetchval("SELECT count(*) FROM credit_ledger") == 0
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_daily_allowance_resets_the_next_utc_day(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=0)
+        pool = await db.get_pool()
+        yesterday = service.utc_today() - timedelta(days=1)
+        await pool.execute(
+            "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = 300 WHERE id = $1", user, yesterday
+        )
+        wallet = await service.wallet(user)
+        assert wallet["freeCredits"] == 300
+        await service.charge_ai_call(user)
+        row = await _user_row(user)
+        assert row["powerx_daily_day"] == service.utc_today()
+        assert row["powerx_daily_used"] == 1
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_refund_returns_the_free_credit_not_a_paid_one(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=4)
+        ref, _ = await service.charge_ai_call(user)
+        await service.refund_ai_call(user, ref)
+        await service.refund_ai_call(user, ref)  # retries must not refund twice
+        row = await _user_row(user)
+        assert row["powerx_daily_used"] == 0
+        assert row["credits"] == 4
+        pool = await db.get_pool()
+        refunds = await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE kind = 'refund'")
+        assert refunds == 1
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_refund_of_paid_charge_returns_paid_credit(monkeypatch):
+    async def scenario():
+        user = await _new_user(credits=3)
+        pool = await db.get_pool()
+        await pool.execute(
+            "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = 300 WHERE id = $1",
+            user,
+            service.utc_today(),
+        )
+        ref, _ = await service.charge_ai_call(user)
+        assert (await _user_row(user))["credits"] == 2
+        await service.refund_ai_call(user, ref)
+        assert (await _user_row(user))["credits"] == 3
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_admin_can_change_the_daily_allowance(monkeypatch):
+    async def scenario():
+        assert await service.daily_free_quota() == 300
+        assert await service.set_daily_free_quota(750, "admin-1") == 750
+        assert await service.daily_free_quota() == 750
+        assert await service.set_daily_free_quota(0, "admin-1") == 0
+        user = await _new_user(credits=1)
+        with pytest.raises(ValueError, match="No credits remaining"):
+            pool = await db.get_pool()
+            await pool.execute("UPDATE users SET credits = 0 WHERE id = $1", user)
+            await service.charge_ai_call(user)
+        with pytest.raises(ValueError):
+            await service.set_daily_free_quota(-1, "admin-1")
+
+    _run(scenario, monkeypatch)

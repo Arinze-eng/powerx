@@ -9,6 +9,7 @@ import asyncio
 import hmac
 import os
 import uuid
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -23,6 +24,15 @@ PACKS: dict[str, dict[str, int]] = {
     "7000": {"credits": 7000, "amount_ngn": 8100},
 }
 PAYMENT_URL = os.environ.get("FLW_PAYMENT_URL", "https://flutterwave.com/pay/b85wn6lbkvbh").strip()
+
+# Every signed-in user gets this many AI credits per UTC day, on top of paid
+# credits. The admin can change the amount; it lives in the shared app_settings
+# table under a powerx-specific key so other apps' settings are untouched.
+DAILY_FREE_SETTING_KEY = "powerx_free_daily_credits"
+DEFAULT_DAILY_FREE_CREDITS = 300
+MAX_DAILY_FREE_CREDITS = 1_000_000
+SOURCE_DAILY = "daily"
+SOURCE_PAID = "paid"
 
 _schema_ready = False
 _schema_lock = asyncio.Lock()
@@ -40,6 +50,8 @@ async def ensure_schema() -> None:
             raise RuntimeError("Account database is not configured")
         async with pool.acquire() as conn:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS credits BIGINT NOT NULL DEFAULT 0")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS powerx_daily_day DATE")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS powerx_daily_used INT NOT NULL DEFAULT 0")
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS credit_ledger (
                     id BIGSERIAL PRIMARY KEY,
@@ -51,6 +63,8 @@ async def ensure_schema() -> None:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
             """)
+            # Which pool a charge came out of: today's free allowance or paid credits.
+            await conn.execute("ALTER TABLE credit_ledger ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'paid'")
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS flutterwave_payments (
                     id BIGSERIAL PRIMARY KEY,
@@ -68,53 +82,177 @@ async def ensure_schema() -> None:
         _schema_ready = True
 
 
-async def balance(user_id: str) -> int:
+def utc_today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def next_utc_midnight(today: date) -> datetime:
+    return datetime.combine(today + timedelta(days=1), time.min, tzinfo=timezone.utc)
+
+
+def parse_daily_quota(raw: Any) -> int:
+    """Stored setting -> allowance. Anything missing or out of range falls back to the default."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_DAILY_FREE_CREDITS
+    if value < 0 or value > MAX_DAILY_FREE_CREDITS:
+        return DEFAULT_DAILY_FREE_CREDITS
+    return value
+
+
+def free_credits_left(quota: int, day: date | None, used: int, today: date) -> int:
+    """Free credits still spendable today. The counter only counts when it was stamped today."""
+    spent = used if day == today else 0
+    return max(0, quota - spent)
+
+
+async def _daily_quota(conn: Any) -> int:
+    raw = await conn.fetchval("SELECT value FROM app_settings WHERE key = $1", DAILY_FREE_SETTING_KEY)
+    return parse_daily_quota(raw)
+
+
+async def daily_free_quota() -> int:
     await ensure_schema()
-    row = await db.fetch_one("SELECT credits FROM users WHERE id = $1::uuid", user_id)
-    if not row:
-        raise LookupError("User not found")
-    return int(row["credits"] or 0)
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    async with pool.acquire() as conn:
+        return await _daily_quota(conn)
+
+
+async def set_daily_free_quota(credits: int, admin_id: str) -> int:
+    if credits < 0 or credits > MAX_DAILY_FREE_CREDITS:
+        raise ValueError("Daily free credits must be between 0 and 1000000.")
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    await pool.execute(
+        """INSERT INTO app_settings(key, value, updated_at) VALUES($1, $2, now())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+        DAILY_FREE_SETTING_KEY,
+        str(credits),
+    )
+    return credits
+
+
+async def balance(user_id: str) -> int:
+    """Paid credits only. Use wallet() for the full picture the UI shows."""
+    return (await wallet(user_id))["credits"]
+
+
+async def wallet(user_id: str) -> dict[str, Any]:
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    today = utc_today()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid", user_id
+        )
+        if not row:
+            raise LookupError("User not found")
+        quota = await _daily_quota(conn)
+    free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
+    return {
+        "credits": int(row["credits"] or 0),
+        "freeCredits": free,
+        "dailyFreeCredits": quota,
+        "freeCreditsResetAt": next_utc_midnight(today).isoformat(),
+    }
 
 
 async def charge_ai_call(user_id: str) -> tuple[str, int]:
-    """Atomically reserve one credit before an AI request; return ledger ref/balance."""
+    """Reserve one credit before an AI request; return ledger ref and total credits left.
+
+    Today's free allowance is spent first. Paid credits are only touched once the
+    free allowance for the current UTC day is gone. The user row is locked for the
+    whole transaction so concurrent requests cannot overspend either pool.
+    """
     await ensure_schema()
     reference = "ai:" + uuid.uuid4().hex
+    today = utc_today()
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "UPDATE users SET credits = credits - 1 WHERE id = $1::uuid AND credits > 0 RETURNING credits",
+                "SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid FOR UPDATE",
                 user_id,
             )
             if not row:
-                exists = await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id)
-                if not exists:
-                    raise LookupError("User not found")
-                raise ValueError("No credits remaining. Buy a credit pack to use the AI assistant.")
+                raise LookupError("User not found")
+            quota = await _daily_quota(conn)
+            paid = int(row["credits"] or 0)
+            free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
+            if free > 0:
+                used_today = int(row["powerx_daily_used"] or 0) if row["powerx_daily_day"] == today else 0
+                await conn.execute(
+                    "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = $3 WHERE id = $1::uuid",
+                    user_id,
+                    today,
+                    used_today + 1,
+                )
+                source = SOURCE_DAILY
+                note = "AI assistant request (daily free credit)"
+                remaining = free - 1 + paid
+            elif paid > 0:
+                await conn.execute("UPDATE users SET credits = credits - 1 WHERE id = $1::uuid", user_id)
+                source = SOURCE_PAID
+                note = "AI assistant request"
+                remaining = paid - 1
+            else:
+                raise ValueError(
+                    "No credits remaining. Your free daily credits reset at midnight UTC, or buy a credit pack."
+                )
             await conn.execute(
-                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note) VALUES($1::uuid, -1, 'ai_use', $2, 'AI assistant request')",
+                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, -1, 'ai_use', $2, $3, $4)",
                 user_id,
                 reference,
+                note,
+                source,
             )
-            return reference, int(row["credits"])
+            return reference, remaining
 
 
 async def refund_ai_call(user_id: str, reference: str) -> None:
+    """Give back the credit a failed AI request reserved, to the pool it came from."""
     await ensure_schema()
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
+            await conn.fetchrow("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", user_id)
             existing = await conn.fetchval(
                 "SELECT 1 FROM credit_ledger WHERE reference = $1 AND kind = 'refund'", "refund:" + reference
             )
             if existing:
                 return
-            await conn.execute("UPDATE users SET credits = credits + 1 WHERE id = $1::uuid", user_id)
+            original = await conn.fetchrow(
+                "SELECT source, created_at FROM credit_ledger WHERE reference = $1 AND kind = 'ai_use' AND user_id = $2::uuid",
+                reference,
+                user_id,
+            )
+            if original and original["source"] == SOURCE_DAILY:
+                charged_day = original["created_at"].astimezone(timezone.utc).date()
+                # Only give the free credit back if the counter is still on the day it was spent.
+                await conn.execute(
+                    "UPDATE users SET powerx_daily_used = GREATEST(powerx_daily_used - 1, 0) WHERE id = $1::uuid AND powerx_daily_day = $2",
+                    user_id,
+                    charged_day,
+                )
+                source = SOURCE_DAILY
+                note = "Refund for failed AI request (daily free credit)"
+            else:
+                await conn.execute("UPDATE users SET credits = credits + 1 WHERE id = $1::uuid", user_id)
+                source = SOURCE_PAID
+                note = "Refund for failed AI request"
             await conn.execute(
-                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note) VALUES($1::uuid, 1, 'refund', $2, 'Refund for failed AI request')",
+                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, 1, 'refund', $2, $3, $4)",
                 user_id,
                 "refund:" + reference,
+                note,
+                source,
             )
 
 

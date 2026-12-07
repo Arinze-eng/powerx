@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CreditBalanceBadge } from '../components/billing/CreditBalanceBadge';
-import { creditsApi, type CreditPack } from '../lib/creditsApi';
+import { creditsApi, type CreditPack, type CreditWallet } from '../lib/creditsApi';
 import './CreditsPage.css';
 
 type PacksResult = Awaited<ReturnType<typeof creditsApi.packs>>;
 
 export function CreditsPage() {
   const [packs, setPacks] = useState<PacksResult | null>(null);
-  const [balance, setBalance] = useState<number | null>(null);
+  const [wallet, setWallet] = useState<CreditWallet | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -17,7 +17,7 @@ export function CreditsPage() {
     try {
       const [catalog, current] = await Promise.all([creditsApi.packs(), creditsApi.balance()]);
       setPacks(catalog);
-      setBalance(current.credits);
+      setWallet(current);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load credit information.');
     }
@@ -29,7 +29,7 @@ export function CreditsPage() {
       .then(([catalog, current]) => {
         if (!active) return;
         setPacks(catalog);
-        setBalance(current.credits);
+        setWallet(current);
       })
       .catch((e: unknown) => {
         if (active) setError(e instanceof Error ? e.message : 'Could not load credit information.');
@@ -53,11 +53,24 @@ export function CreditsPage() {
         <p className="credits-eyebrow">AI CREDITS</p>
         <h1>Choose a credit pack</h1>
         <p className="credits-lead">
-          Your balance: <strong>{balance === null ? '…' : balance.toLocaleString()}</strong> credits
+          Free today:{' '}
+          <strong>{wallet === null ? '…' : wallet.freeCredits.toLocaleString()}</strong> of{' '}
+          {wallet === null ? '…' : wallet.dailyFreeCredits.toLocaleString()} credits
+          {wallet && (
+            <span className="credits-reset">
+              {' '}
+              · resets {new Date(wallet.freeCreditsResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC
+            </span>
+          )}
+        </p>
+        <p className="credits-lead">
+          Paid balance: <strong>{wallet === null ? '…' : wallet.credits.toLocaleString()}</strong>{' '}
+          credits
         </p>
         <p className="credits-copy">
-          Each AI assistant request uses 1 credit. Only AI requests use credits; compiling and
-          simulation are not charged.
+          Each AI assistant request uses 1 credit. You get free daily credits first; paid credits
+          are only used after today's free credits run out. Compiling and simulation are not
+          charged.
         </p>
         {error && <p className="credits-alert credits-alert--error">{error}</p>}
         {notice && <p className="credits-alert">{notice}</p>}

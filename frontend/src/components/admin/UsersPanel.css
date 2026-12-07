@@ -179,3 +179,25 @@
   margin: 8px 0 0;
   padding-left: 18px;
 }
+
+.users-daily-free {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 12px 14px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  opacity: 1;
+}
+
+.users-daily-free h3 {
+  margin: 0 0 4px;
+}
+
+.users-daily-free .users-muted {
+  margin: 0;
+  max-width: 60ch;
+}

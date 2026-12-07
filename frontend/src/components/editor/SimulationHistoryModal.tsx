@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BoardInstance, BoardKind } from '../../types/board';
-import type { Component } from '../../types/components';
-import type { Wire } from '../../types/wire';
 import { simulationHistoryApi, type SimulationHistoryItem } from '../../lib/simulationHistoryApi';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
 import './SimulationHistoryModal.css';
 
 const PAGE_SIZE = 30;
@@ -73,71 +71,9 @@ export function SimulationHistoryModal({ isOpen, onClose }: Props) {
     setError('');
     try {
       const entry = await simulationHistoryApi.get(item.id);
-      const snapshot = entry.snapshot;
-      let storedBoards: (Partial<BoardInstance> & { id: string; boardKind: string })[] = [];
-      let components: Component[] = [];
-      let wires: Wire[] = [];
-      try {
-        const parsed = JSON.parse(snapshot.boards_json ?? '[]');
-        if (Array.isArray(parsed)) storedBoards = parsed;
-      } catch {
-        storedBoards = [];
-      }
-      try {
-        const parsed = JSON.parse(snapshot.components_json || '[]');
-        if (Array.isArray(parsed)) components = parsed as Component[];
-      } catch {
-        components = [];
-      }
-      try {
-        const parsed = JSON.parse(snapshot.wires_json || '[]');
-        if (Array.isArray(parsed)) wires = parsed as Wire[];
-      } catch {
-        wires = [];
-      }
-
-      const boards = storedBoards.map((board) => ({
-        ...board,
-        boardKind: board.boardKind as BoardKind,
-        x: board.x ?? 50,
-        y: board.y ?? 50,
-        running: false,
-        compiledProgram: null,
-        serialOutput: '',
-        serialBaudRate: board.serialBaudRate ?? 0,
-        serialMonitorOpen: false,
-        activeFileGroupId: board.activeFileGroupId ?? `group-${board.id}`,
-        languageMode: board.languageMode ?? 'arduino',
-      })) as BoardInstance[];
-
-      const fileGroups: Record<string, { name: string; content: string }[]> = {};
-      for (const group of snapshot.file_groups ?? []) {
-        fileGroups[group.groupId] = group.files.map((file) => ({ ...file }));
-      }
-      for (const board of boards) {
-        if (!fileGroups[board.activeFileGroupId]?.length) {
-          fileGroups[board.activeFileGroupId] = (
-            snapshot.files?.length
-              ? snapshot.files
-              : snapshot.code
-                ? [{ name: 'sketch.ino', content: snapshot.code }]
-                : [{ name: 'sketch.ino', content: '' }]
-          ).map((file) => ({ ...file }));
-        }
-      }
-
-      const activeBoardId =
-        snapshot.active_board_id && boards.some((board) => board.id === snapshot.active_board_id)
-          ? snapshot.active_board_id
-          : (boards[0]?.id ?? null);
+      const payload = snapshotToWorkspacePayload(entry.snapshot);
       useProjectStore.getState().clearCurrentProject();
-      useSimulatorStore.getState().loadProjectState({
-        boards,
-        fileGroups,
-        components,
-        wires,
-        activeBoardId,
-      });
+      useSimulatorStore.getState().loadProjectState(payload);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not restore this simulation.');

@@ -56,6 +56,9 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
+  const [dailyFree, setDailyFree] = useState<string>('');
+  const [dailyFreeSaved, setDailyFreeSaved] = useState<number | null>(null);
+  const [dailyFreeBusy, setDailyFreeBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -77,6 +80,37 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    void creditsApi
+      .adminGetDailyFree()
+      .then((r) => {
+        setDailyFreeSaved(r.dailyFreeCredits);
+        setDailyFree(String(r.dailyFreeCredits));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const saveDailyFree = async () => {
+    const amount = Number(dailyFree);
+    if (!Number.isInteger(amount) || amount < 0 || amount > 1000000) {
+      setError('Daily free credits must be a whole number from 0 to 1,000,000.');
+      return;
+    }
+    setDailyFreeBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const r = await creditsApi.adminSetDailyFree(amount);
+      setDailyFreeSaved(r.dailyFreeCredits);
+      setDailyFree(String(r.dailyFreeCredits));
+      setNotice(`Every user now gets ${r.dailyFreeCredits.toLocaleString()} free credits per day (UTC).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the daily free credits.');
+    } finally {
+      setDailyFreeBusy(false);
+    }
+  };
 
   useEffect(() => {
     void authApi
@@ -180,6 +214,35 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
           </button>
         </div>
       </header>
+
+      <div className="users-daily-free">
+        <div>
+          <h3>Daily free credits</h3>
+          <p className="users-muted">
+            Every user gets this many AI credits each UTC day. Unused free credits do not carry
+            over. Paid credits are used after the free ones run out.
+            {dailyFreeSaved !== null && ` Currently ${dailyFreeSaved.toLocaleString()} per day.`}
+          </p>
+        </div>
+        <div className="users-tools">
+          <input
+            type="number"
+            min="0"
+            max="1000000"
+            aria-label="Daily free credits per user"
+            value={dailyFree}
+            onChange={(e) => setDailyFree(e.target.value)}
+          />
+          <button
+            type="button"
+            className="users-btn"
+            onClick={() => void saveDailyFree()}
+            disabled={dailyFreeBusy || dailyFree === String(dailyFreeSaved ?? '')}
+          >
+            {dailyFreeBusy ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
 
       {error && <p className="users-error">{error}</p>}
       {notice && <p className="users-muted">{notice}</p>}

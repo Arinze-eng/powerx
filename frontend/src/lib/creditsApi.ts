@@ -28,8 +28,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface CreditWallet {
+  /** Paid credits (bought or granted). Never reset. */
+  credits: number;
+  /** Free credits left today (UTC day). Resets at freeCreditsResetAt. */
+  freeCredits: number;
+  /** Admin-set daily free allowance. */
+  dailyFreeCredits: number;
+  freeCreditsResetAt: string;
+}
+
 export const creditsApi = {
-  balance: () => request<{ credits: number }>('/credits/me'),
+  balance: () => request<CreditWallet>('/credits/me'),
+  adminGetDailyFree: () => request<{ dailyFreeCredits: number }>('/admin/credits/daily-free'),
+  adminSetDailyFree: (credits: number) =>
+    request<{ dailyFreeCredits: number }>('/admin/credits/daily-free', {
+      method: 'PUT',
+      body: JSON.stringify({ credits }),
+    }),
   packs: () =>
     request<{ currency: string; paymentUrl: string; packs: CreditPack[] }>('/credits/packs'),
   adminPayments: () =>
