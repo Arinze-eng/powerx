@@ -28,6 +28,7 @@ import {
   type ChatMessage,
   type ContentPart,
 } from '../../lib/aiApi';
+import { copyText } from '../../lib/clipboard';
 import { buildProjectContext } from './assistantContext';
 import { applyProjectFile, executeAssistantTool } from './assistantTools';
 import {
@@ -229,6 +230,8 @@ export function AssistantPanel() {
   const [items, setItems] = useState<UiItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState<Record<string, string>>({});
+  /** Last code block copied, and whether the copy worked. Cleared after a short delay. */
+  const [copied, setCopied] = useState<{ key: string; ok: boolean } | null>(null);
   /** Whether an enabled model can read images. null while the answer is pending. */
   const [vision, setVision] = useState<boolean | null>(null);
   /** Images attached to the message being composed, as JPEG data URLs. */
@@ -411,6 +414,12 @@ export function AssistantPanel() {
     setApplied((prev) => ({ ...prev, [key]: outcome.ok ? 'applied' : outcome.data.error ? String(outcome.data.error) : 'failed' }));
   };
 
+  const copyBlock = async (content: string, key: string) => {
+    const ok = await copyText(content);
+    setCopied({ key, ok });
+    window.setTimeout(() => setCopied((prev) => (prev?.key === key ? null : prev)), 1600);
+  };
+
   const canAttach = vision === true && !busy && pending.length < MAX_IMAGES_PER_REQUEST;
   const attachTitle =
     vision === null
@@ -454,16 +463,26 @@ export function AssistantPanel() {
                   <div key={i} className="ai-code">
                     <div className="ai-code__bar">
                       <span>{seg.file ?? 'code'}</span>
-                      {seg.file && (
+                      <span className="ai-code__actions">
                         <button
                           type="button"
                           className="ai-btn ai-btn--small"
-                          disabled={busy || applied[`${item.id}-${i}`] === 'applied'}
-                          onClick={() => applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)}
+                          aria-label="Copy code"
+                          onClick={() => void copyBlock(seg.text, `${item.id}-${i}`)}
                         >
-                          {applied[`${item.id}-${i}`] === 'applied' ? 'Applied' : 'Apply'}
+                          {copied?.key === `${item.id}-${i}` ? (copied.ok ? 'Copied' : 'Copy failed') : 'Copy'}
                         </button>
-                      )}
+                        {seg.file && (
+                          <button
+                            type="button"
+                            className="ai-btn ai-btn--small"
+                            disabled={busy || applied[`${item.id}-${i}`] === 'applied'}
+                            onClick={() => applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)}
+                          >
+                            {applied[`${item.id}-${i}`] === 'applied' ? 'Applied' : 'Apply'}
+                          </button>
+                        )}
+                      </span>
                     </div>
                     <pre>
                       <code>{seg.text}</code>
@@ -499,7 +518,7 @@ export function AssistantPanel() {
           </div>
         );
       }),
-    [items, busy, applied],
+    [items, busy, applied, copied],
   );
 
   return (

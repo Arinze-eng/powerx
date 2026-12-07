@@ -158,6 +158,13 @@
   font-size: 12px;
 }
 
+.ai-code__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .ai-code pre {
   margin: 0;
   padding: 8px;
