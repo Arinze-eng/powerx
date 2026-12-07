@@ -1,8 +1,10 @@
 .account-chip {
   position: fixed;
+  /* Top-right: the bottom corners are taken by the assistant drawer and the
+     news overlay, which sat on top of the sign-out control at z-index 60. */
+  top: 10px;
   right: 14px;
-  bottom: 14px;
-  z-index: 60;
+  z-index: 2147483000;
   display: flex;
   align-items: center;
   gap: 8px;
