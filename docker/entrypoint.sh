@@ -34,7 +34,7 @@ if [ ! -f /root/.arduino15/arduino-cli.yaml ]; then
     # Registered only where STM32 can actually run: STM32 emulation is a paid
     # feature of velxio.dev and Velxio Desktop, and the self-hosted image has no
     # libqemu-arm, so the ~350 MB toolchain would only ever be downloaded to
-    # compile sketches nothing can execute. See install_stm32_core below.
+    # compile sketches nothing can execute. See install_cores below.
     if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
         arduino-cli config add board_manager.additional_urls \
             https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json 2>/dev/null || true
@@ -59,44 +59,53 @@ if [ -d /opt/arduino15-seed ]; then
     done
 fi
 
-# Install missing cores.
-# ESP32 builds use ESP-IDF 5.5.4 + arduino-esp32 3.3.10 (the velxio.dev pair);
-# the arduino-cli 3.x core below is only the fallback when ESP-IDF is absent.
-arduino-cli core update-index 2>/dev/null || true
-arduino-cli core install arduino:avr 2>/dev/null || true
-arduino-cli core install rp2040:rp2040 2>/dev/null || true
-arduino-cli core install ATTinyCore:avr@1.4.1 2>/dev/null || true
-# STM32 (STMicroelectronics:stm32) is paid-only (velxio.dev + Velxio Desktop),
-# and the OSS image cannot emulate it at all, so its toolchain (xpack gcc
-# 271 MiB + core + SVD, ~350 MiB from GitHub releases) is not pulled here.
-# The pro image sets ENABLE_PRO=true; a self-hoster who really wants the
-# compiler can opt in with VELXIO_INSTALL_STM32=1 (compile only, no run).
-if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
-    arduino-cli core install STMicroelectronics:stm32 2>/dev/null || true
-fi
-
-# ESP32 compilation now uses ESP-IDF instead of arduino-cli.
-# arduino-cli ESP32 core is no longer needed for QEMU-compatible builds.
-# If ESP-IDF is not available, fall back to arduino-cli ESP32 core.
+# ESP32 compilation uses ESP-IDF 5.5.4 + arduino-esp32 3.3.10 (the velxio.dev
+# pair). Sourcing its environment is local and fast, so it stays synchronous.
 if [ -f /opt/esp-idf/export.sh ]; then
     echo "🔧 Sourcing ESP-IDF environment..."
     . /opt/esp-idf/export.sh || true
     echo "✅ ESP-IDF $(cat /opt/esp-idf/version.txt 2>/dev/null || echo 'unknown') ready"
-else
-    echo "⚠️  ESP-IDF not found — falling back to arduino-cli for ESP32"
-    # 3.x core (IDF 5.5 based), matching the arduino-esp32 3.3.10 the image
-    # builds with under ESP-IDF; 3.3.9 is the newest 3.3.x the board manager
-    # index carries. Sketches written on velxio.dev use 3.x-only APIs.
-    ESP32_CORE_VERSION=3.3.9
-    ESP32_VER=$(arduino-cli core list 2>/dev/null | grep esp32:esp32 | awk '{print $2}')
-    if [ -z "$ESP32_VER" ]; then
-        echo "Installing ESP32 core ${ESP32_CORE_VERSION}..."
-        arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION}
-    elif [[ "$ESP32_VER" != ${ESP32_CORE_VERSION} ]]; then
-        echo "ESP32 core is $ESP32_VER, need ${ESP32_CORE_VERSION} - reinstalling..."
-        arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION}
-    fi
 fi
+
+# Core downloads (arduino-cli cores from the internet, hundreds of MB) are
+# NOT done before the server starts. On a fresh container they took minutes,
+# and nothing listened on port 80 until they finished, so the platform's
+# health check failed and the deploy never went live. They now run in the
+# background after nginx is up; a sketch compiled before its core lands gets
+# a normal compile error and succeeds once the install completes.
+install_cores() {
+    arduino-cli core update-index 2>/dev/null || true
+    arduino-cli core install arduino:avr 2>/dev/null || true
+    arduino-cli core install rp2040:rp2040 2>/dev/null || true
+    arduino-cli core install ATTinyCore:avr@1.4.1 2>/dev/null || true
+    # STM32 (STMicroelectronics:stm32) is paid-only (velxio.dev + Velxio Desktop),
+    # and the OSS image cannot emulate it at all, so its toolchain (xpack gcc
+    # 271 MiB + core + SVD, ~350 MiB from GitHub releases) is not pulled here.
+    # The pro image sets ENABLE_PRO=true; a self-hoster who really wants the
+    # compiler can opt in with VELXIO_INSTALL_STM32=1 (compile only, no run).
+    if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
+        arduino-cli core install STMicroelectronics:stm32 2>/dev/null || true
+    fi
+
+    # ESP-IDF is the ESP32 compiler. arduino-cli's ESP32 core is only the
+    # fallback for images where ESP-IDF is absent.
+    if [ ! -f /opt/esp-idf/export.sh ]; then
+        echo "⚠️  ESP-IDF not found — falling back to arduino-cli for ESP32"
+        # 3.x core (IDF 5.5 based), matching the arduino-esp32 3.3.10 the image
+        # builds with under ESP-IDF; 3.3.9 is the newest 3.3.x the board manager
+        # index carries. Sketches written on velxio.dev use 3.x-only APIs.
+        ESP32_CORE_VERSION=3.3.9
+        ESP32_VER=$(arduino-cli core list 2>/dev/null | grep esp32:esp32 | awk '{print $2}')
+        if [ -z "$ESP32_VER" ]; then
+            echo "Installing ESP32 core ${ESP32_CORE_VERSION}..."
+            arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION} || true
+        elif [[ "$ESP32_VER" != ${ESP32_CORE_VERSION} ]]; then
+            echo "ESP32 core is $ESP32_VER, need ${ESP32_CORE_VERSION} - reinstalling..."
+            arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION} || true
+        fi
+    fi
+    echo "✅ Arduino cores install pass finished"
+}
 
 # Start FastAPI backend in the background on port 8001
 echo "🚀 Starting Velxio Backend..."
@@ -110,6 +119,9 @@ sleep 2
 echo "🌐 Starting Nginx Web Server on port 80..."
 nginx -g "daemon off;" &
 NGINX_PID=$!
+
+# Core installs run after the server is listening (see install_cores above).
+install_cores &
 
 # Exit as soon as either process dies so Docker can restart the container.
 # wait -n requires bash 4.3+ (standard on Debian Bullseye / Ubuntu 20.04+).
