@@ -151,6 +151,13 @@ export function CreditsPage() {
                   if (result.entitlement === 'esp32_compile') {
                     setNotice('Payment verified. ESP32 compilation is now unlocked.');
                     await refresh();
+                  } else if (result.status === 'credited') {
+                    setNotice(
+                      result.duplicate
+                        ? 'This payment was already processed.'
+                        : 'Payment verified. Credits have been added to your balance.',
+                    );
+                    await refresh();
                   } else if (result.status === 'pending') {
                     setNotice(
                       'Flutterwave still reports this payment as pending. Re-query again after it completes.',
