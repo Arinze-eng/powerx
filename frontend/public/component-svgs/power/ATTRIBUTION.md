@@ -45,3 +45,13 @@ The following breadboard SVGs are copied from the Fritzing Parts Library
 - `h-bridge-power.svg` from `h-bridge.fzp` / `breadboard/h-bridge.svg`
 
 Source repository snapshot used: Fritzing Parts Library, retrieved for this integration.
+
+## KiCad-aligned additions
+
+The following five SVGs are original lightweight artwork created for PowerX. Their pin names and functional conventions follow the official KiCad library organization and symbols, especially `Diode_Bridge`, `Diode`, `Device:R_Shunt`, and `Transistor_FET:Q_PMOS_GDS`; they are not copied from KiCad or Fritzing.
+
+- bridge-rectifier-1a.svg
+- diode-schottky-power.svg
+- zener-power-5v1.svg
+- mosfet-p-power.svg
+- current-shunt-10m.svg

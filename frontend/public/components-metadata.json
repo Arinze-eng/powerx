@@ -5589,10 +5589,10 @@
         "iMax": 30,
         "pMax": 75,
         "pMaxHeatsink": 150,
-      "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
+        "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
       }
     },
-  {
+    {
       "id": "dc-link-capacitor",
       "tagName": "velxio-dc-link-capacitor",
       "name": "DC-Link Bulk Capacitor",
@@ -5641,7 +5641,7 @@
         "source": "Fritzing 22.5 mm polypropylene capacitor artwork; rating is a conservative simulation default and must be replaced for a real part."
       }
     },
-  {
+    {
       "id": "current-sensor-acs712",
       "tagName": "velxio-current-sensor-acs712",
       "name": "ACS712 Current Sensor",
@@ -5678,7 +5678,7 @@
         "power"
       ]
     },
-  {
+    {
       "id": "h-bridge-power",
       "tagName": "velxio-h-bridge-power",
       "name": "Power H-Bridge Module",
@@ -5728,6 +5728,137 @@
         "iMax": 10,
         "source": "Fritzing h-bridge module artwork; ratings are conservative simulation defaults, not a validated 4 kW assembly."
       }
+    },
+    {
+      "thumbnail": "",
+      "id": "bridge-rectifier-1a",
+      "tagName": "velxio-bridge-rectifier-1a",
+      "name": "Bridge Rectifier (1A)",
+      "category": "analog",
+      "description": "Four-diode full-wave bridge rectifier. AC1/AC2 are the alternating-current inputs; + and − are the DC output rails.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "bridge rectifier",
+        "full wave",
+        "diode bridge",
+        "ac dc",
+        "power",
+        "rectifier",
+        "1a"
+      ]
+    },
+    {
+      "thumbnail": "",
+      "id": "diode-schottky-power",
+      "tagName": "velxio-diode-schottky-power",
+      "name": "Power Schottky Diode",
+      "category": "analog",
+      "description": "Low-forward-drop power Schottky diode for rectification and reverse-polarity protection. Modelled as a 40 V, 1 A class device.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "diode",
+        "schottky",
+        "power",
+        "rectifier",
+        "low drop",
+        "protection",
+        "1a"
+      ]
+    },
+    {
+      "thumbnail": "",
+      "id": "zener-power-5v1",
+      "tagName": "velxio-zener-power-5v1",
+      "name": "5.1V Power Zener",
+      "category": "analog",
+      "description": "5.1 V shunt/reference Zener diode for rail clamps and simple over-voltage protection.",
+      "properties": [
+        {
+          "name": "voltage",
+          "type": "number",
+          "defaultValue": 5.1,
+          "control": "number",
+          "min": 1,
+          "max": 100,
+          "description": "Nominal breakdown voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "voltage": 5.1
+      },
+      "pinCount": 2,
+      "tags": [
+        "diode",
+        "zener",
+        "power",
+        "clamp",
+        "voltage reference",
+        "5.1v",
+        "protection"
+      ]
+    },
+    {
+      "thumbnail": "",
+      "id": "mosfet-p-power",
+      "tagName": "velxio-mosfet-p-power",
+      "name": "P-Channel Power MOSFET",
+      "category": "analog",
+      "description": "P-channel high-side power MOSFET. Drain, gate, and source follow the standard KiCad transistor pin naming.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "mosfet",
+        "pmos",
+        "p-channel",
+        "power",
+        "high side",
+        "switch",
+        "transistor"
+      ],
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 60,
+        "iMax": 10,
+        "iPulse": 30,
+        "pMax": 2.5,
+        "pMaxHeatsink": 60,
+        "source": "Educational 60 V / 10 A class P-channel power MOSFET simulation default."
+      }
+    },
+    {
+      "thumbnail": "",
+      "id": "current-shunt-10m",
+      "tagName": "velxio-current-shunt-10m",
+      "name": "10mΩ Current Shunt",
+      "category": "analog",
+      "description": "Low-ohmic current-sense resistor for measuring power-rail current. The resistance is editable and defaults to 10 mΩ.",
+      "properties": [
+        {
+          "name": "resistance",
+          "type": "string",
+          "defaultValue": "10m",
+          "control": "text",
+          "description": "Shunt resistance (ohm)"
+        }
+      ],
+      "defaultValues": {
+        "resistance": "10m"
+      },
+      "pinCount": 2,
+      "tags": [
+        "shunt",
+        "current sense",
+        "current sensor",
+        "resistor",
+        "power",
+        "measurement",
+        "10m"
+      ]
     }
   ]
 }

@@ -101,4 +101,9 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     pins: { 'GND': { x: 35.0, y: 30.83 }, 'VLOGIC': { x: 5.0, y: 2.17 }, 'OUT2': { x: 55.0, y: 30.83 }, 'IN2': { x: 65.0, y: 30.83 }, 'VPOWER': { x: 75.0, y: 30.83 }, 'EN34': { x: 75.0, y: 2.17 }, 'IN3': { x: 65.0, y: 2.17 }, 'OUT3': { x: 55.0, y: 2.17 }, 'EN12': { x: 5.0, y: 30.83 }, 'IN1': { x: 15.0, y: 30.83 }, 'OUT1': { x: 25.0, y: 30.83 }, 'IN4': { x: 15.0, y: 2.17 }, 'OUT4': { x: 25.0, y: 2.17 } },
     source: 'breadboard/h-bridge.svg',
   },
+  'bridge-rectifier-1a': { viewBox: [0, 0, 120, 80], pins: { 'AC1': { x: -8, y: 20 }, 'AC2': { x: -8, y: 60 }, '+': { x: 128, y: 20 }, '−': { x: 128, y: 60 } }, source: 'KiCad-aligned original SVG artwork (Diode_Bridge convention)' },
+  'diode-schottky-power': { viewBox: [0, 0, 100, 40], pins: { 'A': { x: -8, y: 20 }, 'K': { x: 108, y: 20 } }, source: 'KiCad-aligned original SVG artwork (Diode convention)' },
+  'zener-power-5v1': { viewBox: [0, 0, 100, 40], pins: { 'A': { x: -8, y: 20 }, 'K': { x: 108, y: 20 } }, source: 'KiCad-aligned original SVG artwork (Zener convention)' },
+  'mosfet-p-power': { viewBox: [0, 0, 100, 80], pins: { 'D': { x: 50, y: 88 }, 'G': { x: -8, y: 40 }, 'S': { x: 50, y: -8 } }, source: 'KiCad-aligned original SVG artwork (Q_PMOS_GDS convention)' },
+  'current-shunt-10m': { viewBox: [0, 0, 100, 40], pins: { '1': { x: -8, y: 20 }, '2': { x: 108, y: 20 } }, source: 'KiCad-aligned original SVG artwork (R_Shunt convention)' },
 };

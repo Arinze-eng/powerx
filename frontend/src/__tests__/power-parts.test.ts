@@ -4,6 +4,7 @@ import metadata from '../../public/components-metadata.json';
 import type { ComponentMetadata } from '../types/component-metadata';
 import { componentToSpice } from '../simulation/spice/componentToSpice';
 import { POWER_PART_GEOMETRY } from '../velxio-elements/power-part-geometry';
+import { inferPinContract } from '../components/assistant/assistantWiring';
 import {
   POWER_PART_LABEL,
   POWER_PART_SIZE_PX,
@@ -19,6 +20,11 @@ const POWER_IDS = Object.keys(POWER_PART_TAGS);
 // with the L293D under 'electromech'.
 const POWER_PART_CATEGORY: Record<string, string> = {
   'motor-driver-tb6612fng': 'electromech',
+  'bridge-rectifier-1a': 'analog',
+  'diode-schottky-power': 'analog',
+  'zener-power-5v1': 'analog',
+  'mosfet-p-power': 'analog',
+  'current-shunt-10m': 'analog',
 };
 
 type Spice = Parameters<typeof componentToSpice>[0];
@@ -118,6 +124,11 @@ describe('power parts: layout', () => {
         'GND', 'VLOGIC', 'OUT2', 'IN2', 'VPOWER', 'EN34', 'IN3',
         'OUT3', 'EN12', 'IN1', 'OUT1', 'IN4', 'OUT4',
       ],
+      'bridge-rectifier-1a': ['AC1', 'AC2', '+', '−'],
+      'diode-schottky-power': ['A', 'K'],
+      'zener-power-5v1': ['A', 'K'],
+      'mosfet-p-power': ['D', 'G', 'S'],
+      'current-shunt-10m': ['1', '2'],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -265,6 +276,20 @@ describe('power parts: SPICE', () => {
     expect(emit('buck-lm2596', { 'IN+': 'vin', 'IN-': '0', 'OUT+': 'vout' })).toBeNull();
   });
 
+  it('maps the KiCad-aligned bridge, protection, PMOS, and current shunt parts', () => {
+    const bridge = emit('bridge-rectifier-1a', { AC1: 'a1', AC2: 'a2', '+': 'p', '−': 'n' });
+    expect(bridge?.cards).toHaveLength(4);
+    expect([...bridge!.modelsUsed].join('\n')).toContain('DBRIDGE');
+    const schottky = emit('diode-schottky-power', { A: 'a', K: 'k' });
+    expect(schottky?.cards).toEqual(['D_p1 a k DSCHOTTKYPOWER']);
+    const zener = emit('zener-power-5v1', { A: 'a', K: 'k' }, { voltage: 12 });
+    expect([...zener!.modelsUsed].join('\n')).toContain('Bv=11.9');
+    const pmos = emit('mosfet-p-power', { D: 'd', G: 'g', S: 's' });
+    expect(pmos?.cards[1]).toContain('MPPOWER');
+    const shunt = emit('current-shunt-10m', { '1': 'a', '2': 'b' });
+    expect(shunt?.cards).toEqual(['R_p1 a b 0.01']);
+  });
+
   it('maps the rectifier, TVS, and power MOSFET with their expected models', () => {
     const rect = emit('diode-rectifier-10a', { A: 'a', K: 'k' });
     expect(rect?.cards).toEqual(['D_p1 a k DRECT10A']);
@@ -277,5 +302,16 @@ describe('power parts: SPICE', () => {
     const mosfet = emit('mosfet-n-power', { D: 'd', G: 'g', S: 's' });
     expect(mosfet?.cards).toEqual(['V_p1_d d p1_di DC 0', 'M_p1 p1_di g s MNPOWER']);
     expect([...mosfet!.modelsUsed].join('\n')).toContain('Vto=2.5');
+  });
+});
+
+describe('power parts: assistant contracts', () => {
+  it('exposes required electrical pins to wiring audit inference', () => {
+    expect(inferPinContract('bridge-rectifier-1a', ['AC1', 'AC2', '+', '−']).requiredPins)
+      .toEqual(['AC1', 'AC2', '+', '−']);
+    expect(inferPinContract('mosfet-p-power', ['D', 'G', 'S']).requiredPins)
+      .toEqual(['D', 'G', 'S']);
+    expect(inferPinContract('current-shunt-10m', ['1', '2']).requiredPins)
+      .toEqual(['1', '2']);
   });
 });

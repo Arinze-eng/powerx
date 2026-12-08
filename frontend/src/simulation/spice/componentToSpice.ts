@@ -1044,6 +1044,50 @@ const MAPPERS: Record<string, Mapper> = {
       model:
         '.model MNPOWER VDMOS(Rg=3 Vto=2.5 Rd=25m Rs=15m Rb=20m Kp=12 lambda=.01 mtriode=1 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n Is=10p BV=55 Vds=55 Ron=45m Qg=35n)',
     }),
+  // KiCad-style four-terminal full-wave bridge: two forward paths feed + and two return paths feed −.
+  'bridge-rectifier-1a': (comp, netLookup) => {
+    const ac1 = netLookup('AC1'); const ac2 = netLookup('AC2');
+    const pos = netLookup('+'); const neg = netLookup('−');
+    if (!ac1 || !ac2 || !pos || !neg) return null;
+    return {
+      cards: [
+        `D_${comp.id}_p1 ${ac1} ${pos} DBRIDGE`,
+        `D_${comp.id}_p2 ${ac2} ${pos} DBRIDGE`,
+        `D_${comp.id}_n1 ${neg} ${ac1} DBRIDGE`,
+        `D_${comp.id}_n2 ${neg} ${ac2} DBRIDGE`,
+      ],
+      modelsUsed: new Set(['.model DBRIDGE D(Is=20n N=1.8 Rs=0.08 Cjo=40p Bv=1000 Ibv=10u)']),
+    };
+  },
+  'diode-schottky-power': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DSCHOTTKYPOWER`],
+      modelsUsed: new Set(['.model DSCHOTTKYPOWER D(Is=5u N=1.05 Rs=0.08 Cjo=120p Bv=40 Ibv=10u)']),
+    };
+  },
+  'zener-power-5v1': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    const raw = Number(comp.properties.voltage ?? 5.1);
+    const voltage = Number.isFinite(raw) && raw > 0 ? raw : 5.1;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DZENERPOWER_${comp.id}`],
+      modelsUsed: new Set([`.model DZENERPOWER_${comp.id} D(Is=50f N=1.05 Rs=2 Bv=${spiceNumber(Math.max(0.5, voltage - 0.1))} Ibv=20m)`]),
+    };
+  },
+  'mosfet-p-power': (comp, netLookup) =>
+    mosfetEmission(comp, netLookup, {
+      name: 'MPPOWER',
+      model: '.model MPPOWER VDMOS(pchan Rg=3 Vto=-2.5 Rd=60m Rs=30m Rb=20m Kp=5 lambda=.01 mtriode=.5 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n BV=60 Vds=-60 Ron=90m Qg=32n)',
+    }),
+  'current-shunt-10m': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '1', '2');
+    if (!pins) return null;
+    const resistance = parseValueWithUnits(comp.properties.resistance, 10e-3);
+    return { cards: [`R_${comp.id} ${pins[0]} ${pins[1]} ${Math.max(resistance, 1e-6)}`], modelsUsed: new Set() };
+  },
   'current-sensor-acs712': (comp, netLookup) => {
     const ip = twoPin(comp, netLookup, 'IP+', 'IP-');
     const vcc = netLookup('VCC');

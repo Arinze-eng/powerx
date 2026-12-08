@@ -135,6 +135,11 @@ const KEYWORDS: Record<string, string> = {
   'opamp-tl072': 'op amp operational amplifier jfet audio',
   'power-supply': 'power supply psu bench voltage source dc',
   'signal-generator': 'signal function generator waveform sine square oscillator source',
+  'bridge-rectifier-1a': 'bridge rectifier full wave diode bridge ac dc converter power',
+  'diode-schottky-power': 'schottky diode power rectifier low drop reverse polarity protection',
+  'zener-power-5v1': 'zener diode power clamp overvoltage reference 5.1v protection',
+  'mosfet-p-power': 'p channel mosfet pmos power high side switch transistor',
+  'current-shunt-10m': 'current shunt sense resistor low ohm power rail measurement',
 
   // ── Logic ───────────────────────────────────────────────────────────────
   'ic-74hc00': 'logic ic chip nand gate 7400',

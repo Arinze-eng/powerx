@@ -160,6 +160,11 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'dc-link-capacitor': 'DC-link capacitor',
   'current-sensor-acs712': 'ACS712 current sensor',
   'h-bridge-power': 'Power H-bridge',
+  'bridge-rectifier-1a': 'Bridge rectifier',
+  'diode-schottky-power': 'Power Schottky',
+  'zener-power-5v1': '5.1V Zener',
+  'mosfet-p-power': 'P-channel MOSFET',
+  'current-shunt-10m': '10mΩ shunt',
 };
 
 /** The tag each power part is registered under. */
@@ -182,6 +187,11 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'dc-link-capacitor': 'velxio-dc-link-capacitor',
   'current-sensor-acs712': 'velxio-current-sensor-acs712',
   'h-bridge-power': 'velxio-h-bridge-power',
+  'bridge-rectifier-1a': 'velxio-bridge-rectifier-1a',
+  'diode-schottky-power': 'velxio-diode-schottky-power',
+  'zener-power-5v1': 'velxio-zener-power-5v1',
+  'mosfet-p-power': 'velxio-mosfet-p-power',
+  'current-shunt-10m': 'velxio-current-shunt-10m',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.
