@@ -146,6 +146,8 @@ RUN mkdir -p /root/.espressif/tools/mkspiffs/0.2.3/mkspiffs \
 # ---- Stage 1: Build frontend and third-party ----
 FROM node:20 AS frontend-builder
 
+ARG TARGETARCH
+
 WORKDIR /app
 
 # avr8js, rp2040js and @wokwi/elements are pulled directly from the npm
@@ -161,10 +163,19 @@ WORKDIR /app/frontend
 # npm 11, as the frontend CI uses: the npm 10.8 that node:20 ships crashes
 # building the tree from scratch ("Cannot read properties of null (reading
 # 'edgesOut')", a peer-set bug in arborist) since vitest 4.1.12 was published
-# on 2026-10-15. npm 11 resolves the same package.json.
+# on 2026-10-15. npm 11 resolves the same package.json. Rollup's Linux native
+# package is an optional dependency; install it explicitly because npm can omit
+# platform optional dependencies when resolving a lockfile-less tree.
 RUN npm install -g npm@11 --no-audit --no-fund \
- && rm -f package-lock.json \
+ && rm -rf node_modules package-lock.json \
  && npm install --include=optional \
+ && rollup_version="$(node -p "require('rollup/package.json').version")" \
+ && case "$TARGETARCH" in \
+      amd64) rollup_platform="linux-x64-gnu" ;; \
+      arm64) rollup_platform="linux-arm64-gnu" ;; \
+      *) echo "Unsupported Docker architecture for Rollup native binary: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && npm install --no-save --include=optional "@rollup/rollup-$rollup_platform@$rollup_version" \
  && npm run build:docker
 
 
