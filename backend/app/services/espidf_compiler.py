@@ -47,6 +47,9 @@ from app.services.partition_table import (
 
 logger = logging.getLogger(__name__)
 
+# Cold ESP-IDF/Ninja builds may take a long time on small servers.
+NINJA_TIMEOUT_S = 3000
+
 # Per-task timing of the LAST compile() call: how long it waited for its build
 # dir, whether the configure was skipped, and how long cmake / ninja ran. The
 # compile route reads it right after `await compile()` (same asyncio task, so
@@ -8027,12 +8030,10 @@ class ESPIDFCompiler:
         logger.info(f'[espidf] Building with {" ".join(ninja_cmd)}...')
 
         # Cold ESP-IDF builds with external Arduino libraries (e.g. Adafruit
-        # BMP280 + BusIO + Unified Sensor → ~1480 build steps) regularly take
-        # 5-7 minutes on modest hardware. 300s used to cut them off at 98%;
-        # bump to 600s so first-run cold compiles complete. Subsequent
-        # builds reuse ninja's cache and finish in seconds.
-        NINJA_TIMEOUT_S = 600
-
+        # Cold ESP-IDF builds with external Arduino libraries (e.g. Adafruit
+        # BMP280 + BusIO + Unified Sensor → ~1480 build steps) can exceed ten
+        # minutes on a slow server. Allow up to 3000s for the first-run build;
+        # subsequent builds reuse ninja's cache and should finish much sooner.
         def _run_ninja():
             return _run_with_streaming(
                 ninja_cmd,
@@ -8086,7 +8087,7 @@ class ESPIDFCompiler:
                 (main_build / 'libmain.a').unlink(missing_ok=True)
                 ninja_result = await asyncio.to_thread(_run_ninja)
         except subprocess.TimeoutExpired:
-            # Silent before — a 600s failure left no server-side trace at all,
+            # Silent before — a timeout left no server-side trace at all,
             # so a slow-box incident (2026-08-17: cold S3 variant, ccache
             # missing on every object) had to be reconstructed from the
             # variant's .ninja_log. Say where it happened and how far it got.

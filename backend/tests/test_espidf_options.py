@@ -8,12 +8,16 @@ import os
 
 import pytest
 
-from app.services.espidf_compiler import ESPIDFCompiler
+from app.services.espidf_compiler import ESPIDFCompiler, NINJA_TIMEOUT_S
 
 
 @pytest.fixture
 def compiler() -> ESPIDFCompiler:
     return ESPIDFCompiler()
+
+
+def test_ninja_timeout_allows_slow_server_builds() -> None:
+    assert NINJA_TIMEOUT_S == 3000
 
 
 # ── _normalize_options ────────────────────────────────────────────────────

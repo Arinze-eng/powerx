@@ -569,18 +569,23 @@ Using `exec nginx` replaces the shell process with Nginx, making it PID 1. This 
 ### API Proxy Configuration
 
 ```nginx
-location /api/ {
-    proxy_pass http://127.0.0.1:8001/api/;
+location ^~ /api/compile {
+    proxy_pass http://127.0.0.1:8001;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 300s;     # 5 minutes — compilation can be slow
+    proxy_read_timeout 3100s;    # slightly longer than the 3000s ESP-IDF build deadline
     proxy_connect_timeout 75s;
+}
+
+location /api/ {
+    proxy_pass http://127.0.0.1:8001/api/;
+    proxy_read_timeout 600s;
 }
 ```
 
-All `/api/*` requests are proxied to the FastAPI backend. The 300-second read timeout accommodates ESP32 compilation, which can take several minutes (especially on first build when ESP-IDF initializes the build cache).
+All `/api/*` requests are proxied to the FastAPI backend. Compile routes use a 3100-second read timeout, slightly longer than the ESP-IDF Ninja build deadline (3000 seconds), so slow first builds can complete without Nginx closing the connection first. Other API routes retain the shorter timeout.
 
 ### WebSocket Support
 
@@ -993,12 +998,12 @@ If issues persist, check if there's a load balancer or CDN in front of Nginx tha
 
 **Cause:** The default Nginx `proxy_read_timeout` may be too short for ESP32 compilation, which involves the full ESP-IDF build system.
 
-**Solution:** The Nginx config sets a 5-minute timeout for API requests:
+**Solution:** ESP-IDF Ninja builds may run for up to 3000 seconds (50 minutes), and Nginx allows a small buffer beyond that:
 ```nginx
-proxy_read_timeout 300s;
+proxy_read_timeout 3100s;
 ```
 
-For ESP32 first-time compilation (cold build cache), this may still not be enough. The ESP-IDF build system caches intermediate results, so subsequent compilations are much faster.
+For ESP32 first-time compilation (cold build cache), the backend deadline is 3000 seconds. The ESP-IDF build system caches intermediate results, so subsequent compilations should be much faster. Any load balancer or ingress in front of Nginx must also allow requests to run this long.
 
 ---
 
