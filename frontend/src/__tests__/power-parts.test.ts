@@ -91,12 +91,27 @@ describe('power parts: layout', () => {
       'buck-lm2596': ['IN+', 'IN-', 'OUT+', 'OUT-'],
       'lipo-charger-mcp73831': ['VIN', 'VBAT', 'GND', 'PROG', 'STAT'],
       'motor-driver-tb6612fng': [
-        'AIN1', 'AIN2', 'PWMA', 'STBY', 'AO1', 'AO2', 'BIN1', 'BIN2',
-        'PWMB', 'BO1', 'BO2', 'VCC', 'VM', 'GND',
+        'AIN1',
+        'AIN2',
+        'PWMA',
+        'STBY',
+        'AO1',
+        'AO2',
+        'BIN1',
+        'BIN2',
+        'PWMB',
+        'BO1',
+        'BO2',
+        'VCC',
+        'VM',
+        'GND',
       ],
       'ldo-lm1117': ['VIN', 'VOUT', 'GND'],
       'bjt-bd237': ['B', 'C', 'E'],
       'bjt-bd238': ['B', 'C', 'E'],
+      'diode-rectifier-10a': ['K', 'A'],
+      'tvs-sma': ['K', 'A'],
+      'mosfet-n-power': ['D', 'G', 'S'],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -110,19 +125,13 @@ describe('power parts: layout', () => {
 describe('power parts: SPICE', () => {
   it('battery pack is 6 V behind 0.6 ohm, supplying its + net', () => {
     const e = emit('battery-pack-4aaa', { '+': 'vbat', '−': '0' });
-    expect(e?.cards).toEqual([
-      'V_p1 vbat p1_int DC 6',
-      'R_p1_esr p1_int 0 0.6',
-    ]);
+    expect(e?.cards).toEqual(['V_p1 vbat p1_int DC 6', 'R_p1_esr p1_int 0 0.6']);
     expect(e?.supplies).toEqual(['vbat']);
   });
 
   it('solar panel is a photocurrent source with a diode, scaled by light', () => {
     const full = emit('solar-panel-6v', { '+': 'pv', '−': '0' });
-    expect(full?.cards).toEqual([
-      'I_p1 0 pv DC 0.1',
-      'D_p1 pv 0 PV_CELL',
-    ]);
+    expect(full?.cards).toEqual(['I_p1 0 pv DC 0.1', 'D_p1 pv 0 PV_CELL']);
     expect(full?.modelsUsed.has('.model PV_CELL D(Is=1e-12 N=9.15)')).toBe(true);
     expect(full?.supplies).toEqual(['pv']);
 
@@ -136,16 +145,8 @@ describe('power parts: SPICE', () => {
   });
 
   it('transformer couples two inductors with the turns ratio squared', () => {
-    const e = emit(
-      'transformer',
-      { P1: 'a', P2: '0', S1: 'c', S2: '0' },
-      { ratio: '2' },
-    );
-    expect(e?.cards).toEqual([
-      'L_p1_p a 0 0.01',
-      'L_p1_s c 0 0.04',
-      'K_p1 L_p1_p L_p1_s 0.98',
-    ]);
+    const e = emit('transformer', { P1: 'a', P2: '0', S1: 'c', S2: '0' }, { ratio: '2' });
+    expect(e?.cards).toEqual(['L_p1_p a 0 0.01', 'L_p1_s c 0 0.04', 'K_p1 L_p1_p L_p1_s 0.98']);
   });
 
   it('transformer falls back to a 1:1 ratio on a bad property', () => {
@@ -191,7 +192,13 @@ describe('power parts: SPICE', () => {
   });
 
   it('LiPo charger holds VBAT at 4.2 V less the 0.3 V it needs above the cell', () => {
-    const e = emit('lipo-charger-mcp73831', { VIN: 'vin', GND: '0', VBAT: 'vbat', PROG: null, STAT: null });
+    const e = emit('lipo-charger-mcp73831', {
+      VIN: 'vin',
+      GND: '0',
+      VBAT: 'vbat',
+      PROG: null,
+      STAT: null,
+    });
     expect(e?.cards[0]).toContain('max(0, min(4.2, V(vin)-V(0)-0.3))');
     expect(e?.supplies).toEqual(['vbat']);
   });
@@ -205,8 +212,15 @@ describe('power parts: SPICE', () => {
 
   it('TB6612 short-brakes on PWM low: the low side sinks while the other input is low', () => {
     const e = emit('motor-driver-tb6612fng', {
-      AIN1: 'a1', AIN2: 'a2', PWMA: 'pwm', STBY: 'stby', AO1: 'o1', AO2: 'o2',
-      VCC: 'vcc', VM: 'vm', GND: '0',
+      AIN1: 'a1',
+      AIN2: 'a2',
+      PWMA: 'pwm',
+      STBY: 'stby',
+      AO1: 'o1',
+      AO2: 'o2',
+      VCC: 'vcc',
+      VM: 'vm',
+      GND: '0',
     });
     const snk = e!.cards.find((c) => c.startsWith('B_p1_a1_snk'));
     expect(snk).toBeDefined();
@@ -217,5 +231,19 @@ describe('power parts: SPICE', () => {
   it('returns null for a part with a pin left unwired', () => {
     expect(emit('transformer', { P1: 'a', P2: '0', S1: 'c' })).toBeNull();
     expect(emit('buck-lm2596', { 'IN+': 'vin', 'IN-': '0', 'OUT+': 'vout' })).toBeNull();
+  });
+
+  it('maps the rectifier, TVS, and power MOSFET with their expected models', () => {
+    const rect = emit('diode-rectifier-10a', { A: 'a', K: 'k' });
+    expect(rect?.cards).toEqual(['D_p1 a k DRECT10A']);
+    expect([...rect!.modelsUsed].join('\n')).toContain('Bv=1000');
+
+    const tvs = emit('tvs-sma', { A: 'a', K: 'k' }, { standoff: '24' });
+    expect(tvs?.cards).toEqual(['D_p1 a k DTVS_p1']);
+    expect([...tvs!.modelsUsed].join('\n')).toContain('Bv=27.6');
+
+    const mosfet = emit('mosfet-n-power', { D: 'd', G: 'g', S: 's' });
+    expect(mosfet?.cards).toEqual(['V_p1_d d p1_di DC 0', 'M_p1 p1_di g s MNPOWER']);
+    expect([...mosfet!.modelsUsed].join('\n')).toContain('Vto=2.5');
   });
 });

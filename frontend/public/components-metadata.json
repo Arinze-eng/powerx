@@ -2651,7 +2651,14 @@
       "properties": [],
       "defaultValues": {},
       "pinCount": 2,
-      "tags": ["fan", "dc fan", "motor", "5v", "cooling", "rotating"]
+      "tags": [
+        "fan",
+        "dc fan",
+        "motor",
+        "5v",
+        "cooling",
+        "rotating"
+      ]
     },
     {
       "id": "7segment",
@@ -5488,6 +5495,102 @@
       "name": "PNP Power Transistor (BD238)",
       "category": "analog",
       "description": "PNP power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set."
+    },
+    {
+      "id": "diode-rectifier-10a",
+      "tagName": "velxio-diode-rectifier-10a",
+      "name": "10A Rectifier Diode",
+      "category": "analog",
+      "description": "High-current axial rectifier diode. The SPICE model uses a forward diode with a 1 V nominal drop and 10 A-class reverse-voltage behavior; it is suitable for power-rail rectification and flyback paths.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "diode",
+        "rectifier",
+        "power",
+        "10a",
+        "protection",
+        "flyback"
+      ],
+      "ratings": {
+        "kind": "diode",
+        "vMax": 1000,
+        "iMax": 10,
+        "source": "Fritzing Rectifier Diode 10A part; generic 10 A axial rectifier representation."
+      }
+    },
+    {
+      "id": "tvs-sma",
+      "tagName": "velxio-tvs-sma",
+      "name": "SMA TVS Protection Diode",
+      "category": "analog",
+      "description": "Bidirectional-style SMA transient-voltage suppressor footprint represented as a unidirectional clamp in the simulator. Use it across a power rail to absorb over-voltage transients.",
+      "properties": [
+        {
+          "name": "standoff",
+          "type": "string",
+          "defaultValue": "18",
+          "control": "text",
+          "description": "Nominal standoff voltage (V) before the clamp conducts"
+        }
+      ],
+      "defaultValues": {
+        "standoff": "18"
+      },
+      "pinCount": 2,
+      "tags": [
+        "tvs",
+        "transient",
+        "surge",
+        "protection",
+        "diode",
+        "sma",
+        "power"
+      ],
+      "ratings": {
+        "kind": "tvs",
+        "vMax": 600,
+        "iMax": 10,
+        "source": "SparkFun SMA TVS diode Fritzing part; exact clamp current depends on the selected device."
+      }
+    },
+    {
+      "id": "mosfet-n-power",
+      "tagName": "velxio-mosfet-n-power",
+      "name": "N-Channel Power MOSFET",
+      "category": "analog",
+      "description": "Through-hole N-channel power MOSFET. VDMOS simulation includes gate threshold, on resistance, capacitances, body diode, and 55 V avalanche breakdown behavior.",
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink for thermal checks",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
+      "pinCount": 3,
+      "tags": [
+        "mosfet",
+        "nmos",
+        "power",
+        "switch",
+        "transistor",
+        "through-hole"
+      ],
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 55,
+        "iMax": 30,
+        "pMax": 75,
+        "pMaxHeatsink": 150,
+        "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
+      }
     }
   ]
 }

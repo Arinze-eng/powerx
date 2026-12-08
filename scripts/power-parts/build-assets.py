@@ -51,6 +51,10 @@ PARTS = {
                    {'VIN': 'connector2', 'VOUT': 'connector1', 'GND': 'connector0'}),
     'bjt-bd237': ('basic_power_transistor_npn.fzp', {'B': 'connector0', 'C': 'connector1', 'E': 'connector2'}),
     'bjt-bd238': ('basic_power_transistor_pnp.fzp', {'B': 'connector0', 'C': 'connector1', 'E': 'connector2'}),
+    'diode-rectifier-10a': ('Rectifier Diode 10A.fzp', {'K': 'connector0', 'A': 'connector1'}),
+    'tvs-sma': ('sparkfun-discretesemi-tvs-.fzp', {'K': 'connector0', 'A': 'connector1'}),
+    'mosfet-n-power': ('sparkfun-discretesemi-mosfet-nchannel-pth2.fzp',
+                       {'D': 'connector1', 'G': 'connector0', 'S': 'connector2'}),
 }
 
 SVG_NS = '{http://www.w3.org/2000/svg}'

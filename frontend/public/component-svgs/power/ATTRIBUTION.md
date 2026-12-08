@@ -31,3 +31,14 @@ BO1, BO2, VCC, VM, GND) is that of the TB6612FNG, which is the part modelled.
 
 Pin positions in `frontend/src/velxio-elements/power-part-geometry.ts` are
 derived from the Fritzing breadboard connectors (`scripts/power-parts/build-assets.py`).
+
+## Additional parts added in this change
+
+The following breadboard SVGs are copied from the Fritzing Parts Library
+(https://github.com/fritzing/fritzing-parts), licensed under CC-BY-SA 3.0:
+
+- `diode-rectifier-10a.svg` from `Rectifier Diode 10A.fzp` / `breadboard/P1000K_diode.svg`
+- `tvs-sma.svg` from `sparkfun-discretesemi-tvs-.fzp` / `breadboard/sparkfun-discretesemi_sma-diode_breadboard.svg`
+- `mosfet-n-power.svg` from `sparkfun-discretesemi-mosfet-nchannel-pth2.fzp` / `breadboard/powertransistor_npn.svg`
+
+Source repository snapshot used: Fritzing Parts Library, retrieved for this integration.

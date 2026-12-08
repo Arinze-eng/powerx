@@ -289,7 +289,8 @@ export interface GateLink {
 
 const GATE_LINKS: Record<string, GateLink[]> = (() => {
   const t: Record<string, GateLink[]> = {};
-  for (const g of ['and', 'or', 'nand', 'nor', 'xor', 'xnor']) t[`logic-gate-${g}`] = [{ inputs: ['A', 'B'], output: 'Y' }];
+  for (const g of ['and', 'or', 'nand', 'nor', 'xor', 'xnor'])
+    t[`logic-gate-${g}`] = [{ inputs: ['A', 'B'], output: 'Y' }];
   t['logic-gate-not'] = [{ inputs: ['A'], output: 'Y' }];
   for (const g of ['and', 'or', 'nand', 'nor']) {
     t[`logic-gate-${g}-3`] = [{ inputs: ['A', 'B', 'C'], output: 'Y' }];
@@ -411,7 +412,12 @@ export interface RelayCoil {
 }
 
 const RELAY_COILS: Record<string, RelayCoil> = {
-  relay: { coil: ['COIL+', 'COIL-'], contacts: [['COM', 'NO', 'NC']], voltageField: 'coil_voltage', volts: 5 },
+  relay: {
+    coil: ['COIL+', 'COIL-'],
+    contacts: [['COM', 'NO', 'NC']],
+    voltageField: 'coil_voltage',
+    volts: 5,
+  },
   'ks2e-m-dc5': {
     coil: ['COIL1', 'COIL2'],
     contacts: [
@@ -461,7 +467,13 @@ function ntcResistance(Tc: number, R0 = 10_000, T0 = 298.15, beta = 3950): numbe
  * current from VIN to the reference, which is what a series-pass regulator
  * does (quiescent current left out).
  */
-function regulatorCards(id: string, vin: string, ref: string, vout: string, expr: string): string[] {
+function regulatorCards(
+  id: string,
+  vin: string,
+  ref: string,
+  vout: string,
+  expr: string,
+): string[] {
   return [
     `B_${id} ${id}_reg ${ref} V = ${expr}`,
     `V_${id}_iout ${id}_reg ${vout} DC 0`,
@@ -550,7 +562,10 @@ export function bjtBreakdownSubckt(vceo: number): { name: string; text: string }
  * carries and dissipates against its ratings (velxio/velxio-prod#138). A
  * MOSFET's gate draws nothing at DC and has none.
  */
-export function transistorSenseKeys(id: string, bipolar: boolean): { main: string; control: string | null } {
+export function transistorSenseKeys(
+  id: string,
+  bipolar: boolean,
+): { main: string; control: string | null } {
   return bipolar
     ? { main: `v_${id}_c`.toLowerCase(), control: `v_${id}_b`.toLowerCase() }
     : { main: `v_${id}_d`.toLowerCase(), control: null };
@@ -781,7 +796,8 @@ const MAPPERS: Record<string, Mapper> = {
     const com = netLookup('COM');
     if (!com) return null;
     const common = rgbLedCommon(comp.properties);
-    const anode = common === 'anode' || (common === 'auto' && (com === 'vcc_rail' || isAuxRailNet(com)));
+    const anode =
+      common === 'anode' || (common === 'auto' && (com === 'vcc_rail' || isAuxRailNet(com)));
     const cards: string[] = [];
     const modelsUsed = new Set<string>();
     for (const ch of RGB_LED_CHANNELS) {
@@ -840,6 +856,31 @@ const MAPPERS: Record<string, Mapper> = {
       cards: [`D_${comp.id} ${pins[0]} ${pins[1]} D1N4007`],
       modelsUsed: new Set([
         '.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)',
+      ]),
+    };
+  },
+  // Fritzing's 10 A axial rectifier artwork. The power-diode model keeps a
+  // realistic silicon drop and a 1 kV-class reverse rating.
+  'diode-rectifier-10a': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DRECT10A`],
+      modelsUsed: new Set(['.model DRECT10A D(Is=20n N=1.8 Rs=0.02 Cjo=80p Bv=1000 Ibv=10u)']),
+    };
+  },
+  // A unidirectional behavioural TVS clamp. `standoff` is the nominal
+  // reverse standoff voltage; the soft knee avoids an ideal-source conflict.
+  'tvs-sma': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    const raw = Number(comp.properties.standoff ?? 18);
+    const standoff = Number.isFinite(raw) && raw > 0 ? raw : 18;
+    const modelName = `DTVS_${comp.id}`;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} ${modelName}`],
+      modelsUsed: new Set([
+        `.model ${modelName} D(Is=1e-12 N=1.2 Rs=0.15 Bv=${spiceNumber(standoff * 1.15)} Ibv=1m)`,
       ]),
     };
   },
@@ -981,7 +1022,13 @@ const MAPPERS: Record<string, Mapper> = {
     mosfetEmission(comp, netLookup, {
       name: 'MFQP27P06',
       model:
-        '.model MFQP27P06 VDMOS(pchan Vto=-2.9 Kp=6 Rd=20m Rs=10m Rb=10m lambda=.01 Cgdmax=1n Cgdmin=.1n Cgs=1n Cjo=2n BV=60 Vds=-60 Ron=55m Qg=33n)',
+        '.model MFQP27P06 VDMOS(pchan Vto=-2.9 Kp=6 Rd=20m Rs=10m Rb=10m lambda=.01 mtriode=.5 Cgdmax=1n Cgdmin=.1n Cgs=1n Cjo=2n BV=60 Vds=-60 Ron=55m Qg=33n)',
+    }),
+  'mosfet-n-power': (comp, netLookup) =>
+    mosfetEmission(comp, netLookup, {
+      name: 'MNPOWER',
+      model:
+        '.model MNPOWER VDMOS(Rg=3 Vto=2.5 Rd=25m Rs=15m Rb=20m Kp=12 lambda=.01 mtriode=1 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n Is=10p BV=55 Vds=55 Ron=45m Qg=35n)',
     }),
 
   // The ideal op-amp: a VCVS of gain 10^6 (very high, not infinite: in a
@@ -1075,7 +1122,7 @@ const MAPPERS: Record<string, Mapper> = {
   },
   // PTH transformer: 10 mH primary, secondary inductance scaled by ratio^2
   // (so the secondary voltage is ratio times the primary's), coupling 0.98.
-  'transformer': (comp, netLookup) => {
+  transformer: (comp, netLookup) => {
     const p1 = netLookup('P1');
     const p2 = netLookup('P2');
     const s1 = netLookup('S1');
@@ -1162,7 +1209,13 @@ const MAPPERS: Record<string, Mapper> = {
     if (!vin || !gnd || !vout) return null;
     const setpoint = converterSetpoint(comp, 3.3);
     return {
-      cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-1.2, ${setpoint}))`),
+      cards: regulatorCards(
+        comp.id,
+        vin,
+        gnd,
+        vout,
+        `max(0, min(V(${vin})-V(${gnd})-1.2, ${setpoint}))`,
+      ),
       modelsUsed: new Set(),
       supplies: [vout],
     };
@@ -1369,7 +1422,10 @@ const MAPPERS: Record<string, Mapper> = {
     // Read like every other field (valueParser): "9V", "500m" and "1k" are
     // numbers. Number() made them NaN and ngspice refused the whole deck.
     const voltage = parseValueWithUnits(comp.properties.voltage, 5);
-    const limit = Math.max(MIN_SUPPLY_LIMIT_A, parseValueWithUnits(comp.properties.currentLimit, 1));
+    const limit = Math.max(
+      MIN_SUPPLY_LIMIT_A,
+      parseValueWithUnits(comp.properties.currentLimit, 1),
+    );
     const setpoint =
       mode === 'ac'
         ? `${voltage}*sin(${2 * Math.PI}*${parseValueWithUnits(comp.properties.frequency, 50)}*time)`
@@ -1615,28 +1671,36 @@ const MAPPERS: Record<string, Mapper> = {
   // is ctx.vcc/2. A 1 MΩ load keeps the output node DC-connected so ngspice
   // doesn't see it as floating (otherwise .op returns matrix singular).
   ...(() => {
-    const twoInput = (expr: (a: string, b: string, T: number, vcc: number) => string): Mapper => (comp, netLookup, ctx) => {
-      const a = netLookup('A'),
-        b = netLookup('B'),
-        y = netLookup('Y');
-      if (!a || !b || !y) return null;
-      const out = gateOutput(comp.id, y, ctx);
-      return {
-        cards: [
-          `B_${comp.id} ${out.node} 0 V = ${expr(a, b, ctx.vcc / 2, ctx.vcc)}`,
-          ...out.cards,
-          `R_${comp.id}_load ${y} 0 1Meg`,
-        ],
-        modelsUsed: new Set(),
+    const twoInput =
+      (expr: (a: string, b: string, T: number, vcc: number) => string): Mapper =>
+      (comp, netLookup, ctx) => {
+        const a = netLookup('A'),
+          b = netLookup('B'),
+          y = netLookup('Y');
+        if (!a || !b || !y) return null;
+        const out = gateOutput(comp.id, y, ctx);
+        return {
+          cards: [
+            `B_${comp.id} ${out.node} 0 V = ${expr(a, b, ctx.vcc / 2, ctx.vcc)}`,
+            ...out.cards,
+            `R_${comp.id}_load ${y} 0 1Meg`,
+          ],
+          modelsUsed: new Set(),
+        };
       };
-    };
     return {
-      'logic-gate-and': twoInput((a, b, T, vcc) => `${vcc} * ${logicStep(a, T)} * ${logicStep(b, T)}`),
+      'logic-gate-and': twoInput(
+        (a, b, T, vcc) => `${vcc} * ${logicStep(a, T)} * ${logicStep(b, T)}`,
+      ),
       'logic-gate-or': twoInput(
         (a, b, T, vcc) => `${vcc} * (1 - (1-${logicStep(a, T)}) * (1-${logicStep(b, T)}))`,
       ),
-      'logic-gate-nand': twoInput((a, b, T, vcc) => `${vcc} * (1 - ${logicStep(a, T)} * ${logicStep(b, T)})`),
-      'logic-gate-nor': twoInput((a, b, T, vcc) => `${vcc} * (1-${logicStep(a, T)}) * (1-${logicStep(b, T)})`),
+      'logic-gate-nand': twoInput(
+        (a, b, T, vcc) => `${vcc} * (1 - ${logicStep(a, T)} * ${logicStep(b, T)})`,
+      ),
+      'logic-gate-nor': twoInput(
+        (a, b, T, vcc) => `${vcc} * (1-${logicStep(a, T)}) * (1-${logicStep(b, T)})`,
+      ),
       'logic-gate-xor': twoInput(
         (a, b, T, vcc) =>
           `${vcc} * (${logicStep(a, T)} + ${logicStep(b, T)} - 2*${logicStep(a, T)}*${logicStep(b, T)})`,
@@ -1857,7 +1921,8 @@ const MAPPERS: Record<string, Mapper> = {
       const gnd = gndNet && gndNet !== '0' ? `V(${gndNet})` : null;
       const top = vccNet ? `V(${vccNet})` : `${ctx.vcc}`;
       const span: number | string = vccNet || gnd ? (gnd ? `(${top}-${gnd})` : top) : ctx.vcc;
-      const T: number | string = typeof span === 'number' ? span / 2 : gnd ? `(${gnd}+${span}/2)` : `(${span}/2)`;
+      const T: number | string =
+        typeof span === 'number' ? span / 2 : gnd ? `(${gnd}+${span}/2)` : `(${span}/2)`;
       const floor = gnd ? `${gnd} + ` : '';
       return { span, T, floor, wired: !!(vccNet || gnd) };
     }
@@ -1884,7 +1949,13 @@ const MAPPERS: Record<string, Mapper> = {
     }
 
     function ic1InputHex(
-      build: (a: string, y: string, T: number | string, vcc: number | string, floor: string) => string,
+      build: (
+        a: string,
+        y: string,
+        T: number | string,
+        vcc: number | string,
+        floor: string,
+      ) => string,
     ): MultiMapper {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
@@ -1909,7 +1980,9 @@ const MAPPERS: Record<string, Mapper> = {
         (a, b, _y, T, vcc) => `${vcc} * (1 - ${logicStep(a, T)} * ${logicStep(b, T)})`,
       ),
       // 74HC08 — quad 2-input AND
-      'ic-74hc08': ic2InputQuad((a, b, _y, T, vcc) => `${vcc} * ${logicStep(a, T)} * ${logicStep(b, T)}`),
+      'ic-74hc08': ic2InputQuad(
+        (a, b, _y, T, vcc) => `${vcc} * ${logicStep(a, T)} * ${logicStep(b, T)}`,
+      ),
       // 74HC32 — quad 2-input OR
       'ic-74hc32': ic2InputQuad(
         (a, b, _y, T, vcc) => `${vcc} * (1 - (1-${logicStep(a, T)}) * (1-${logicStep(b, T)}))`,
@@ -2255,7 +2328,8 @@ const MAPPERS: Record<string, Mapper> = {
         supplies = [doNet];
       }
     }
-    if (cards.length > 0) return { cards, modelsUsed: new Set(), ...(supplies ? { supplies } : {}) };
+    if (cards.length > 0)
+      return { cards, modelsUsed: new Set(), ...(supplies ? { supplies } : {}) };
     // Legacy / discrete LDR fallbacks: emit bare 2-terminal resistor.
     const pins = twoPin(comp, netLookup, 'LDR1', 'LDR2') ?? twoPin(comp, netLookup, '1', '2');
     if (!pins) return null;
@@ -2376,7 +2450,10 @@ export function periodicSourceHz(comp: ComponentForSpice): number | null {
  */
 const SETTLING_PARTS: Record<string, (comp: ComponentForSpice) => number> = {};
 
-export function registerPartSettleTime(id: string, settleS: (comp: ComponentForSpice) => number): void {
+export function registerPartSettleTime(
+  id: string,
+  settleS: (comp: ComponentForSpice) => number,
+): void {
   SETTLING_PARTS[id] = settleS;
 }
 
@@ -2417,7 +2494,11 @@ for (const [variant, base] of Object.entries(MAPPER_ALIASES)) {
  * timer started by a button lights its LED seconds after the press, with a
  * board on the canvas or without one.
  */
-const HAND_SWITCHES: ReadonlySet<string> = new Set(['pushbutton', 'pushbutton-6mm', 'slide-switch']);
+const HAND_SWITCHES: ReadonlySet<string> = new Set([
+  'pushbutton',
+  'pushbutton-6mm',
+  'slide-switch',
+]);
 
 // Overlay seam: a private build registers a part it ships outside the OSS tree
 // whose contacts a person works on the canvas (a latching button, a rotary

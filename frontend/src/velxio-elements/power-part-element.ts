@@ -92,9 +92,7 @@ export function sizedArtSvg(
 }
 
 const HTMLElementBase: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
+  typeof HTMLElement !== 'undefined' ? HTMLElement : (class {} as unknown as typeof HTMLElement);
 
 export class PowerPartElement extends HTMLElementBase {
   /** The part id this element draws; set by each registered subclass. */
@@ -156,6 +154,9 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'ldo-lm1117': 'LDO 3.3V',
   'bjt-bd237': 'NPN 2A',
   'bjt-bd238': 'PNP 2A',
+  'diode-rectifier-10a': '10A rectifier',
+  'tvs-sma': 'SMA TVS',
+  'mosfet-n-power': 'N-channel MOSFET',
 };
 
 /** The tag each power part is registered under. */
@@ -172,10 +173,15 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'ldo-lm1117': 'velxio-ldo-lm1117',
   'bjt-bd237': 'velxio-bjt-bd237',
   'bjt-bd238': 'velxio-bjt-bd238',
+  'diode-rectifier-10a': 'velxio-diode-rectifier-10a',
+  'tvs-sma': 'velxio-tvs-sma',
+  'mosfet-n-power': 'velxio-mosfet-n-power',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.
-for (const [partId, tagName] of typeof customElements === 'undefined' ? [] : Object.entries(POWER_PART_TAGS)) {
+for (const [partId, tagName] of typeof customElements === 'undefined'
+  ? []
+  : Object.entries(POWER_PART_TAGS)) {
   if (customElements.get(tagName)) continue;
   class RegisteredPowerPart extends PowerPartElement {
     static partId = partId;

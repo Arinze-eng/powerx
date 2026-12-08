@@ -71,4 +71,19 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     pins: { 'B': { x: 9.001, y: 72.317 }, 'C': { x: 18.999, y: 72.317 }, 'E': { x: 28.997, y: 72.317 } },
     source: 'breadboard/powertransistor_pnp.svg',
   },
+  'diode-rectifier-10a': {
+    viewBox: [0, 0, 29.879, 7.2],
+    pins: { 'K': { x: 2.094, y: 3.63 }, 'A': { x: 28.832, y: 3.63 } },
+    source: 'breadboard/P1000K_diode.svg',
+  },
+  'tvs-sma': {
+    viewBox: [0, 0, 419.292, 400],
+    pins: { 'K': { x: 209.646, y: 350.0 }, 'A': { x: 209.646, y: 50.0 } },
+    source: 'breadboard/sparkfun-discretesemi_sma-diode_breadboard.svg',
+  },
+  'mosfet-n-power': {
+    viewBox: [0, 0, 36.998, 62.317],
+    pins: { 'D': { x: 18.999, y: 72.317 }, 'G': { x: 9.001, y: 72.317 }, 'S': { x: 28.997, y: 72.317 } },
+    source: 'breadboard/powertransistor_npn.svg',
+  },
 };
