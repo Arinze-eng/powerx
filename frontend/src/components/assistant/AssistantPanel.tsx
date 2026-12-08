@@ -237,7 +237,9 @@ function summarize(data: Record<string, unknown>): string {
   return parts.slice(0, 4).join(', ') || 'done';
 }
 
-const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/gif';
+// Use the broad image wildcard: mobile photo pickers may report HEIC or an
+// empty subtype, and imageToDataUrl converts decodable formats to JPEG.
+const IMAGE_TYPES = 'image/*';
 
 export function AssistantPanel() {
   const [open, setOpen] = useState(false);

@@ -109,3 +109,44 @@ async def chat_completion(
     if not isinstance(data, dict) or not data.get("choices"):
         raise UpstreamError("response has no choices", pool_mod.COOLDOWN_SERVER_S)
     return data
+
+
+async def list_models(
+    ref: KeyRef,
+    *,
+    http: httpx.AsyncClient | None = None,
+) -> list[str]:
+    """Return model IDs from an OpenAI-compatible GET /models response.
+
+    Providers that do not implement model discovery may reject this request;
+    callers can then offer manual model-ID entry as a fallback.
+    """
+    url = ref.base_url.rstrip("/") + "/models"
+    headers = {"Authorization": f"Bearer {ref.api_key}", "Content-Type": "application/json"}
+    try:
+        if http is None:
+            async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
+                resp = await client.get(url, headers=headers)
+        else:
+            resp = await http.get(url, headers=headers, timeout=REQUEST_TIMEOUT_S)
+    except httpx.HTTPError as exc:
+        raise UpstreamError(f"network error: {type(exc).__name__}", pool_mod.COOLDOWN_NETWORK_S) from exc
+
+    if resp.status_code >= 400:
+        raise classify_status(resp)
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise UpstreamError("non-JSON response", pool_mod.COOLDOWN_SERVER_S) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise UpstreamError("model list response has no data array", pool_mod.COOLDOWN_SERVER_S)
+
+    model_ids = {
+        item["id"].strip()
+        for item in data["data"]
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and item["id"].strip()
+        and len(item["id"].strip()) <= 200
+    }
+    return sorted(model_ids, key=str.casefold)

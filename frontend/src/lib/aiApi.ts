@@ -75,6 +75,10 @@ export interface AdminModelInput {
   enabled: boolean;
 }
 
+export interface DiscoveredModels {
+  models: string[];
+}
+
 export interface AdminConfig {
   settings: AdminSettings;
   endpoints: AdminEndpoint[];
@@ -156,8 +160,12 @@ export const adminApi = {
     adminRequest<AdminConfig>('PUT', '/settings', patch),
   createEndpoint: (name: string, base_url: string) =>
     adminRequest<AdminConfig>('POST', '/endpoints', { name, base_url }),
-  patchEndpoint: (id: number, patch: Partial<Pick<AdminEndpoint, 'name' | 'base_url' | 'enabled'>>) =>
-    adminRequest<AdminConfig>('PATCH', `/endpoints/${id}`, patch),
+  listEndpointModels: (id: number) =>
+    adminRequest<DiscoveredModels>('GET', `/endpoints/${id}/models`),
+  patchEndpoint: (
+    id: number,
+    patch: Partial<Pick<AdminEndpoint, 'name' | 'base_url' | 'enabled'>>,
+  ) => adminRequest<AdminConfig>('PATCH', `/endpoints/${id}`, patch),
   deleteEndpoint: (id: number) => adminRequest<AdminConfig>('DELETE', `/endpoints/${id}`),
   createKey: (endpointId: number, key: string, label: string) =>
     adminRequest<AdminConfig>('POST', `/endpoints/${endpointId}/keys`, { key, label }),
@@ -223,7 +231,10 @@ function authHeaders(): Record<string, string> {
 
 /** What the browser may offer right now (for example, whether image attach is available). */
 export async function assistantCapabilities(signal?: AbortSignal): Promise<AssistantCapabilities> {
-  const res = await fetch(`${getApiBase()}/assistant/capabilities`, { headers: authHeaders(), signal });
+  const res = await fetch(`${getApiBase()}/assistant/capabilities`, {
+    headers: authHeaders(),
+    signal,
+  });
   if (!res.ok) throw await readError(res);
   return (await res.json()) as AssistantCapabilities;
 }
@@ -245,7 +256,10 @@ export async function assistantComplete(
   const token = getToken();
   const res = await fetch(`${getApiBase()}/assistant/complete`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify({ mode, messages, context }),
     signal,
   });

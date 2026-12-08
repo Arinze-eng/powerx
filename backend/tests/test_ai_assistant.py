@@ -216,6 +216,8 @@ def test_service_without_model_or_keys(tmp_path):
 def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ADMIN_PASSWORD", "correct horse")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ai_routes, "_assistant_limiter", type(ai_routes._assistant_limiter)())
+    monkeypatch.setattr(ai_routes, "_login_limiter", type(ai_routes._login_limiter)())
     upstream_seen: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -287,6 +289,45 @@ def test_admin_rejects_non_http_base_url(app_env):
     h = {"Authorization": f"Bearer {_admin_token(client)}"}
     r = client.post("/api/admin/endpoints", json={"name": "x", "base_url": "ftp://nope.example"}, headers=h)
     assert r.status_code == 422
+
+
+def test_admin_loads_models_for_selected_endpoint_only(app_env):
+    client, svc, _ = app_env
+    ep_a = svc.store.create_endpoint("alpha", "https://alpha.example/v1")
+    ep_b = svc.store.create_endpoint("beta", "https://beta.example/v1")
+    svc.store.create_key(ep_a, "sk-alpha-secret-0001", "")
+    svc.store.create_key(ep_b, "sk-beta-secret-0002", "")
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"data": [{"id": "model-z"}, {"id": "model-a"}, {"name": "ignored"}]})
+
+    svc.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    response = client.get(
+        f"/api/admin/endpoints/{ep_b}/models",
+        headers={"Authorization": f"Bearer {_admin_token(client)}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"models": ["model-a", "model-z"]}
+    assert requests == [("https://beta.example/v1/models", "Bearer sk-beta-secret-0002")]
+
+
+def test_admin_model_discovery_requires_admin_and_explains_unsupported_provider(app_env):
+    client, svc, _ = app_env
+    ep = svc.store.create_endpoint("main", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+    assert client.get(f"/api/admin/endpoints/{ep}/models").status_code == 401
+
+    svc.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(404, text="no model list"))
+    )
+    response = client.get(
+        f"/api/admin/endpoints/{ep}/models",
+        headers={"Authorization": f"Bearer {_admin_token(client)}"},
+    )
+    assert response.status_code == 502
+    assert "manually" in response.json()["detail"]
 
 
 def test_assistant_unconfigured_returns_503(app_env):
@@ -712,6 +753,29 @@ def test_reasoning_text_is_returned_as_a_thinking_field():
     assert msg == {"role": "assistant", "content": "done", "reasoning": "weighing the pins"}
     plain = _clean_message({"content": "done"}, frozenset())
     assert "reasoning" not in plain
+
+
+def test_endpoint_scoped_models_route_only_to_their_own_keys(tmp_path):
+    store = AIStore(tmp_path / "ai.db", Fernet(Fernet.generate_key()))
+    ep_a = store.create_endpoint("alpha", "https://alpha.example/v1")
+    ep_b = store.create_endpoint("beta", "https://beta.example/v1")
+    store.create_key(ep_a, "sk-alpha-secret-0001", "")
+    store.create_key(ep_b, "sk-beta-secret-0002", "")
+    store.create_model("alpha-model", ep_a, False, False)
+    store.create_model("beta-model", ep_b, False, False)
+    routes = store.active_routes()
+    assert {(route.model_id, route.key.endpoint_id) for route in routes} == {
+        ("alpha-model", ep_a),
+        ("beta-model", ep_b),
+    }
+
+
+def test_system_and_skill_guidance_allow_supported_inverter_simulation():
+    system = ai_routes._build_system({}, "suggest", {})
+    skill = ai_routes._skill_text() or ""
+    assert "Do not refuse a request" in system
+    assert "solely because the stated" in skill
+    assert "not validation" in skill
 
 
 # ── model × key rotation ───────────────────────────────────────────────────

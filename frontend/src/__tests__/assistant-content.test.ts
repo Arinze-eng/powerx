@@ -1,14 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   contentChars,
   fitSize,
   imageChars,
   imageCount,
+  imageToDataUrl,
   joinContent,
   messageText,
   MAX_IMAGE_EDGE,
 } from '../components/assistant/assistantContent';
 import type { ContentPart } from '../lib/aiApi';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const img = (url: string): ContentPart => ({ type: 'image_url', image_url: { url } });
 const txt = (text: string): ContentPart => ({ type: 'text', text });
@@ -91,5 +94,43 @@ describe('fitSize', () => {
     const out = fitSize(10000, 1, 100);
     expect(out.w).toBe(100);
     expect(out.h).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('imageToDataUrl', () => {
+  it('uses HTMLImageElement when createImageBitmap is unavailable', async () => {
+    class FakeImage {
+      naturalWidth = 2000;
+      naturalHeight = 1000;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    const revokeObjectURL = vi.fn();
+    const drawImage = vi.fn();
+    const toDataURL = vi.fn(() => 'data:image/jpeg;base64,AAAA');
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ fillStyle: '', fillRect: vi.fn(), drawImage }),
+      toDataURL,
+    };
+    vi.stubGlobal('createImageBitmap', undefined);
+    vi.stubGlobal('Image', FakeImage);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:test-image'),
+      revokeObjectURL,
+    });
+    vi.stubGlobal('document', { createElement: () => canvas });
+
+    const result = await imageToDataUrl(new Blob(['image'], { type: 'image/heic' }));
+
+    expect(result).toBe('data:image/jpeg;base64,AAAA');
+    expect(canvas.width).toBe(MAX_IMAGE_EDGE);
+    expect(canvas.height).toBe(784);
+    expect(drawImage).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-image');
   });
 });

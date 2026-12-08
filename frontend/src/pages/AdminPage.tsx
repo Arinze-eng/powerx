@@ -106,7 +106,12 @@ export function AdminPage() {
       <header className="admin-header">
         <h1>Assistant admin</h1>
         <div className="admin-header-actions">
-          <button type="button" className="admin-btn" disabled={busy} onClick={() => run(() => adminApi.config())}>
+          <button
+            type="button"
+            className="admin-btn"
+            disabled={busy}
+            onClick={() => run(() => adminApi.config())}
+          >
             Refresh
           </button>
           <button
@@ -133,8 +138,9 @@ export function AdminPage() {
           <section className="admin-card">
             <h2>Endpoints</h2>
             <p className="admin-muted">
-              Requests are spread round-robin over every enabled model and key pair. A key that returns 429, 5xx,
-              401 or 403, or drops the connection, is cooled down for a while and skipped.
+              Requests are spread round-robin over every enabled model and key pair. A key that
+              returns 429, 5xx, 401 or 403, or drops the connection, is cooled down for a while and
+              skipped.
             </p>
             {config.endpoints.length === 0 && <p className="admin-muted">No endpoints yet.</p>}
             {config.endpoints.map((ep) => (
@@ -179,8 +185,8 @@ function UsersPanelForAdmin() {
       <section className="admin-card">
         <h2>Users</h2>
         <p className="admin-muted">
-          Sign in at <a href="/login">/login</a> with a role=admin account to list, block and reveal user recovery
-          codes.
+          Sign in at <a href="/login">/login</a> with a role=admin account to list, block and reveal
+          user recovery codes.
         </p>
       </section>
     );
@@ -305,7 +311,12 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
       )}
       <label className="admin-field">
         <span>System prompt</span>
-        <textarea rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} />
+        <textarea
+          rows={5}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          maxLength={8000}
+        />
       </label>
       <label className="admin-field">
         <span>Rate limit per IP (requests per minute)</span>
@@ -393,14 +404,16 @@ function ModelsCard({ config, busy, run }: { config: AdminConfig; busy: boolean;
     <section className="admin-card">
       <h2>Models</h2>
       <p className="admin-muted">
-        The assistant rotates over every enabled model and key pair the endpoints allow. A model set to any
-        endpoint is offered on all of them. Vision lets a model read attached images; without one, the image
-        button is off. Reasoning asks the model to think before answering, and the thinking appears in chat as a
+        The assistant rotates over every enabled model and key pair the endpoints allow. Select a
+        specific endpoint to give it its own model; a model set to any endpoint is offered on all of
+        them. Vision lets a model read attached images; without one, the image button is off.
+        Reasoning asks the model to think before answering, and the thinking appears in chat as a
         collapsible block.
       </p>
       {config.models.length === 0 && (
         <p className="admin-muted">
-          No models yet. {config.legacy_model.model_id
+          No models yet.{' '}
+          {config.legacy_model.model_id
             ? `The legacy model id in Settings (${config.legacy_model.model_id}) is used until one is added.`
             : 'Add one below, or set a model id in Settings.'}
         </p>
@@ -419,7 +432,13 @@ function ModelsCard({ config, busy, run }: { config: AdminConfig; busy: boolean;
           </thead>
           <tbody>
             {config.models.map((model) => (
-              <ModelRow key={model.id} model={model} endpoints={config.endpoints} busy={busy} run={run} />
+              <ModelRow
+                key={model.id}
+                model={model}
+                endpoints={config.endpoints}
+                busy={busy}
+                run={run}
+              />
             ))}
           </tbody>
         </table>
@@ -442,7 +461,8 @@ function ModelRow({
 }) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<KeyTestResult | null>(null);
-  const endpoint = model.endpoint_id === null ? null : endpoints.find((e) => e.id === model.endpoint_id) ?? null;
+  const endpoint =
+    model.endpoint_id === null ? null : (endpoints.find((e) => e.id === model.endpoint_id) ?? null);
   const endpointOff = endpoint !== null && !endpoint.enabled;
 
   const test = async () => {
@@ -498,7 +518,9 @@ function ModelRow({
             checked={model.reasoning}
             disabled={busy}
             aria-label={`Reasoning for ${model.model_id}`}
-            onChange={(e) => run(() => adminApi.patchModel(model.id, { reasoning: e.target.checked }))}
+            onChange={(e) =>
+              run(() => adminApi.patchModel(model.id, { reasoning: e.target.checked }))
+            }
           />
         </td>
         <td>
@@ -507,7 +529,9 @@ function ModelRow({
               type="checkbox"
               checked={model.enabled}
               disabled={busy}
-              onChange={(e) => run(() => adminApi.patchModel(model.id, { enabled: e.target.checked }))}
+              onChange={(e) =>
+                run(() => adminApi.patchModel(model.id, { enabled: e.target.checked }))
+              }
             />
             {model.enabled ? (endpointOff ? 'endpoint off' : 'enabled') : 'disabled'}
           </label>
@@ -551,9 +575,36 @@ function AddModelForm({
   run: Run;
 }) {
   const [modelId, setModelId] = useState('');
-  const [endpoint, setEndpoint] = useState(ENDPOINT_ANY);
+  const [endpoint, setEndpoint] = useState(() =>
+    endpoints.length > 0 ? String(endpoints[0].id) : ENDPOINT_ANY,
+  );
+  const [models, setModels] = useState<string[]>([]);
+  const [customModel, setCustomModel] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [vision, setVision] = useState(false);
   const [reasoning, setReasoning] = useState(false);
+
+  const loadModels = async () => {
+    if (endpoint === ENDPOINT_ANY) return;
+    setLoadingModels(true);
+    setDiscoveryError(null);
+    setModels([]);
+    setModelId('');
+    setCustomModel(false);
+    try {
+      const result = await adminApi.listEndpointModels(Number(endpoint));
+      setModels(result.models);
+      if (result.models.length === 0)
+        setDiscoveryError('No models were returned; enter a model ID manually.');
+    } catch (err) {
+      setDiscoveryError(
+        `${errorText(err)} Enter a model ID manually if this provider does not support discovery.`,
+      );
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -566,6 +617,8 @@ function AddModelForm({
         enabled: true,
       });
       setModelId('');
+      setModels([]);
+      setCustomModel(false);
       setVision(false);
       setReasoning(false);
       return next;
@@ -576,21 +629,18 @@ function AddModelForm({
     <form className="admin-add-endpoint" onSubmit={submit}>
       <h3>Add model</h3>
       <div className="admin-row">
-        <input
-          placeholder="Model id, e.g. gpt-4o-mini"
-          value={modelId}
-          onChange={(e) => setModelId(e.target.value)}
-          required
-          maxLength={200}
-          className="admin-grow"
-          list="admin-model-options"
-        />
-        <datalist id="admin-model-options">
-          {MODEL_SUGGESTIONS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-        <select value={endpoint} onChange={(e) => setEndpoint(e.target.value)} aria-label="Endpoint for the new model">
+        <select
+          value={endpoint}
+          disabled={busy || loadingModels}
+          onChange={(e) => {
+            setEndpoint(e.target.value);
+            setModels([]);
+            setModelId('');
+            setCustomModel(false);
+            setDiscoveryError(null);
+          }}
+          aria-label="Endpoint for the new model"
+        >
           <option value={ENDPOINT_ANY}>Any endpoint</option>
           {endpoints.map((ep) => (
             <option key={ep.id} value={String(ep.id)}>
@@ -598,14 +648,81 @@ function AddModelForm({
             </option>
           ))}
         </select>
+        {endpoint !== ENDPOINT_ANY && (
+          <button
+            type="button"
+            className="admin-btn"
+            onClick={() => void loadModels()}
+            disabled={busy || loadingModels}
+          >
+            {loadingModels ? 'Loading…' : 'Load models'}
+          </button>
+        )}
+        {models.length > 0 && !customModel ? (
+          <select
+            value={modelId}
+            onChange={(e) => {
+              if (e.target.value === '__custom_model_id__') {
+                setCustomModel(true);
+                setModelId('');
+              } else {
+                setModelId(e.target.value);
+              }
+            }}
+            required
+            aria-label="Select an available model"
+            className="admin-grow"
+          >
+            <option value="">Select a model…</option>
+            {models.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+            <option value="__custom_model_id__">Enter a model ID manually…</option>
+          </select>
+        ) : (
+          <input
+            placeholder="Model ID, e.g. gpt-4o-mini"
+            value={modelId}
+            onChange={(e) => setModelId(e.target.value)}
+            required
+            maxLength={200}
+            className="admin-grow"
+            list="admin-model-options"
+            aria-label="Model ID"
+          />
+        )}
+        {customModel && (
+          <button
+            type="button"
+            className="admin-btn"
+            onClick={() => {
+              setCustomModel(false);
+              setModelId('');
+            }}
+          >
+            Choose from list
+          </button>
+        )}
       </div>
+      <datalist id="admin-model-options">
+        {MODEL_SUGGESTIONS.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+      {discoveryError && <p className="admin-muted">{discoveryError}</p>}
       <div className="admin-row">
         <label className="admin-toggle">
           <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />
           vision (accepts images)
         </label>
         <label className="admin-toggle">
-          <input type="checkbox" checked={reasoning} onChange={(e) => setReasoning(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={reasoning}
+            onChange={(e) => setReasoning(e.target.checked)}
+          />
           reasoning (sends reasoning_effort: high)
         </label>
         <button type="submit" className="admin-btn" disabled={busy || !modelId.trim()}>
@@ -618,7 +735,15 @@ function AddModelForm({
 
 // ── endpoints and keys ─────────────────────────────────────────────────────
 
-function EndpointCard({ endpoint, busy, run }: { endpoint: AdminEndpoint; busy: boolean; run: Run }) {
+function EndpointCard({
+  endpoint,
+  busy,
+  run,
+}: {
+  endpoint: AdminEndpoint;
+  busy: boolean;
+  run: Run;
+}) {
   return (
     <div className={`admin-endpoint${endpoint.enabled ? '' : ' admin-endpoint--off'}`}>
       <div className="admin-row admin-row--between">
@@ -632,7 +757,9 @@ function EndpointCard({ endpoint, busy, run }: { endpoint: AdminEndpoint; busy: 
               type="checkbox"
               checked={endpoint.enabled}
               disabled={busy}
-              onChange={(e) => run(() => adminApi.patchEndpoint(endpoint.id, { enabled: e.target.checked }))}
+              onChange={(e) =>
+                run(() => adminApi.patchEndpoint(endpoint.id, { enabled: e.target.checked }))
+              }
             />
             enabled
           </label>
@@ -700,7 +827,9 @@ function KeyRow({ keyView, busy, run }: { keyView: AdminKey; busy: boolean; run:
       <td>{keyView.label || <span className="admin-muted">unlabelled</span>}</td>
       <td className="admin-mono">{keyView.masked}</td>
       <td>
-        <span className={`admin-status admin-status--${keyView.enabled && keyView.cooldown_s <= 0 ? 'ok' : 'warn'}`}>
+        <span
+          className={`admin-status admin-status--${keyView.enabled && keyView.cooldown_s <= 0 ? 'ok' : 'warn'}`}
+        >
           {status}
         </span>
         {result && (
@@ -717,7 +846,9 @@ function KeyRow({ keyView, busy, run }: { keyView: AdminKey; busy: boolean; run:
             type="checkbox"
             checked={keyView.enabled}
             disabled={busy}
-            onChange={(e) => run(() => adminApi.patchKey(keyView.id, { enabled: e.target.checked }))}
+            onChange={(e) =>
+              run(() => adminApi.patchKey(keyView.id, { enabled: e.target.checked }))
+            }
           />
           on
         </label>
@@ -729,7 +860,8 @@ function KeyRow({ keyView, busy, run }: { keyView: AdminKey; busy: boolean; run:
           className="admin-btn admin-btn--danger"
           disabled={busy}
           onClick={() => {
-            if (window.confirm('Remove this key?')) void run(() => adminApi.deleteKey(keyView.id), 'Key removed.');
+            if (window.confirm('Remove this key?'))
+              void run(() => adminApi.deleteKey(keyView.id), 'Key removed.');
           }}
         >
           Remove
@@ -765,7 +897,12 @@ function AddKeyForm({ endpointId, busy, run }: { endpointId: number; busy: boole
         required
         minLength={8}
       />
-      <input placeholder="Label (optional)" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} />
+      <input
+        placeholder="Label (optional)"
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+        maxLength={80}
+      />
       <button type="submit" className="admin-btn" disabled={busy || key.trim().length < 8}>
         Add key
       </button>
@@ -791,7 +928,13 @@ function AddEndpointForm({ busy, run }: { busy: boolean; run: Run }) {
     <form className="admin-add-endpoint" onSubmit={submit}>
       <h3>Add endpoint</h3>
       <div className="admin-row">
-        <input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+        <input
+          placeholder="Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+          maxLength={80}
+        />
         <input
           placeholder="https://api.example.com/v1"
           value={baseUrl}
@@ -801,7 +944,11 @@ function AddEndpointForm({ busy, run }: { busy: boolean; run: Run }) {
           maxLength={300}
           className="admin-grow"
         />
-        <button type="submit" className="admin-btn" disabled={busy || !name.trim() || baseUrl.trim().length < 8}>
+        <button
+          type="submit"
+          className="admin-btn"
+          disabled={busy || !name.trim() || baseUrl.trim().length < 8}
+        >
           Add endpoint
         </button>
       </div>

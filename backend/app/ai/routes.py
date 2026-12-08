@@ -191,6 +191,32 @@ async def admin_create_endpoint(body: EndpointCreate) -> dict[str, Any]:
     return _config_view(service)
 
 
+@admin_router.get("/endpoints/{endpoint_id}/models", dependencies=[Depends(require_admin)])
+async def admin_list_endpoint_models(endpoint_id: int) -> dict[str, list[str]]:
+    """Load model IDs from one configured OpenAI-compatible endpoint."""
+    service = get_service()
+    if not service.store.endpoint_exists(endpoint_id):
+        raise HTTPException(status_code=404, detail="Endpoint not found.")
+    refs = [key for key in service.store.active_keys() if key.endpoint_id == endpoint_id]
+    if not refs:
+        raise HTTPException(status_code=422, detail="Add an enabled API key to this endpoint first.")
+
+    failures: list[str] = []
+    for ref in refs:
+        try:
+            models = await client_mod.list_models(ref, http=service.http)
+            return {"models": models}
+        except client_mod.UpstreamRequestError as exc:
+            failures.append(f"HTTP {exc.status}: {exc.detail}")
+        except client_mod.UpstreamError as exc:
+            failures.append(exc.reason)
+    detail = failures[-1] if failures else "The endpoint did not return a model list."
+    raise HTTPException(
+        status_code=502,
+        detail=f"Model discovery failed. You can still enter a model ID manually. {detail}",
+    )
+
+
 @admin_router.patch("/endpoints/{endpoint_id}", dependencies=[Depends(require_admin)])
 async def admin_patch_endpoint(endpoint_id: int, body: EndpointPatch) -> dict[str, Any]:
     service = get_service()
@@ -575,7 +601,23 @@ def _sanitise_messages(messages: list[_Message]) -> list[dict[str, Any]]:
 
 
 def _build_system(settings: dict[str, Any], mode: str, context: dict[str, Any]) -> str:
-    parts = [str(settings.get("system_prompt") or "").strip(), _MODE_INSTRUCTIONS[mode]]
+    parts = [
+        str(settings.get("system_prompt") or "").strip(),
+        _MODE_INSTRUCTIONS[mode],
+        (
+            "SIMULATION SCOPE AND HIGH-VOLTAGE REQUESTS: Do not refuse a request for a supported "
+            "inverter or other high-voltage circuit simulation solely because its voltage is high. "
+            "In Act mode, inspect the available parts and use the simulator/electrical tools; in "
+            "Suggest mode, give a supported model or a clearly bounded analytical alternative. "
+            "Never invent tool support or simulation results: state when switching, transient, "
+            "isolation, parasitic, thermal, or breakdown behavior is outside the available model. "
+            "A simulation, wiring audit, or electrical check is not validation or safety "
+            "certification of physical hardware. Treat real high-voltage construction and live "
+            "testing as potentially lethal; do not direct an unqualified user to energize or probe "
+            "it, and recommend qualified review and appropriate isolation, protection, enclosure, "
+            "and discharge procedures for physical work."
+        ),
+    ]
     rendered = context_mod.render_context(context)
     if rendered:
         parts.append("Context (what the user currently has open):\n\n" + rendered)

@@ -93,20 +93,64 @@ export function fitSize(w: number, h: number, max: number): { w: number; h: numb
   };
 }
 
+interface DecodedImage {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  close: () => void;
+}
+
+/** Decode with ImageBitmap where available, then fall back to Safari's Image API. */
+async function decodeImage(file: Blob): Promise<DecodedImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        close: () => bitmap.close(),
+      };
+    } catch {
+      // Some mobile browsers do not support every image format in ImageBitmap.
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('decode failed'));
+      image.src = objectUrl;
+    });
+    if (image.naturalWidth <= 0 || image.naturalHeight <= 0) throw new Error('empty image');
+    return {
+      source: image,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      close: () => URL.revokeObjectURL(objectUrl),
+    };
+  } catch {
+    URL.revokeObjectURL(objectUrl);
+    throw new Error('That image could not be read. Try a PNG, JPEG, WebP or GIF.');
+  }
+}
+
 /**
  * Read an image file and return it as a JPEG data URL, downscaled so the
  * longest side is at most MAX_IMAGE_EDGE. Transparent areas become white.
  */
 export async function imageToDataUrl(file: Blob): Promise<string> {
   if (!file.type.startsWith('image/')) throw new Error('That file is not an image.');
-  let bitmap: ImageBitmap;
+  let decoded: DecodedImage;
   try {
-    bitmap = await createImageBitmap(file);
+    decoded = await decodeImage(file);
   } catch {
     throw new Error('That image could not be read. Try a PNG, JPEG, WebP or GIF.');
   }
   try {
-    const { w, h } = fitSize(bitmap.width, bitmap.height, MAX_IMAGE_EDGE);
+    const { w, h } = fitSize(decoded.width, decoded.height, MAX_IMAGE_EDGE);
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -114,13 +158,13 @@ export async function imageToDataUrl(file: Blob): Promise<string> {
     if (!ctx) throw new Error('Image processing is not available in this browser.');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bitmap, 0, 0, w, h);
+    ctx.drawImage(decoded.source, 0, 0, w, h);
     for (const quality of [0.88, 0.75, 0.6]) {
       const url = canvas.toDataURL('image/jpeg', quality);
       if (url.length <= MAX_IMAGE_CHARS) return url;
     }
     throw new Error('That image is too large. Attach a smaller one.');
   } finally {
-    bitmap.close();
+    decoded.close();
   }
 }
