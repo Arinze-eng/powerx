@@ -471,6 +471,36 @@ function regulatorCards(id: string, vin: string, ref: string, vout: string, expr
 }
 
 /**
+ * A switching converter (boost or buck) as an ideal source. The output is
+ * `outExpr` volts across its output reference; the input draws the output
+ * power divided by the efficiency, so a load on the output loads the input in
+ * proportion. Input current is i(V_iout) * Vout / (Vin * eta): the output
+ * current carried by the V card, referred to the input voltage.
+ */
+function switchingConverterCards(
+  id: string,
+  vin: string,
+  vinRef: string,
+  vout: string,
+  voutRef: string,
+  eta: number,
+  outExpr: string,
+): string[] {
+  return [
+    `B_${id} ${id}_reg ${voutRef} V = ${outExpr}`,
+    `V_${id}_iout ${id}_reg ${vout} DC 0`,
+    `B_${id}_iin ${vin} ${vinRef} I = i(V_${id}_iout)*V(${vout},${voutRef})/(max(V(${vin},${vinRef}),0.1)*${eta})`,
+    `R_${id}_out ${vout} ${voutRef} 10Meg`,
+  ];
+}
+
+/** The output setpoint a converter's `vout` property asks for, or the fallback. */
+function converterSetpoint(comp: ComponentForSpice, fallback: number): number {
+  const v = Number(comp.properties.vout);
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+/**
  * The collector-emitter breakdown of a bipolar transistor, as a subcircuit
  * across C and E (velxio/velxio-prod#138).
  *
@@ -997,6 +1027,131 @@ const MAPPERS: Record<string, Mapper> = {
   'opamp-lm324': (comp, netLookup) => lm358MacroModel(comp, netLookup),
 
   // ── Linear voltage regulators ────────────────────────────────────────────
+  // Power parts (Fritzing breadboard art, power-part-element.ts). Each is an
+  // ideal or behavioural model with the ratings the part's description gives.
+  //
+  // 4 x AAA alkaline pack: 6 V with 0.6 ohm of internal resistance.
+  'battery-pack-4aaa': (comp, netLookup) => {
+    const pos = netLookup('+') ?? netLookup('VCC');
+    const neg = netLookup('−') ?? netLookup('-') ?? netLookup('GND');
+    if (!pos || !neg) return null;
+    return {
+      cards: [
+        `V_${comp.id} ${pos} ${comp.id}_int DC 6`,
+        `R_${comp.id}_esr ${comp.id}_int ${neg} 0.6`,
+      ],
+      modelsUsed: new Set(),
+      supplies: [pos],
+    };
+  },
+  // 6 V solar panel: a photocurrent source (Isc 0.1 A at full sun, scaled by
+  // the light property) in parallel with a diode whose ideality (N=9.15) puts
+  // open-circuit near 6 V. Under load the diode clamps the terminal voltage,
+  // so the current falls as the voltage rises toward open circuit.
+  'solar-panel-6v': (comp, netLookup) => {
+    const pos = netLookup('+') ?? netLookup('VCC');
+    const neg = netLookup('−') ?? netLookup('-') ?? netLookup('GND');
+    if (!pos || !neg) return null;
+    const lightRaw = Number(comp.properties.light ?? 100);
+    const light = Number.isFinite(lightRaw) ? Math.min(100, Math.max(0, lightRaw)) : 100;
+    const isc = 0.1 * (light / 100);
+    return {
+      cards: [
+        `I_${comp.id} ${neg} ${pos} DC ${spiceNumber(isc)}`,
+        `D_${comp.id} ${pos} ${neg} PV_CELL`,
+      ],
+      modelsUsed: new Set(['.model PV_CELL D(Is=1e-12 N=9.15)']),
+      supplies: [pos],
+    };
+  },
+  // 5x20 mm glass fuse: a 50 mohm conductor. The blow state is not modelled.
+  'fuse-5x20': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '1', '2');
+    if (!pins) return null;
+    return {
+      cards: [`R_${comp.id} ${pins[0]} ${pins[1]} 0.05`],
+      modelsUsed: new Set(),
+    };
+  },
+  // PTH transformer: 10 mH primary, secondary inductance scaled by ratio^2
+  // (so the secondary voltage is ratio times the primary's), coupling 0.98.
+  'transformer': (comp, netLookup) => {
+    const p1 = netLookup('P1');
+    const p2 = netLookup('P2');
+    const s1 = netLookup('S1');
+    const s2 = netLookup('S2');
+    if (!p1 || !p2 || !s1 || !s2) return null;
+    const ratioRaw = Number(comp.properties.ratio ?? 1);
+    const ratio = Number.isFinite(ratioRaw) && ratioRaw > 0 ? ratioRaw : 1;
+    const primary = `L_${comp.id}_p`;
+    const secondary = `L_${comp.id}_s`;
+    return {
+      cards: [
+        `${primary} ${p1} ${p2} 0.01`,
+        `${secondary} ${s1} ${s2} ${spiceNumber(0.01 * ratio * ratio)}`,
+        `K_${comp.id} ${primary} ${secondary} 0.98`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+  // KA78R05 low-dropout 5 V regulator: 0.5 V dropout.
+  'ldo-ka78r05': (comp, netLookup) => {
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    return {
+      cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-0.5, 5))`),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
+  },
+  // NCP1400 step-up: output at vout, and never below the input (less 0.3 V).
+  // Starts above 0.9 V in. About 85% efficient.
+  'boost-ncp1400': (comp, netLookup) => {
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    const setpoint = converterSetpoint(comp, 5);
+    return {
+      cards: switchingConverterCards(
+        comp.id,
+        vin,
+        gnd,
+        vout,
+        gnd,
+        0.85,
+        `u(V(${vin})-V(${gnd})-0.9)*max(${setpoint}, V(${vin})-V(${gnd})-0.3)`,
+      ),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
+  },
+  // LM2596 step-down: output at vout, up to 0.5 V below the input. About 90%
+  // efficient.
+  'buck-lm2596': (comp, netLookup) => {
+    const vin = netLookup('IN+');
+    const inRef = netLookup('IN-');
+    const vout = netLookup('OUT+');
+    const outRef = netLookup('OUT-');
+    if (!vin || !inRef || !vout || !outRef) return null;
+    const setpoint = converterSetpoint(comp, 5);
+    return {
+      cards: switchingConverterCards(
+        comp.id,
+        vin,
+        inRef,
+        vout,
+        outRef,
+        0.9,
+        `max(0, min(${setpoint}, V(${vin},${inRef})-0.5))`,
+      ),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
+  },
+
   // Behavioral model: V_out = min(V_in - V_dropout, V_nom). Dropout voltage
   // ≈ 2V for classic 78xx / 79xx series. When V_in is too low, V_out drops
   // to (V_in − V_dropout), matching real-chip behaviour in under-voltage,

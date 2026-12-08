@@ -1,0 +1,174 @@
+/**
+ * A power part (battery pack, solar panel, fuse, transformer, regulators...)
+ * drawn with its Fritzing breadboard artwork. One element class serves every
+ * part; each registered tag fixes the part id it draws.
+ *
+ * The artwork is fetched from /component-svgs/power/<id>.svg and inlined with
+ * `overflow: visible`, so leads that run past the drawing's viewBox (the LDO's
+ * legs, the battery's terminals) still show. It is scaled so its longest side
+ * is POWER_PART_SIZE_PX, and the pin tips from power-part-geometry.ts are scaled
+ * by the same factor, so a wire lands on the leg's end. If the artwork cannot
+ * be loaded the element shows a labelled box with the same pins.
+ */
+import { POWER_PART_GEOMETRY, type PowerPartGeometry } from './power-part-geometry';
+
+/** Longest side of the drawn part, in CSS pixels. */
+export const POWER_PART_SIZE_PX = 120;
+
+export interface PowerPartPin {
+  name: string;
+  x: number;
+  y: number;
+  number: number;
+  signals: string[];
+}
+
+export interface PowerPartLayout {
+  width: number;
+  height: number;
+  /** Multiply viewBox units by this to get CSS pixels. */
+  scale: number;
+  pins: PowerPartPin[];
+}
+
+/** The element's size and pin positions for one part, in CSS pixels. */
+export function powerPartLayout(
+  geometry: PowerPartGeometry,
+  sizePx: number = POWER_PART_SIZE_PX,
+): PowerPartLayout {
+  const [, , vbW, vbH] = geometry.viewBox;
+  const scale = sizePx / Math.max(vbW, vbH);
+  const pins = Object.entries(geometry.pins).map(([name, p], index) => ({
+    name,
+    x: round2((p.x - geometry.viewBox[0]) * scale),
+    y: round2((p.y - geometry.viewBox[1]) * scale),
+    number: index + 1,
+    signals: [] as string[],
+  }));
+  return {
+    width: round2(vbW * scale),
+    height: round2(vbH * scale),
+    scale,
+    pins,
+  };
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+/** Artwork text per part id, fetched once. Null when the fetch failed. */
+const artCache = new Map<string, Promise<string | null>>();
+
+export function fetchPowerPartArt(partId: string): Promise<string | null> {
+  let art = artCache.get(partId);
+  if (!art) {
+    art = fetch(`/component-svgs/power/${partId}.svg`)
+      .then((r) => (r.ok ? r.text() : null))
+      .catch(() => null);
+    artCache.set(partId, art);
+  }
+  return art;
+}
+
+/** The artwork's <svg> element with its size set and overflow visible, or null. */
+export function sizedArtSvg(
+  artText: string,
+  layout: PowerPartLayout,
+  doc: Document,
+): SVGSVGElement | null {
+  const parsed = new DOMParser().parseFromString(artText, 'image/svg+xml');
+  const svg = parsed.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg' || parsed.querySelector('parsererror')) {
+    return null;
+  }
+  const imported = doc.importNode(svg, true) as unknown as SVGSVGElement;
+  imported.setAttribute('width', String(layout.width));
+  imported.setAttribute('height', String(layout.height));
+  imported.setAttribute('overflow', 'visible');
+  imported.removeAttribute('x');
+  imported.removeAttribute('y');
+  return imported;
+}
+
+const HTMLElementBase: typeof HTMLElement =
+  typeof HTMLElement !== 'undefined'
+    ? HTMLElement
+    : (class {} as unknown as typeof HTMLElement);
+
+export class PowerPartElement extends HTMLElementBase {
+  /** The part id this element draws; set by each registered subclass. */
+  static partId = '';
+
+  pinInfo: PowerPartPin[] = [];
+  readonly layout: PowerPartLayout;
+
+  constructor() {
+    super();
+    const id = (this.constructor as typeof PowerPartElement).partId;
+    const geometry = POWER_PART_GEOMETRY[id];
+    if (!geometry) throw new Error(`No power-part geometry for "${id}"`);
+    this.layout = powerPartLayout(geometry);
+    this.pinInfo = this.layout.pins;
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>
+        :host { display: inline-block; position: relative; line-height: 0;
+          width: ${this.layout.width}px; height: ${this.layout.height}px; overflow: visible; }
+        svg { overflow: visible; display: block; }
+        .fallback { font: 600 11px sans-serif; fill: #334155; }
+      </style><div id="art"></div>`;
+    this.showFallback(id);
+    void this.loadArt(id);
+  }
+
+  private showFallback(id: string): void {
+    const { width, height } = this.layout;
+    const label = POWER_PART_LABEL[id] ?? id;
+    const holder = this.shadowRoot?.getElementById('art');
+    if (!holder) return;
+    holder.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}">
+        <rect x="0.5" y="0.5" width="${Math.max(0, width - 1)}" height="${Math.max(0, height - 1)}" rx="4" fill="#f1f5f9" stroke="#64748b" stroke-dasharray="3 2"/>
+        <text x="${width / 2}" y="${height / 2}" text-anchor="middle" dominant-baseline="middle" class="fallback">${label}</text>
+      </svg>`;
+  }
+
+  private async loadArt(id: string): Promise<void> {
+    const text = await fetchPowerPartArt(id);
+    const holder = this.shadowRoot?.getElementById('art');
+    if (!text || !holder) return;
+    const svg = sizedArtSvg(text, this.layout, this.ownerDocument);
+    if (!svg) return;
+    holder.replaceChildren(svg);
+  }
+}
+
+/** Short labels for the fallback box, and for screen readers. */
+export const POWER_PART_LABEL: Record<string, string> = {
+  'battery-pack-4aaa': '6V pack',
+  'solar-panel-6v': 'Solar 6V',
+  'fuse-5x20': 'Fuse',
+  transformer: 'Transformer',
+  'ldo-ka78r05': 'LDO 5V',
+  'boost-ncp1400': 'Boost',
+  'buck-lm2596': 'Buck',
+};
+
+/** The tag each power part is registered under. */
+export const POWER_PART_TAGS: Record<string, string> = {
+  'battery-pack-4aaa': 'velxio-battery-pack-4aaa',
+  'solar-panel-6v': 'velxio-solar-panel-6v',
+  'fuse-5x20': 'velxio-fuse-5x20',
+  transformer: 'velxio-transformer',
+  'ldo-ka78r05': 'velxio-ldo-ka78r05',
+  'boost-ncp1400': 'velxio-boost-ncp1400',
+  'buck-lm2596': 'velxio-buck-lm2596',
+};
+
+// Node-side imports (geometry, layout) have no custom element registry.
+for (const [partId, tagName] of typeof customElements === 'undefined' ? [] : Object.entries(POWER_PART_TAGS)) {
+  if (customElements.get(tagName)) continue;
+  class RegisteredPowerPart extends PowerPartElement {
+    static partId = partId;
+  }
+  customElements.define(tagName, RegisteredPowerPart);
+}

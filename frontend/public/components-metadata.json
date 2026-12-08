@@ -5177,6 +5177,208 @@
         "motion",
         "sensor"
       ]
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "pack",
+        "bench",
+        "aaa",
+        "6v",
+        "power",
+        "source",
+        "cells"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-pack-4aaa",
+      "tagName": "velxio-battery-pack-4aaa",
+      "name": "4×AAA Battery Pack (6V)",
+      "category": "analog",
+      "description": "Four AAA cells in series: about 6 V with 0.6 Ω of internal resistance. Wire + to the positive side of the load."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "solar",
+        "panel",
+        "photovoltaic",
+        "pv",
+        "power",
+        "renewable",
+        "6v"
+      ],
+      "properties": [
+        {
+          "name": "light",
+          "type": "string",
+          "defaultValue": "100",
+          "control": "text",
+          "description": "Sunlight, percent of full sun (0-100)"
+        }
+      ],
+      "defaultValues": {
+        "light": "100"
+      },
+      "pinCount": 2,
+      "id": "solar-panel-6v",
+      "tagName": "velxio-solar-panel-6v",
+      "name": "Solar Panel (6V)",
+      "category": "analog",
+      "description": "Small 6 V solar panel: about 100 mA short-circuit at full sun, open-circuit near 6 V. Its current falls as the load pulls its voltage up toward open-circuit, so it acts like a current source feeding a diode."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "fuse",
+        "protection",
+        "overcurrent",
+        "glass",
+        "5x20",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "rating",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "select",
+          "options": [
+            "0.5",
+            "1",
+            "2",
+            "3",
+            "5",
+            "10"
+          ],
+          "description": "Current rating (A)"
+        }
+      ],
+      "defaultValues": {
+        "rating": "1"
+      },
+      "pinCount": 2,
+      "id": "fuse-5x20",
+      "tagName": "velxio-fuse-5x20",
+      "name": "5×20 mm Fuse",
+      "category": "analog",
+      "description": "5×20 mm glass fuse. Modelled as a 50 mΩ conductor at its rating; the blow state is not modelled yet."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "transformer",
+        "coil",
+        "isolation",
+        "step up",
+        "step down",
+        "ac",
+        "power",
+        "winding"
+      ],
+      "properties": [
+        {
+          "name": "ratio",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "text",
+          "description": "Secondary to primary turns ratio (N2/N1)"
+        }
+      ],
+      "defaultValues": {
+        "ratio": "1"
+      },
+      "pinCount": 4,
+      "id": "transformer",
+      "tagName": "velxio-transformer",
+      "name": "Transformer (PTH)",
+      "category": "analog",
+      "description": "Two-winding transformer, 10 mH primary, coupling k = 0.98. Secondary voltage is the primary times the turns ratio; it passes only AC, so use it with an AC source or a switching circuit."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ldo",
+        "regulator",
+        "linear",
+        "5v",
+        "low dropout",
+        "ka78r05",
+        "power",
+        "voltage regulator"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ldo-ka78r05",
+      "tagName": "velxio-ldo-ka78r05",
+      "name": "KA78R05 5V LDO Regulator",
+      "category": "analog",
+      "description": "Low-dropout 5 V linear regulator: holds 5 V once the input is about 0.5 V above it. The voltage it drops is dissipated as heat."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "boost",
+        "step up",
+        "converter",
+        "dc-dc",
+        "switching",
+        "ncp1400",
+        "5v",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "5",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "5"
+      },
+      "pinCount": 3,
+      "id": "boost-ncp1400",
+      "tagName": "velxio-boost-ncp1400",
+      "name": "Boost Converter (NCP1400)",
+      "category": "analog",
+      "description": "Step-up switching converter. Sets its output to vout (V) and cannot output less than its input. About 85% efficient: the input supplies the output power divided by 0.85."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "buck",
+        "step down",
+        "converter",
+        "dc-dc",
+        "switching",
+        "lm2596",
+        "power",
+        "regulator"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "5",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "5"
+      },
+      "pinCount": 4,
+      "id": "buck-lm2596",
+      "tagName": "velxio-buck-lm2596",
+      "name": "Buck Converter (LM2596)",
+      "category": "analog",
+      "description": "Step-down switching converter. Sets its output to vout (V), up to about 0.5 V below its input. About 90% efficient: the input supplies the output power divided by 0.9."
     }
   ]
 }

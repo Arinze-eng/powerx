@@ -1,0 +1,22 @@
+# Power part artwork attribution
+
+The SVG files in this directory are copied unmodified from the Fritzing
+parts library (https://github.com/fritzing/fritzing-parts), breadboard
+view, and are licensed under Creative Commons Attribution-ShareAlike 3.0
+Unported (CC-BY-SA 3.0), per that repository's LICENSE.txt. These files
+remain under CC-BY-SA 3.0; see https://creativecommons.org/licenses/by-sa/3.0/.
+
+Source files (Fritzing `svg/core/`):
+
+| File | Fritzing source |
+| --- | --- |
+| battery-pack-4aaa.svg | breadboard/batterypack_4xAAA.svg |
+| solar-panel-6v.svg | breadboard/generic_small_6V_solar_panel.svg |
+| fuse-5x20.svg | breadboard/sparkfun-passives_fuse_5mm_breadboard.svg |
+| transformer.svg | breadboard/sparkfun-poweric_transformer_breadboard.svg |
+| ldo-ka78r05.svg | breadboard/KA78R05_Low_Dropout_Voltage_Regulator_f20bf48_002.svg |
+| boost-ncp1400.svg | breadboard/NCP1400_5V_Step-Up_v11_breadboard.svg |
+| buck-lm2596.svg | breadboard/RioRand_LM2596_94ce9810d0922bc731e2f315085d46ab_1_breadboard.svg |
+
+Pin positions in `frontend/src/velxio-elements/power-part-geometry.ts` are
+derived from the Fritzing breadboard connectors (`scripts/power-parts/build-assets.py`).
