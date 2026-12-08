@@ -9,9 +9,10 @@ first:
    The velxio.dev overlay requires a signed-in session and caps the workers
    each user may hold. With no overlay installed there is no gate.
 2. A global cap on concurrent QEMU ESP32 workers,
-   ``VELXIO_ESP32_QEMU_MAX_INSTANCES`` (``0`` = no cap). The default is twice
-   the CPU count, and at least 4: each worker is a real process that can keep
-   a core busy. It is a safety valve for the machine, not a product limit; a
+   ``VELXIO_ESP32_QEMU_MAX_INSTANCES`` (``0`` = no cap). The default is the
+   CPU count, and at least 2: each worker is a real process that keeps a core
+   busy while its guest is running, so more workers than cores only make them
+   share one. It is a safety valve for the machine, not a product limit; a
    self-hosted server for a whole classroom raises it.
 
 An admitted start holds a reservation until the manager has registered its
@@ -64,7 +65,7 @@ def register_esp32_qemu_gate(fn: Optional[Esp32QemuGate]) -> None:
 
 
 def default_max_instances() -> int:
-    return max(4, 2 * (os.cpu_count() or 1))
+    return max(2, os.cpu_count() or 1)
 
 
 def max_instances() -> int:

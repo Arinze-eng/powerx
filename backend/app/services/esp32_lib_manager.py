@@ -52,8 +52,29 @@ import threading
 from typing import Callable, Awaitable
 
 from app.services.wifi_status_parser import QEMU_STATION_IP, SerialStatusLines
+from app.services.esp32_worker_monitor import WorkerMonitor
 
 logger = logging.getLogger(__name__)
+
+# Per-worker resource watch. VELXIO_ESP32_WORKER_MAX_RSS_MB stops a worker
+# whose resident memory passes it (0, the default, never stops one).
+MONITOR_INTERVAL_ENV = 'VELXIO_ESP32_MONITOR_INTERVAL_S'
+MAX_RSS_ENV = 'VELXIO_ESP32_WORKER_MAX_RSS_MB'
+
+
+def _env_number(name: str, default: float) -> float:
+    raw = os.environ.get(name, '').strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning('%s=%r is not a number; using %s', name, raw, default)
+        return default
+    if not math.isfinite(value) or value < 0:
+        logger.warning('%s=%r must be a finite number >= 0; using %s', name, raw, default)
+        return default
+    return value
 
 # ── Library path detection ────────────────────────────────────────────────────
 _SERVICES_DIR = pathlib.Path(__file__).parent
@@ -248,6 +269,39 @@ class EspLibManager:
         # a worker after the client is gone.
         self._latest: dict[str, int] = {}
         self._requests = itertools.count(1)
+        self._monitor = WorkerMonitor(
+            live=self._live_workers,
+            on_over_limit=self._stop_over_limit,
+            interval_s=_env_number(MONITOR_INTERVAL_ENV, 5.0) or 5.0,
+            max_rss_bytes=int(_env_number(MAX_RSS_ENV, 0) * 1024 * 1024),
+        )
+
+    def _live_workers(self) -> list[tuple[str, int]]:
+        with self._instances_lock:
+            live = []
+            for cid, inst in self._instances.items():
+                pid = getattr(inst.process, 'pid', None)
+                if pid is not None and inst.running and inst.process.returncode is None:
+                    live.append((cid, pid))
+            return live
+
+    def _stop_over_limit(self, client_id: str, rss_bytes: int) -> None:
+        """Called from the monitor thread: kill a worker above the memory ceiling.
+
+        The stdout reader sees the exit and reports the crash, so the browser
+        gets the reason before the worker_exit event."""
+        with self._instances_lock:
+            inst = self._instances.get(client_id)
+        if inst is None or inst.process.returncode is not None:
+            return
+        limit_mb = self._monitor.max_rss_bytes // (1024 * 1024)
+        logger.warning('[%s] esp32 worker at %.0f MB is over the %d MB limit (%s); stopping it',
+                       client_id, rss_bytes / (1024 * 1024), limit_mb, MAX_RSS_ENV)
+        self._dispatch(inst, 'error', {
+            'message': (f'The ESP32 simulation used more than {limit_mb} MB of memory '
+                        f'and was stopped. The server limit is {MAX_RSS_ENV}.'),
+        })
+        inst.process.kill()
 
     # ── Availability ──────────────────────────────────────────────────────────
 
@@ -410,6 +464,7 @@ class EspLibManager:
 
         with self._instances_lock:
             self._instances[client_id] = inst
+        self._monitor.start()
 
         t_out = threading.Thread(
             target=self._thread_read_stdout,
@@ -717,6 +772,8 @@ class EspLibManager:
             'running': True,
             'alive':   inst.process.returncode is None,
             'board':   inst.board_type,
+            # Empty until the monitor's first sample (and always off Linux).
+            **self._monitor.usage.get(client_id, {}),
         }
 
     # ── Internal helpers ──────────────────────────────────────────────────────

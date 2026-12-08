@@ -226,18 +226,18 @@ class TestAdmission(unittest.IsolatedAsyncioTestCase):
             self.lib._instances[f'c{i}'] = MagicMock()
         self.assertIsNone(await self.acc.admit(MagicMock(), 'me', 'esp32'))
 
-    def test_default_cap_scales_with_the_cpus(self):
+    def test_default_cap_is_one_worker_per_cpu(self):
         with patch('os.cpu_count', return_value=6):
-            self.assertEqual(self.acc.max_instances(), 12)
+            self.assertEqual(self.acc.max_instances(), 6)
         with patch('os.cpu_count', return_value=1):
-            self.assertEqual(self.acc.max_instances(), 4)
+            self.assertEqual(self.acc.max_instances(), 2)
         with patch('os.cpu_count', return_value=None):
-            self.assertEqual(self.acc.max_instances(), 4)
+            self.assertEqual(self.acc.max_instances(), 2)
 
     def test_a_bad_cap_value_falls_back_to_the_default(self):
         os.environ[CAP_ENV] = 'lots'
         with patch('os.cpu_count', return_value=6):
-            self.assertEqual(self.acc.max_instances(), 12)
+            self.assertEqual(self.acc.max_instances(), 6)
         os.environ[CAP_ENV] = '-3'
         self.assertEqual(self.acc.max_instances(), 0)
 
