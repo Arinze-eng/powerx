@@ -42,6 +42,24 @@ services:
       # to disable without rebuilding the image (fallback to per-compile
       # tempfile.TemporaryDirectory behaviour).
       - VELXIO_PERSISTENT_BUILD_DIR=1
+      # ── Small-box guards (0.2 vCPU / 512 MB class hosts) ─────────────────
+      # Without these a single build saturates the container:
+      #   * ninja defaults to nproc+2 compile threads (nproc is the NODE's
+      #     core count, not the 0.2 vCPU the container actually gets), and
+      #   * QEMU workers are capped at max(2, os.cpu_count()) and each one
+      #     keeps a host core busy for as long as the board runs.
+      # One compile thread + one build slot + one ESP32 worker is what this
+      # class of host can serve without spiking to 100%. Raise them together
+      # with the plan; see docs/SMALL_HOST_TUNING.md.
+      - VELXIO_NINJA_JOBS=1
+      - VELXIO_NINJA_LOAD_LIMIT=0.8
+      # Build lanes: one heavy (ESP-IDF / antlr) + one light (arduino-cli).
+      - VELXIO_HEAVY_BUILD_SLOTS=1
+      - VELXIO_LIGHT_BUILD_SLOTS=1
+      # ESP32 QEMU lane: exactly one worker, and kill it if it balloons.
+      - VELXIO_ESP32_QEMU_MAX_INSTANCES=1
+      - VELXIO_ESP32_WORKER_MAX_RSS_MB=400
+      - VELXIO_ESP32_MONITOR_INTERVAL_S=2
     volumes:
       - ./data:/app/data
       - arduino-libs:/root/.arduino15
