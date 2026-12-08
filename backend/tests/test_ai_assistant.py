@@ -864,3 +864,22 @@ def test_oversized_transcript_is_still_rejected(app_env):
     messages = [{"role": "user", "content": "x" * 60_000} for _ in range(40)]
     r = client.post("/api/assistant/complete", json={"mode": "suggest", "messages": messages})
     assert r.status_code == 413
+
+
+def test_list_parts_advertises_category_and_ratings():
+    """The assistant's only window onto the catalogue must expose the filters it
+    actually honours, or the model never uses them. Power design depends on
+    vMax/iMax being visible in the listing rather than one describe_part per
+    candidate."""
+    from app.ai.tools import ACT_TOOLS
+
+    tool = next(t for t in ACT_TOOLS if t["function"]["name"] == "list_parts")
+    props = tool["function"]["parameters"]["properties"]
+    assert "category" in props
+    assert "analog" in props["category"]["enum"]
+    assert "electrical ratings" in tool["function"]["description"].lower()
+    # Ratings vocabulary has to be named so the model writes "100v 30a".
+    assert "vmax" in tool["function"]["description"].lower()
+
+    described = next(t for t in ACT_TOOLS if t["function"]["name"] == "describe_part")
+    assert "ratings" in described["function"]["description"].lower()

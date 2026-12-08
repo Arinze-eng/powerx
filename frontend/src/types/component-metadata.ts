@@ -39,12 +39,19 @@ export interface PropertyDescriptor {
  */
 export interface PartRatings {
   /**
-   * A bipolar transistor (pins C, B, E) or a MOSFET (pins D, G, S), and its
-   * polarity: an NPN blocks with its collector above its emitter, a PNP
+   * Which way the part blocks, and therefore which pin must sit at the higher
+   * potential. A bipolar transistor (pins C, B, E) or a MOSFET (pins D, G, S),
+   * and its polarity: an NPN blocks with its collector above its emitter, a PNP
    * below, an N-channel MOSFET with its drain above its source, a P-channel
    * below.
+   *
+   * Also carries the non-semiconductor ratings the catalogue actually uses
+   * (diode / tvs / capacitor / h-bridge): those block in one direction or simply
+   * withstand a potential, so only vMax/iMax apply. Widened here because four
+   * shipped power parts already used these values while the union claimed they
+   * were impossible, which hid them from any kind-aware check.
    */
-  kind: 'npn' | 'pnp' | 'nmos' | 'pmos';
+  kind: 'npn' | 'pnp' | 'nmos' | 'pmos' | 'diode' | 'tvs' | 'capacitor' | 'h-bridge';
   /** V_CEO (bipolar) or V_DSS (MOSFET): the most it blocks, V. */
   vMax: number;
   /** I_C or I_D, continuous, A. */

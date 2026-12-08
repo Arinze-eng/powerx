@@ -17,6 +17,7 @@ import { collectComponentObstacles, routeAroundObstacles } from '../../utils/wir
 import { autoWireColor } from '../../utils/wireUtils';
 import { generateUUID } from '../../utils/uuid';
 import { BOARD_KIND_LABELS, isKnownBoardKind, type BoardKind } from '../../types/board';
+import type { ComponentMetadata, PartRatings } from '../../types/component-metadata';
 import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
@@ -148,25 +149,163 @@ async function resolvePin(
 
 const LIST_PARTS_CAP = 60;
 
-/** Search the part catalogue. Mirrors what the component picker shows. */
+/** Categories the assistant may filter by (mirrors ComponentCategory). */
+const PART_CATEGORIES = [
+  'boards',
+  'sensors',
+  'displays',
+  'input',
+  'output',
+  'motors',
+  'communication',
+  'connectivity',
+  'passive',
+  'logic',
+  'analog',
+  'electromech',
+  'other',
+] as const;
+
+/** Accept the arg loosely so a near-miss category is still useful. */
+function normaliseCategoryArg(raw: unknown): string | null {
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!value) return null;
+  const exact = PART_CATEGORIES.find((c) => c === value);
+  if (exact) return exact;
+  // Common aliases the model reaches for when talking about power designs.
+  const aliases: Record<string, string> = {
+    power: 'analog',
+    semiconductor: 'analog',
+    transistor: 'analog',
+    mechanical: 'electromech',
+    relay: 'electromech',
+    mcu: 'boards',
+    microcontroller: 'boards',
+    resistor: 'passive',
+    capacitor: 'passive',
+    inductor: 'passive',
+    motor: 'motors',
+    led: 'output',
+  };
+  return aliases[value] ?? null;
+}
+
+/**
+ * Minimum ratings a query asked for, keyed by PartRatings field name.
+ * Only vMax/iMax/pMax are inferable from "100v 30a" style text.
+ */
+type RatingConstraints = Partial<Pick<PartRatings, 'vMax' | 'iMax' | 'pMax'>>;
+
+/**
+ * Pull rating constraints out of a free-text query.
+ *
+ * "irfp460 100v 30a mosfet" should mean VDS >= 100 and ID >= 30, not three
+ * words competing for a text-relevance score. Only unambiguous `<number><unit>`
+ * tokens are consumed; anything else stays in the text query.
+ */
+function extractRatingConstraints(query: string): RatingConstraints {
+  const wanted: RatingConstraints = {};
+  for (const match of query.matchAll(/(\d+(?:\.\d+)?)\s*(v|volts?|a|amps?|w|watts?)\b/gi)) {
+    const value = Number(match[1]);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const unit = match[2].toLowerCase();
+    const key = unit.startsWith('v') ? 'vMax' : unit.startsWith('a') ? 'iMax' : 'pMax';
+    // Keep the strictest requirement per dimension.
+    wanted[key] = Math.max(wanted[key] ?? 0, value);
+  }
+  return wanted;
+}
+
+/** Remove the tokens extractRatingConstraints already honoured. */
+function stripRatingTokens(query: string): string {
+  return query
+    .replace(/\d+(?:\.\d+)?\s*(?:v|volts?|a|amps?|w|watts?)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** True when a part's ratings meet every requested constraint. */
+function satisfiesRatings(component: ComponentMetadata, wanted: RatingConstraints): boolean {
+  if (!Object.keys(wanted).length) return true;
+  const ratings = component.ratings;
+  // A part with no published ratings cannot be proven adequate — but it is
+  // still worth showing when nothing rated matches, so it only fails the
+  // strict pass, never the whole search.
+  if (!ratings) return false;
+  return Object.entries(wanted).every(([key, min]) => {
+    const have = ratings[key as keyof RatingConstraints];
+    return typeof have === 'number' && have >= min;
+  });
+}
+
+/** Ratings trimmed to what a sizing decision needs, to keep tokens down. */
+function compactRatings(ratings: PartRatings): Record<string, unknown> {
+  const kept: Record<string, unknown> = {
+    kind: ratings.kind,
+    vMax: ratings.vMax,
+    iMax: ratings.iMax,
+    pMax: ratings.pMax,
+  };
+  // Only the extras that change a design decision; `source` is a long
+  // disclaimer sentence and describe_part carries it instead.
+  if (ratings.iPulse !== undefined) kept.iPulse = ratings.iPulse;
+  if (ratings.pMaxHeatsink !== undefined) kept.pMaxHeatsink = ratings.pMaxHeatsink;
+  return kept;
+}
+
+/**
+ * Search the part catalogue. Mirrors what the component picker shows.
+ *
+ * This is the AI's only window onto the catalogue, so it must scale to
+ * thousands of parts: return a capped, ranked page instead of everything, and
+ * include the electrical ratings in the listing. Without `ratings` here the
+ * model has to call describe_part once per candidate to learn a MOSFET's VDS or
+ * current limit — which is exactly the round-trip cost that makes a large
+ * power library unusable in one conversation.
+ */
 function listParts(args: Record<string, unknown>): ToolOutcome {
   const registry = ComponentRegistry.getInstance();
   const query = String(args.query ?? '').trim();
+  const category = normaliseCategoryArg(args.category);
   const requested = Number(args.limit);
   const limit =
     Number.isFinite(requested) && requested > 0
       ? Math.min(Math.floor(requested), LIST_PARTS_CAP)
       : 25;
 
-  const matches = query ? registry.search(query) : registry.getAllComponents();
+  // Spec constraints ("mosfet 60v 30a") are parsed out of the free-text query
+  // and applied as hard filters on ratings, because ranking alone will happily
+  // put an under-rated part first.
+  const wanted = extractRatingConstraints(query);
+  const textQuery = stripRatingTokens(query);
+
+  let matches = textQuery ? registry.search(textQuery) : registry.getAllComponents();
+  if (category) matches = matches.filter((c) => c.category === category);
+
   const total = matches.length;
-  const parts = matches.slice(0, limit).map((c) => ({
+  const rated = matches.filter((c) => satisfiesRatings(c, wanted));
+  // If the strict rating filter empties the page, fall back to the unfiltered
+  // ranking but keep going — a near miss with visible ratings lets the model
+  // decide, whereas an empty list just makes it guess.
+  const chosen = rated.length ? rated : matches;
+
+  const parts = chosen.slice(0, limit).map((c) => ({
     id: c.id,
     name: c.name,
     category: c.category,
     pins: c.pinCount,
+    ...(c.ratings ? { ratings: compactRatings(c.ratings) } : {}),
   }));
-  return ok({ query, total, shown: parts.length, parts });
+  return ok({
+    query,
+    ...(category ? { category } : {}),
+    ...(Object.keys(wanted).length ? { filtered_by: wanted, exact_matches: rated.length } : {}),
+    total,
+    shown: parts.length,
+    parts,
+  });
 }
 
 function listBoards(args: Record<string, unknown>): ToolOutcome {

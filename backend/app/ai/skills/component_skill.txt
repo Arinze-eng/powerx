@@ -8,8 +8,16 @@ HOW A BUILD GOES
 1. list_boards: see the supported board kinds (the ids below) and what is already placed.
 2. add_board {type, x, y}: place a board. It becomes the active board. The returned id
    is the board's component id for every wire and board tool.
-3. list_parts {query}: find a part's id when unsure. add_component {type, x, y,
+3. list_parts {query, category?, limit?}: find a part's id when unsure. Pass the
+   electrical requirement in the query as numbers with units — "n channel mosfet
+   100v 30a" returns only parts rated for at least 100 V and 30 A, because each
+   part carries published ratings (vMax volts, iMax amps, pMax watts). `category`
+   narrows further. add_component {type, x, y,
    properties?} places it. The returned id is the part's component id.
+   NEVER place a semiconductor on a rail above its vMax, and never pass more than
+   its iMax/pMax. If nothing matches the rating you need, say so and pick the
+   closest part while stating the shortfall — do not silently substitute an
+   under-rated device.
 4. set_property {component_id, key, value}: change one property after placing.
    Boolean values are true/false, numbers are numbers, select values must be one of
    the listed options.

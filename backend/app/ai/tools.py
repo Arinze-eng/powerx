@@ -56,11 +56,35 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     _fn(
         "list_parts",
         "Search the part catalogue for things that can be placed with add_component. "
-        "Returns metadata ids, names, categories and pin counts. Use this before placing "
-        "a part when you are unsure of its exact id (e.g. query 'led', 'temperature sensor'). "
-        "An empty query lists the first page of everything.",
+        "Returns metadata ids, names, categories, pin counts and — where published — the "
+        "electrical ratings (vMax volts, iMax amps, pMax watts). Use this before placing a "
+        "part when you are unsure of its exact id (e.g. query 'led', 'temperature sensor'). "
+        "An empty query lists the first page of everything. "
+        "For power design, put the required numbers directly in the query (e.g. "
+        "'n channel mosfet 100v 30a'): they are applied as minimum-rating filters, so an "
+        "under-rated part is dropped rather than merely ranked lower. Narrow further with "
+        "`category`. Never assume a part can block a voltage — check vMax in the result.",
         {
             "query": _STR,
+            "category": {
+                "type": "string",
+                "enum": [
+                    "boards",
+                    "sensors",
+                    "displays",
+                    "input",
+                    "output",
+                    "motors",
+                    "communication",
+                    "connectivity",
+                    "passive",
+                    "logic",
+                    "analog",
+                    "electromech",
+                    "other",
+                ],
+                "description": "Optional category filter.",
+            },
             "limit": {"type": "integer", "minimum": 1, "maximum": 60},
         },
         [],
@@ -74,9 +98,11 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "describe_part",
-        "Read a part's registry entry before placing it: its pin count, category, and every "
-        "property with its type, default, allowed options and range. Use it to pick the right "
-        "property keys and values (e.g. a resistor's 'value' and 'power' rating) before add_component.",
+        "Read a part's registry entry before placing it: its pin count, category, every "
+        "property with its type, default, allowed options and range, and its electrical "
+        "ratings (vMax/iMax/pMax) where published. Use it to pick the right property keys "
+        "and values (e.g. a resistor's 'value' and 'power' rating) before add_component. "
+        "For power parts, confirm vMax exceeds the worst-case voltage you intend to apply.",
         {"type": _STR},
         ["type"],
     ),
