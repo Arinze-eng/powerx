@@ -143,8 +143,43 @@ echo "🚀 Starting Velxio Backend..."
 uvicorn app.main:app --host 127.0.0.1 --port 8001 &
 UVICORN_PID=$!
 
-# Wait for backend to be healthy before starting nginx
-sleep 2
+# Do not let the container appear ready just because Nginx opened port 80.
+# Northflank's readiness probe checks /health through Nginx, so keep the
+# listener closed until FastAPI (including lifespan startup hooks) is healthy.
+wait_for_backend() {
+    local timeout="${BACKEND_STARTUP_TIMEOUT_SECONDS:-600}"
+    if ! [[ "$timeout" =~ ^[0-9]+$ ]] || [ "$timeout" -lt 1 ]; then
+        echo "❌ BACKEND_STARTUP_TIMEOUT_SECONDS must be a positive integer"
+        return 1
+    fi
+
+    local elapsed=0
+    while [ "$elapsed" -lt "$timeout" ]; do
+        if curl --fail --silent --max-time 2 --output /dev/null \
+            http://127.0.0.1:8001/health; then
+            echo "✅ Backend readiness check passed after ${elapsed}s"
+            return 0
+        fi
+        if ! kill -0 "$UVICORN_PID" 2>/dev/null; then
+            echo "❌ Backend exited before becoming healthy"
+            return 1
+        fi
+        if [ $((elapsed % 30)) -eq 0 ]; then
+            echo "⏳ Waiting for backend readiness (${elapsed}s/${timeout}s)..."
+        fi
+        sleep 2
+        elapsed=$((elapsed + 2))
+    done
+
+    echo "❌ Backend did not become healthy within ${timeout}s"
+    return 1
+}
+
+if ! wait_for_backend; then
+    kill "$UVICORN_PID" 2>/dev/null || true
+    wait "$UVICORN_PID" 2>/dev/null || true
+    exit 1
+fi
 
 # Start Nginx in the background (not exec — we need to monitor both)
 echo "🌐 Starting Nginx Web Server on port 80..."
