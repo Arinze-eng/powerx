@@ -2985,6 +2985,17 @@
         "solder"
       ],
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><path d=\"M8 32 H56 M32 32 V56\" stroke=\"#4caf50\" stroke-width=\"3\" fill=\"none\"/><circle cx=\"32\" cy=\"32\" r=\"7\" fill=\"#4caf50\" stroke=\"#0b3d2e\" stroke-width=\"1.5\"/></svg>"
+    },
+    {
+      "id": "dc-fan",
+      "tagName": "velxio-dc-fan",
+      "name": "5V DC Fan",
+      "category": "motors",
+      "description": "Two-terminal 5 V DC fan. The simplified electrical model draws about 80 mA at 5 V and animates the rotor from solved current; it does not model airflow.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": ["fan", "dc fan", "motor", "5v", "cooling", "rotating"]
     }
   ],
   "led": {

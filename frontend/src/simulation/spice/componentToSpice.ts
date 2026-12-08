@@ -649,6 +649,20 @@ const MAPPERS: Record<string, Mapper> = {
     const ohms = parseValueWithUnits(comp.properties.value, 1000);
     return emitResistor(comp, pins, ohms);
   },
+  // Small 5 V DC fan. Its 62.5 Ω winding/load draws 80 mA at nominal voltage;
+  // the series zero-volt source exposes current for the animated rotor.
+  'dc-fan': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'VCC', 'GND');
+    if (!pins) return null;
+    const winding = `${comp.id}_winding`;
+    return {
+      cards: [
+        `V_${comp.id}_sense ${pins[0]} ${winding} DC 0`,
+        `R_${comp.id}_winding ${winding} ${pins[1]} 62.5`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
   'resistor-us': (comp, netLookup) => {
     const pins = twoPin(comp, netLookup, '1', '2');
     if (!pins) return null;

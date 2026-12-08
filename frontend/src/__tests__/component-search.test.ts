@@ -44,6 +44,11 @@ describe('ComponentRegistry.search over the real catalogue', () => {
     expect(ids('eink')).toContain('epaper-2in9-bw');
   });
 
+  it('finds the local fan by its everyday name', () => {
+    expect(ids('fan')[0]).toBe('dc-fan');
+    expect(ids('cooling')).toContain('dc-fan');
+  });
+
   it('is spelled-any-way and typo tolerant', () => {
     expect(ids('hc-sr04')[0]).toBe('hc-sr04');
     expect(ids('hc sr04')[0]).toBe('hc-sr04');

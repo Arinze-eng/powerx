@@ -2642,6 +2642,18 @@
       ]
     },
     {
+      "id": "dc-fan",
+      "tagName": "velxio-dc-fan",
+      "name": "5V DC Fan",
+      "category": "motors",
+      "thumbnail": "",
+      "description": "Two-terminal 5 V DC fan. The simplified electrical model draws about 80 mA at 5 V and animates the rotor from solved current; it does not model airflow.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": ["fan", "dc fan", "motor", "5v", "cooling", "rotating"]
+    },
+    {
       "id": "7segment",
       "tagName": "wokwi-7segment",
       "name": "7 Segment",

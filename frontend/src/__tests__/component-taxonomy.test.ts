@@ -103,6 +103,7 @@ describe('subcategoryOf', () => {
     ['Grove - 12 Key Capacitive I2C Touch Sensor', 'input', 'touch'],
     ['A4988 Stepper Driver', 'motors', 'drivers'],
     ['Servo', 'motors', 'motors'],
+    ['5V DC Fan', 'motors', 'motors'],
     ['Grove - UART WiFi V2 (ESP8285)', 'communication', 'wireless'],
     ['Grove - NFC (PN532)', 'communication', 'tags'],
     ['Grove - Offline Voice Recognition Module', 'communication', 'ai'],
