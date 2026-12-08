@@ -121,5 +121,8 @@ backend/tests/e2e_ai_flow.py                  新增：真 uvicorn + 桩上游 e
 1. **登录 `/admin` 配置模型** — 目前返回
    `"The assistant has no model configured yet."`，因为 `DATA_DIR/ai.db` 是空的。
    需要：加 endpoint（如 `https://api.openai.com/v1`）→ 加 key → 填 model id → 点 **Test model**。
-2. **持久化 data 目录** — Northflank 当前用 ephemeral storage，
-   容器重启后 AI 配置会丢失。建议挂载 volume 到 `/app/data`。
+2. **挂载持久化存储** — Northflank 当前用 ephemeral storage。挂载 volume
+   到 `/app/data`，否则 AI 配置会在容器重启后丢失。标准 Arduino 核心现已在
+   standalone 镜像构建时预装；核心已存在时，启动过程会跳过索引刷新和安装，
+   避免每次部署后重复初始化。若之后在运行时添加工具链，可将持久卷挂载到
+   `/root/.arduino15`，使改动跨部署保留。

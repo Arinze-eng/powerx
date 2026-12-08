@@ -239,16 +239,33 @@ RUN set -eu; \
       echo "[wasi-sdk] no official wasi-sdk ${WASI_SDK_VERSION} build for $arch - custom chip compilation will report available:false"; \
     fi
 
-# Only install arduino-cli binary here. Core installation (arduino:avr,
-# rp2040:rp2040) is done at first boot by entrypoint.sh and persisted
-# in the mounted /root/.arduino15 volume.
-# ESP32 compilation uses ESP-IDF instead of arduino-cli.
-
-# Vendored board-manager index seeds (issue #254): entrypoint.sh copies any
-# of these missing from /root/.arduino15 at boot, so a flaky index host
-# (drazzy.com) or a stale pre-existing volume cannot brick compilation.
-# See backend/board-indexes/README.md.
+# Vendored board-manager index seed (issue #254); it also makes the image build
+# resilient to drazzy.com being temporarily unavailable. See
+# backend/board-indexes/README.md.
 COPY backend/board-indexes/package_*.json /opt/arduino15-seed/
+
+# Preinstall the common cores in the image instead of downloading and unpacking
+# them in the service container after every deploy. Northflank replaces the
+# container on deploy, so relying on /root/.arduino15 being persistent causes
+# the same startup CPU/network burst on every release. The entrypoint retains
+# a missing-core fallback for partial builds and custom installations.
+RUN set -eu; \
+    mkdir -p /root/.arduino15; \
+    cp /opt/arduino15-seed/package_*.json /root/.arduino15/; \
+    arduino-cli config init; \
+    arduino-cli config add board_manager.additional_urls \
+      https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json; \
+    arduino-cli config add board_manager.additional_urls \
+      http://drazzy.com/package_drazzy.com_index.json; \
+    arduino-cli core update-index \
+      || echo "[arduino-cores] index refresh failed; entrypoint will retry missing cores"; \
+    for core in arduino:avr rp2040:rp2040 ATTinyCore:avr@1.4.1; do \
+      if arduino-cli core install "$core"; then \
+        echo "[arduino-cores] preinstalled $core"; \
+      else \
+        echo "[arduino-cores] warning: could not preinstall $core; entrypoint will retry"; \
+      fi; \
+    done
 
 WORKDIR /app
 

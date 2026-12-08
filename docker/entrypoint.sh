@@ -74,35 +74,66 @@ fi
 # background after nginx is up; a sketch compiled before its core lands gets
 # a normal compile error and succeeds once the install completes.
 install_cores() {
-    arduino-cli core update-index 2>/dev/null || true
-    arduino-cli core install arduino:avr 2>/dev/null || true
-    arduino-cli core install rp2040:rp2040 2>/dev/null || true
-    arduino-cli core install ATTinyCore:avr@1.4.1 2>/dev/null || true
-    # STM32 (STMicroelectronics:stm32) is paid-only (velxio.dev + Velxio Desktop),
-    # and the OSS image cannot emulate it at all, so its toolchain (xpack gcc
-    # 271 MiB + core + SVD, ~350 MiB from GitHub releases) is not pulled here.
-    # The pro image sets ENABLE_PRO=true; a self-hoster who really wants the
-    # compiler can opt in with VELXIO_INSTALL_STM32=1 (compile only, no run).
+    # Northflank replaces containers on deploy. If /root/.arduino15 is not a
+    # persistent volume, setup will still be needed on a fresh container; with
+    # a persistent volume, avoid downloading and unpacking the same cores and
+    # indexes on every restart.
+    local core_list
+    core_list="$(arduino-cli core list 2>/dev/null || true)"
+    has_core() {
+        awk -v id="$1" -v version="${2:-}" \
+            '$1 == id && $2 != "No" && (version == "" || $2 == version) { found=1 } END { exit !found }' \
+            <<< "$core_list"
+    }
+
+    local need_avr=false need_rp2040=false need_attiny=false need_stm32=false need_esp32=false
+    has_core arduino:avr || need_avr=true
+    has_core rp2040:rp2040 || need_rp2040=true
+    has_core ATTinyCore:avr 1.4.1 || need_attiny=true
+
     if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
-        arduino-cli core install STMicroelectronics:stm32 2>/dev/null || true
+        has_core STMicroelectronics:stm32 || need_stm32=true
     fi
 
     # ESP-IDF is the ESP32 compiler. arduino-cli's ESP32 core is only the
     # fallback for images where ESP-IDF is absent.
     if [ ! -f /opt/esp-idf/export.sh ]; then
-        echo "⚠️  ESP-IDF not found — falling back to arduino-cli for ESP32"
-        # 3.x core (IDF 5.5 based), matching the arduino-esp32 3.3.10 the image
-        # builds with under ESP-IDF; 3.3.9 is the newest 3.3.x the board manager
-        # index carries. Sketches written on velxio.dev use 3.x-only APIs.
-        ESP32_CORE_VERSION=3.3.9
-        ESP32_VER=$(arduino-cli core list 2>/dev/null | grep esp32:esp32 | awk '{print $2}')
-        if [ -z "$ESP32_VER" ]; then
-            echo "Installing ESP32 core ${ESP32_CORE_VERSION}..."
-            arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION} || true
-        elif [[ "$ESP32_VER" != ${ESP32_CORE_VERSION} ]]; then
-            echo "ESP32 core is $ESP32_VER, need ${ESP32_CORE_VERSION} - reinstalling..."
-            arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION} || true
+        if ! has_core esp32:esp32 3.3.9; then
+            need_esp32=true
         fi
+    fi
+
+    if [ "$need_avr" = false ] && [ "$need_rp2040" = false ] \
+        && [ "$need_attiny" = false ] && [ "$need_stm32" = false ] \
+        && [ "$need_esp32" = false ]; then
+        echo "✅ Required Arduino cores already installed; skipping index refresh"
+        return 0
+    fi
+
+    arduino-cli core update-index 2>/dev/null || true
+    if [ "$need_avr" = true ]; then
+        arduino-cli core install arduino:avr 2>/dev/null || true
+    fi
+    if [ "$need_rp2040" = true ]; then
+        arduino-cli core install rp2040:rp2040 2>/dev/null || true
+    fi
+    if [ "$need_attiny" = true ]; then
+        arduino-cli core install ATTinyCore:avr@1.4.1 2>/dev/null || true
+    fi
+    # STM32 (STMicroelectronics:stm32) is paid-only (velxio.dev + Velxio Desktop),
+    # and the OSS image cannot emulate it at all, so its toolchain (xpack gcc
+    # 271 MiB + core + SVD, ~350 MiB from GitHub releases) is not pulled here.
+    # The pro image sets ENABLE_PRO=true; a self-hoster who really wants the
+    # compiler can opt in with VELXIO_INSTALL_STM32=1 (compile only, no run).
+    if [ "$need_stm32" = true ]; then
+        arduino-cli core install STMicroelectronics:stm32 2>/dev/null || true
+    fi
+
+    if [ "$need_esp32" = true ]; then
+        echo "⚠️  ESP-IDF not found — falling back to arduino-cli for ESP32"
+        # 3.3.9 is the newest 3.x version in the board index; the image uses
+        # ESP-IDF 5.5.4 + arduino-esp32 3.3.10 whenever available.
+        arduino-cli core install esp32:esp32@3.3.9 2>/dev/null || true
     fi
     echo "✅ Arduino cores install pass finished"
 }
