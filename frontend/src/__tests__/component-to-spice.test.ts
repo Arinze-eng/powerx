@@ -38,6 +38,20 @@ interface Fixture {
 }
 
 const MINIMAL_FIXTURES: Record<string, Fixture> = {
+  // DC fan: the winding is driven from VCC to GND.
+  'dc-fan': { pins: ['VCC', 'GND'] },
+  // Power parts (see power-parts.test.ts for their behaviour).
+  'battery-pack-4aaa': { pins: ['+', '−'], properties: { cells: '4' } },
+  'solar-panel-6v': { pins: ['+', '−'], properties: { light: '100' } },
+  'fuse-5x20': { pins: ['1', '2'], properties: { rating: '1' } },
+  transformer: { pins: ['P1', 'P2', 'S1', 'S2'], properties: { ratio: '2' } },
+  'ldo-ka78r05': { pins: ['VIN', 'GND', 'VOUT'], topology: { VIN: 'vcc', GND: 'gnd', VOUT: 'load' } },
+  'boost-ncp1400': {
+    pins: ['VIN', 'GND', 'VOUT'],
+    properties: { vout: '9' },
+    topology: { VIN: 'vcc', GND: 'gnd', VOUT: 'load' },
+  },
+  'buck-lm2596': { pins: ['IN+', 'IN-', 'OUT+', 'OUT-'], properties: { vout: '3.3' } },
   resistor: { pins: ['1', '2'] },
   'resistor-us': { pins: ['1', '2'] },
   capacitor: { pins: ['1', '2'] },
