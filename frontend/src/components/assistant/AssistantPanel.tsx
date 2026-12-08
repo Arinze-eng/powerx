@@ -31,6 +31,9 @@ import {
 import { copyText } from '../../lib/clipboard';
 import { buildProjectContext } from './assistantContext';
 import { applyProjectFile, executeAssistantTool } from './assistantTools';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { ComponentRegistry } from '../../services/ComponentRegistry';
+import { newlyUnwiredPartIds } from './assistantWiring';
 import {
   IMAGE_BUDGET_CHARS,
   MAX_IMAGES_PER_REQUEST,
@@ -53,6 +56,7 @@ import './AssistantPanel.css';
  * at any point, so a high ceiling costs nothing on an ordinary turn.
  */
 const MAX_ROUNDS = 700;
+const MAX_UNWIRED_CORRECTION_ROUNDS = 2;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -64,9 +68,7 @@ type UiItem =
   | { id: number; kind: 'notice'; text: string };
 
 /** Fenced code block, with the `File: <path>` line directly above it if present. */
-type Segment =
-  | { kind: 'text'; text: string }
-  | { kind: 'code'; text: string; file: string | null };
+type Segment = { kind: 'text'; text: string } | { kind: 'code'; text: string; file: string | null };
 
 const FILE_LINE = /^\s*`?File:\s*([^\s`]+)`?\s*$/i;
 
@@ -127,7 +129,8 @@ function trimHistory(history: ChatMessage[]): ChatMessage[] {
     const size = imageChars(m.content);
     const tooMany = start - i >= TRIM_MAX_MESSAGES;
     const overText = chars + cost > TRIM_MAX_CHARS;
-    const overImages = images + imgs > MAX_IMAGES_PER_REQUEST || imageSize + size > IMAGE_BUDGET_CHARS;
+    const overImages =
+      images + imgs > MAX_IMAGES_PER_REQUEST || imageSize + size > IMAGE_BUDGET_CHARS;
     if (i + 1 < history.length && (tooMany || overText || overImages)) break;
     chars += cost;
     images += imgs;
@@ -195,7 +198,9 @@ function closeDanglingToolCalls(history: ChatMessage[], reason: string): void {
 function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 429) {
-      const wait = err.retryAfter ? ` Try again in about ${err.retryAfter}s.` : ' Try again shortly.';
+      const wait = err.retryAfter
+        ? ` Try again in about ${err.retryAfter}s.`
+        : ' Try again shortly.';
       return `Too many requests.${wait}`;
     }
     if (err.status === 413) return 'This conversation is too long. Clear the chat to start over.';
@@ -274,11 +279,15 @@ export function AssistantPanel() {
     async (text: string, images: string[]) => {
       const turnMode = mode;
       const snapshot = history.current.length;
+      const initialPartIds = new Set(
+        useSimulatorStore.getState().components.map((part) => part.id),
+      );
+      let unwiredCorrectionRounds = 0;
       const content: ChatMessage['content'] = images.length
-        ? [
+        ? ([
             ...(text ? [{ type: 'text' as const, text }] : []),
             ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
-          ] satisfies ContentPart[]
+          ] satisfies ContentPart[])
         : text;
       history.current.push({ role: 'user', content });
       push({ kind: 'user', text, images });
@@ -296,14 +305,54 @@ export function AssistantPanel() {
           );
           const msg = reply.message;
           const reasoning = msg.reasoning ?? '';
-          const calls = turnMode === 'suggest' ? [] : msg.tool_calls ?? [];
+          const calls = turnMode === 'suggest' ? [] : (msg.tool_calls ?? []);
+          const text = msg.content ?? '';
+
+          if (!calls.length && turnMode === 'act') {
+            const sim = useSimulatorStore.getState();
+            const wireableIds = new Set(
+              sim.components
+                .filter(
+                  (part) =>
+                    (ComponentRegistry.getInstance().getById(part.metadataId)?.pinCount ?? 0) > 0,
+                )
+                .map((part) => part.id),
+            );
+            const unconnectedIds = newlyUnwiredPartIds(
+              initialPartIds,
+              sim.components.map((part) => part.id),
+              wireableIds,
+              sim.wires,
+            );
+            if (unconnectedIds.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
+              history.current.push({ role: 'assistant', content: msg.content ?? null });
+              const feedback =
+                `Wiring completeness check: newly placed wireable component(s) ${unconnectedIds.join(', ')} ` +
+                `have no wires attached. Do not finish yet. Inspect their pins and the circuit intent, add the ` +
+                `required connections with add_wire, then call audit_wiring. If a part is intentionally ` +
+                `unconnected, explain why explicitly instead of claiming the circuit is fully wired.`;
+              history.current.push({ role: 'user', content: feedback });
+              unwiredCorrectionRounds++;
+              push({
+                kind: 'notice',
+                text: `Checking wiring for ${unconnectedIds.length} unconnected component(s)…`,
+              });
+              continue;
+            }
+            if (unconnectedIds.length) {
+              push({
+                kind: 'notice',
+                text: `Wiring check: component(s) ${unconnectedIds.join(', ')} still have no wires. The circuit may be incomplete; review the connections.`,
+              });
+            }
+          }
+
           history.current.push({
             role: 'assistant',
             content: msg.content ?? null,
             ...(calls.length ? { tool_calls: calls } : {}),
           });
           // The reasoning is shown to the user but never sent back in the history.
-          const text = msg.content ?? '';
           if (text.trim() || reasoning.trim()) push({ kind: 'assistant', text, reasoning });
           if (!calls.length) break;
 
@@ -387,7 +436,11 @@ export function AssistantPanel() {
       setAttachError(`Up to ${MAX_IMAGES_PER_REQUEST} images per message.`);
       return;
     }
-    setAttachError(files.length > room ? `Only ${room} more image${room === 1 ? '' : 's'} fit in one message.` : null);
+    setAttachError(
+      files.length > room
+        ? `Only ${room} more image${room === 1 ? '' : 's'} fit in one message.`
+        : null,
+    );
     try {
       const urls: string[] = [];
       for (const file of files.slice(0, room)) urls.push(await imageToDataUrl(file));
@@ -411,7 +464,10 @@ export function AssistantPanel() {
 
   const applyBlock = (file: string, content: string, key: string) => {
     const outcome = applyProjectFile(file, content);
-    setApplied((prev) => ({ ...prev, [key]: outcome.ok ? 'applied' : outcome.data.error ? String(outcome.data.error) : 'failed' }));
+    setApplied((prev) => ({
+      ...prev,
+      [key]: outcome.ok ? 'applied' : outcome.data.error ? String(outcome.data.error) : 'failed',
+    }));
   };
 
   const copyBlock = async (content: string, key: string) => {
@@ -470,14 +526,20 @@ export function AssistantPanel() {
                           aria-label="Copy code"
                           onClick={() => void copyBlock(seg.text, `${item.id}-${i}`)}
                         >
-                          {copied?.key === `${item.id}-${i}` ? (copied.ok ? 'Copied' : 'Copy failed') : 'Copy'}
+                          {copied?.key === `${item.id}-${i}`
+                            ? copied.ok
+                              ? 'Copied'
+                              : 'Copy failed'
+                            : 'Copy'}
                         </button>
                         {seg.file && (
                           <button
                             type="button"
                             className="ai-btn ai-btn--small"
                             disabled={busy || applied[`${item.id}-${i}`] === 'applied'}
-                            onClick={() => applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)}
+                            onClick={() =>
+                              applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)
+                            }
                           >
                             {applied[`${item.id}-${i}`] === 'applied' ? 'Applied' : 'Apply'}
                           </button>
@@ -522,9 +584,18 @@ export function AssistantPanel() {
   );
 
   return (
-    <div className="ai-root" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
+    <div
+      className="ai-root"
+      onKeyDown={(e) => e.stopPropagation()}
+      onKeyUp={(e) => e.stopPropagation()}
+    >
       {!open && (
-        <button type="button" className="ai-fab" onClick={() => setOpen(true)} aria-label="Open assistant">
+        <button
+          type="button"
+          className="ai-fab"
+          onClick={() => setOpen(true)}
+          aria-label="Open assistant"
+        >
           AI
         </button>
       )}
@@ -550,10 +621,21 @@ export function AssistantPanel() {
                 Suggest
               </button>
             </div>
-            <button type="button" className="ai-icon" onClick={clearChat} disabled={busy} title="Clear chat">
+            <button
+              type="button"
+              className="ai-icon"
+              onClick={clearChat}
+              disabled={busy}
+              title="Clear chat"
+            >
               Clear
             </button>
-            <button type="button" className="ai-icon" onClick={() => setOpen(false)} aria-label="Close assistant">
+            <button
+              type="button"
+              className="ai-icon"
+              onClick={() => setOpen(false)}
+              aria-label="Close assistant"
+            >
               ×
             </button>
           </header>
@@ -615,11 +697,7 @@ export function AssistantPanel() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={
-                  mode === 'act'
-                    ? 'Ask me to change the project…'
-                    : 'Ask a question…'
-                }
+                placeholder={mode === 'act' ? 'Ask me to change the project…' : 'Ask a question…'}
                 rows={2}
                 maxLength={4000}
               />

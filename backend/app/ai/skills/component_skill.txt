@@ -1,7 +1,7 @@
 POWERX COMPONENT SKILL
 
 Read this once per chat, before any other assistant tool. It is the reference for
-add_board, add_component, set_property, add_wire, compile, the simulator and serial.
+add_board, add_component, set_property, add_wire, audit_wiring, compile, the simulator and serial.
 Pin names are exact and case-sensitive. Use the names listed here.
 
 HOW A BUILD GOES
@@ -15,10 +15,14 @@ HOW A BUILD GOES
    the listed options.
 5. add_wire {from_component_id, from_pin, to_component_id, to_pin}: connect two pins.
    For a board, component id is the board id from add_board. Wires route around parts.
-6. write_file {path, content}: write the sketch for the ACTIVE board. The file name
+6. audit_wiring: after placing and wiring the circuit, inspect every part's wired and
+   unwired pins. If a required part has no wires or a required pin is unwired, add the
+   missing connection and audit again before saying the circuit is complete. Do not
+   connect unused GPIOs, NC pins or deliberately spare pins merely to clear the report.
+7. write_file {path, content}: write the sketch for the ACTIVE board. The file name
    depends on the board's language (see SKETCH FILES).
-7. compile: returns success and errors. Fix every error before starting.
-8. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
+8. compile: returns success and errors. Fix every error before starting.
+9. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
 
 COORDINATES
 - Canvas pixels, origin top-left, y grows downward. Boards are large (see sizes in the
@@ -36,6 +40,8 @@ WIRING RULES
 - Board ground pins are shared. Connect every part's ground to a GND pin of the same board.
 - Pins that are not on the list do not exist. A pin that fails add_wire lists the real
   pins in its error. Use that list.
+- After drawing, always call audit_wiring. Treat a component with no wires as a likely
+  omission unless it is intentionally standalone; explain any intentional disconnection.
 
 BREADBOARDS
 - breadboard: 830 holes. Rails tp.1 to tp.50, tn.1 to tn.50, bp.1 to bp.50 and

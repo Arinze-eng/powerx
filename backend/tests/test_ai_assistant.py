@@ -330,6 +330,7 @@ def test_assistant_act_sends_tools_and_project_context(app_env):
     assert [t["function"]["name"] for t in sent["tools"]] == ["read_component_skill"]
     system = sent["messages"][0]["content"]
     assert system.startswith("SYS")
+    assert "audit_wiring before finishing" in system
     assert "sketch.ino" in system and "void setup()" in system
     assert "wokwi-led" in system and "hello from serial" in system
 
@@ -534,6 +535,7 @@ def test_tool_surface_by_mode():
     assert {
         "add_component", "add_wire", "move_component", "list_parts",
         "list_boards", "add_board", "move_board", "remove_board", "set_active_board",
+        "audit_wiring",
     } <= act
     assert {"compile", "start_simulation", "stop_simulation", "read_serial", "control_button"} <= act
 
@@ -567,7 +569,7 @@ def test_act_offers_full_tools_after_a_successful_skill_read(app_env):
     r = client.post("/api/assistant/complete", json={"mode": "act", "messages": messages})
     assert r.status_code == 200, r.text
     names = {t["function"]["name"] for t in seen[-1]["body"]["tools"]}
-    assert {"add_component", "add_wire", "compile", "start_simulation", "read_serial"} <= names
+    assert {"add_component", "add_wire", "audit_wiring", "compile", "start_simulation", "read_serial"} <= names
 
 
 def test_error_skill_read_does_not_open_the_gate():

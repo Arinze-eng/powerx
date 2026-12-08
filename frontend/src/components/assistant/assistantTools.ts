@@ -21,6 +21,7 @@ import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 import { assistantSkill } from '../../lib/aiApi';
+import { auditWiring as buildWiringAudit } from './assistantWiring';
 
 /** Canvas offset of a part's pins from its stored x/y (matches the canvas). */
 const PART_PIN_OFFSET = 6;
@@ -60,7 +61,8 @@ async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<b
 
 function cleanPath(path: string): string | null {
   const p = path.trim().replace(/\\/g, '/');
-  if (!p || p.startsWith('/') || p.split('/').some((seg) => seg === '..' || seg === '')) return null;
+  if (!p || p.startsWith('/') || p.split('/').some((seg) => seg === '..' || seg === ''))
+    return null;
   return p;
 }
 
@@ -123,7 +125,10 @@ function pinPosition(componentId: string, pinName: string): { x: number; y: numb
 }
 
 /** A part mounts a frame after it is added, so pins can take a moment to exist. */
-async function resolvePin(componentId: string, pinName: string): Promise<{ x: number; y: number } | null> {
+async function resolvePin(
+  componentId: string,
+  pinName: string,
+): Promise<{ x: number; y: number } | null> {
   for (let attempt = 0; attempt < 12; attempt++) {
     const pos = pinPosition(componentId, pinName);
     if (pos) return pos;
@@ -139,9 +144,10 @@ function listParts(args: Record<string, unknown>): ToolOutcome {
   const registry = ComponentRegistry.getInstance();
   const query = String(args.query ?? '').trim();
   const requested = Number(args.limit);
-  const limit = Number.isFinite(requested) && requested > 0
-    ? Math.min(Math.floor(requested), LIST_PARTS_CAP)
-    : 25;
+  const limit =
+    Number.isFinite(requested) && requested > 0
+      ? Math.min(Math.floor(requested), LIST_PARTS_CAP)
+      : 25;
 
   const matches = query ? registry.search(query) : registry.getAllComponents();
   const total = matches.length;
@@ -155,12 +161,16 @@ function listParts(args: Record<string, unknown>): ToolOutcome {
 }
 
 function listBoards(args: Record<string, unknown>): ToolOutcome {
-  const query = String(args.query ?? '').trim().toLowerCase();
+  const query = String(args.query ?? '')
+    .trim()
+    .toLowerCase();
   const kinds = [
     ...Object.entries(BOARD_KIND_LABELS).map(([id, name]) => ({ id, name })),
     ...listProBoards().map((board) => ({ id: board.kind, name: board.label })),
   ]
-    .filter((board, index, all) => all.findIndex((candidate) => candidate.id === board.id) === index)
+    .filter(
+      (board, index, all) => all.findIndex((candidate) => candidate.id === board.id) === index,
+    )
     .filter(({ id, name }) => !query || `${id} ${name}`.toLowerCase().includes(query));
   const sim = useSimulatorStore.getState();
   const boards = sim.boards.map((board) => ({
@@ -177,14 +187,19 @@ function listBoards(args: Record<string, unknown>): ToolOutcome {
 }
 
 function boardLabel(kind: string): string {
-  return BOARD_KIND_LABELS[kind as BoardKind] ?? listProBoards().find((board) => board.kind === kind)?.label ?? kind;
+  return (
+    BOARD_KIND_LABELS[kind as BoardKind] ??
+    listProBoards().find((board) => board.kind === kind)?.label ??
+    kind
+  );
 }
 
 function addBoard(args: Record<string, unknown>): ToolOutcome {
   const type = String(args.type ?? '').trim();
   const x = Number(args.x);
   const y = Number(args.y);
-  if (!type || !isKnownBoardKind(type)) return fail(`Unknown board type "${type}". Call list_boards for supported types.`);
+  if (!type || !isKnownBoardKind(type))
+    return fail(`Unknown board type "${type}". Call list_boards for supported types.`);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
   const sim = useSimulatorStore.getState();
   const id = sim.addBoard(type as BoardKind, x, y, `${type}-${generateUUID()}`);
@@ -207,17 +222,21 @@ function moveBoard(args: Record<string, unknown>): ToolOutcome {
   if (from.x === to.x && from.y === to.y) return ok({ id: boardId, x, y, unchanged: true });
   sim.setBoardPosition(to, boardId);
   const moved = useSimulatorStore.getState().boards.find((entry) => entry.id === boardId);
-  if (!moved || moved.x !== x || moved.y !== y) return fail('The board could not be moved, possibly because its simulation is running.');
+  if (!moved || moved.x !== x || moved.y !== y)
+    return fail('The board could not be moved, possibly because its simulation is running.');
   const setPose = (pos: { x: number; y: number }) => {
     const state = useSimulatorStore.getState();
     state.setBoardPosition(pos, boardId);
     state.updateWirePositions(boardId);
   };
-  useSimulatorStore.getState().pushCommand({
-    description: 'Move board',
-    execute: () => setPose(to),
-    undo: () => setPose(from),
-  }, { applyNow: false });
+  useSimulatorStore.getState().pushCommand(
+    {
+      description: 'Move board',
+      execute: () => setPose(to),
+      undo: () => setPose(from),
+    },
+    { applyNow: false },
+  );
   useSimulatorStore.getState().updateWirePositions(boardId);
   return ok({ id: boardId, x, y });
 }
@@ -225,7 +244,8 @@ function moveBoard(args: Record<string, unknown>): ToolOutcome {
 function removeBoard(args: Record<string, unknown>): ToolOutcome {
   const boardId = String(args.board_id ?? '');
   const sim = useSimulatorStore.getState();
-  if (!sim.boards.some((board) => board.id === boardId)) return fail(`No board with id "${boardId}".`);
+  if (!sim.boards.some((board) => board.id === boardId))
+    return fail(`No board with id "${boardId}".`);
   sim.removeBoard(boardId);
   return ok({ removed: boardId });
 }
@@ -233,7 +253,8 @@ function removeBoard(args: Record<string, unknown>): ToolOutcome {
 function setActiveBoard(args: Record<string, unknown>): ToolOutcome {
   const boardId = String(args.board_id ?? '');
   const before = useSimulatorStore.getState();
-  if (!before.boards.some((board) => board.id === boardId)) return fail(`No board with id "${boardId}".`);
+  if (!before.boards.some((board) => board.id === boardId))
+    return fail(`No board with id "${boardId}".`);
   before.setActiveBoardId(boardId);
   return ok({ active_board_id: useSimulatorStore.getState().activeBoardId });
 }
@@ -243,13 +264,16 @@ function controlButton(args: Record<string, unknown>): ToolOutcome {
   const action = String(args.action ?? '');
   const component = findPart(componentId);
   if (!component) return fail(`No component with id "${componentId}".`);
-  if (action !== 'press' && action !== 'release') return fail('action must be "press" or "release".');
+  if (action !== 'press' && action !== 'release')
+    return fail('action must be "press" or "release".');
   const el = document.getElementById(componentId) as (HTMLElement & { pressed?: boolean }) | null;
   if (!el || el.tagName.toLowerCase() !== 'wokwi-pushbutton') {
     return fail(`Component "${componentId}" is not a mounted pushbutton.`);
   }
   el.pressed = action === 'press';
-  el.dispatchEvent(new CustomEvent(action === 'press' ? 'button-press' : 'button-release', { bubbles: true }));
+  el.dispatchEvent(
+    new CustomEvent(action === 'press' ? 'button-press' : 'button-release', { bubbles: true }),
+  );
   return ok({ id: componentId, action, simulation_running: useSimulatorStore.getState().running });
 }
 
@@ -259,7 +283,8 @@ function addPart(args: Record<string, unknown>): ToolOutcome {
   const y = Number(args.y);
   if (!type) return fail('type is required.');
   if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('x and y must be numbers.');
-  if (type in BOARD_KIND_LABELS) return fail(`"${type}" is a board, not a part. Boards cannot be added this way.`);
+  if (type in BOARD_KIND_LABELS)
+    return fail(`"${type}" is a board, not a part. Boards cannot be added this way.`);
   const meta = ComponentRegistry.getInstance().getById(type);
   if (!meta) return fail(`Unknown part type "${type}".`);
 
@@ -268,9 +293,13 @@ function addPart(args: Record<string, unknown>): ToolOutcome {
   if (extra && typeof extra === 'object' && !Array.isArray(extra)) {
     component.properties = { ...component.properties, ...(extra as Record<string, unknown>) };
   }
-  useSimulatorStore.getState().recordAddComponent(component as Parameters<
-    ReturnType<typeof useSimulatorStore.getState>['recordAddComponent']
-  >[0]);
+  useSimulatorStore
+    .getState()
+    .recordAddComponent(
+      component as Parameters<
+        ReturnType<typeof useSimulatorStore.getState>['recordAddComponent']
+      >[0],
+    );
   return ok({ id: component.id, type, x, y });
 }
 
@@ -312,13 +341,20 @@ async function addWire(args: Record<string, unknown>): Promise<ToolOutcome> {
   const fromPin = String(args.from_pin ?? '');
   const toId = String(args.to_component_id ?? '');
   const toPin = String(args.to_pin ?? '');
-  if (!fromId || !fromPin || !toId || !toPin) return fail('from_component_id, from_pin, to_component_id and to_pin are required.');
+  if (!fromId || !fromPin || !toId || !toPin)
+    return fail('from_component_id, from_pin, to_component_id and to_pin are required.');
   if (fromId === toId && fromPin === toPin) return fail('A wire needs two different pins.');
 
   const a = await resolvePin(fromId, fromPin);
-  if (!a) return fail(`Cannot find pin "${fromPin}" on "${fromId}". Pins: ${pinNamesOf(fromId).slice(0, 40).join(', ') || 'unknown'}`);
+  if (!a)
+    return fail(
+      `Cannot find pin "${fromPin}" on "${fromId}". Pins: ${pinNamesOf(fromId).slice(0, 40).join(', ') || 'unknown'}`,
+    );
   const b = await resolvePin(toId, toPin);
-  if (!b) return fail(`Cannot find pin "${toPin}" on "${toId}". Pins: ${pinNamesOf(toId).slice(0, 40).join(', ') || 'unknown'}`);
+  if (!b)
+    return fail(
+      `Cannot find pin "${toPin}" on "${toId}". Pins: ${pinNamesOf(toId).slice(0, 40).join(', ') || 'unknown'}`,
+    );
 
   const s = useSimulatorStore.getState();
   const obstacles = collectComponentObstacles(s.components, [fromId, toId]);
@@ -343,6 +379,25 @@ function removeWire(args: Record<string, unknown>): ToolOutcome {
   }
   useSimulatorStore.getState().recordRemoveWire(wireId);
   return ok({ removed: wireId });
+}
+
+async function auditCircuitWiring(): Promise<ToolOutcome> {
+  const initial = useSimulatorStore.getState();
+  const pinBearingPartIds = initial.components
+    .filter((part) => (ComponentRegistry.getInstance().getById(part.metadataId)?.pinCount ?? 0) > 0)
+    .map((part) => part.id);
+  await waitUntil(() => pinBearingPartIds.every((id) => pinNamesOf(id).length > 0), 1500);
+  const sim = useSimulatorStore.getState();
+  const audit = buildWiringAudit(
+    sim.components.map((part) => ({
+      id: part.id,
+      type: part.metadataId,
+      pins: pinNamesOf(part.id),
+    })),
+    sim.boards.map((board) => ({ id: board.id, type: board.boardKind })),
+    sim.wires,
+  );
+  return ok(audit);
 }
 
 // ── build and simulate ─────────────────────────────────────────────────────
@@ -383,10 +438,15 @@ function waitForCompile(since: number): Promise<CompileWait> {
     if (settled) return;
 
     startTimer = setTimeout(() => {
-      if (!started) settle({ ok: false, error: 'The compile did not start. Check that a board is active.' });
+      if (!started)
+        settle({ ok: false, error: 'The compile did not start. Check that a board is active.' });
     }, COMPILE_START_TIMEOUT_MS);
     hardTimer = setTimeout(
-      () => settle({ ok: false, error: `The compile did not finish within ${COMPILE_TIMEOUT_MS / 1000} seconds.` }),
+      () =>
+        settle({
+          ok: false,
+          error: `The compile did not finish within ${COMPILE_TIMEOUT_MS / 1000} seconds.`,
+        }),
       COMPILE_TIMEOUT_MS,
     );
   });
@@ -407,7 +467,10 @@ async function startSimulation(): Promise<ToolOutcome> {
   return ok(
     running
       ? { running: true }
-      : { running: false, hint: 'Not running. Compile the sketch first and check that a board is active.' },
+      : {
+          running: false,
+          hint: 'Not running. Compile the sketch first and check that a board is active.',
+        },
   );
 }
 
@@ -419,7 +482,10 @@ async function stopSimulation(): Promise<ToolOutcome> {
 
 function readSerial(args: Record<string, unknown>): ToolOutcome {
   const requested = Number(args.max_chars);
-  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), SERIAL_CAP) : 2000;
+  const limit =
+    Number.isFinite(requested) && requested > 0
+      ? Math.min(Math.floor(requested), SERIAL_CAP)
+      : 2000;
   const text = useSimulatorStore.getState().serialOutput;
   return ok({ serial: text.slice(-limit), truncated: text.length > limit });
 }
@@ -434,7 +500,8 @@ const SERIAL_WRITE_CAP = 2000;
 function writeSerial(args: Record<string, unknown>): ToolOutcome {
   const text = String(args.text ?? '');
   if (!text) return fail('text is required.');
-  if (text.length > SERIAL_WRITE_CAP) return fail(`text is longer than ${SERIAL_WRITE_CAP} characters.`);
+  if (text.length > SERIAL_WRITE_CAP)
+    return fail(`text is longer than ${SERIAL_WRITE_CAP} characters.`);
   const s = useSimulatorStore.getState();
   if (!s.running) return fail('The simulation is not running. Start it before writing to serial.');
   const payload = args.newline === false ? text : text.endsWith('\n') ? text : `${text}\n`;
@@ -454,7 +521,11 @@ async function readComponentSkill(): Promise<ToolOutcome> {
     const content = await assistantSkill();
     return ok({ loaded: true, chars: content.length, content });
   } catch (err) {
-    return fail(err instanceof Error ? `Could not load the component reference: ${err.message}` : 'Could not load the component reference.');
+    return fail(
+      err instanceof Error
+        ? `Could not load the component reference: ${err.message}`
+        : 'Could not load the component reference.',
+    );
   }
 }
 
@@ -508,6 +579,8 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return await addWire(args);
       case 'remove_wire':
         return removeWire(args);
+      case 'audit_wiring':
+        return await auditCircuitWiring();
       case 'compile':
         return await compile();
       case 'start_simulation':

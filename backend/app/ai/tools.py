@@ -147,6 +147,12 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         {"wire_id": _STR},
         ["wire_id"],
     ),
+    _fn(
+        "audit_wiring",
+        "Inspect the live circuit after placing or wiring parts. Returns every part's wired and unwired pins and highlights parts with no wires at all. Call this before claiming a circuit is finished; connect all pins required by the design, but do not wire unused GPIOs, NC pins, or deliberately spare pins just to silence the audit.",
+        {},
+        [],
+    ),
 ]
 
 _SIM_TOOLS: list[dict[str, Any]] = [
