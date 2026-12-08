@@ -80,3 +80,18 @@ They do not make a fractional-core host run a QEMU worker at real time. One
 worker wants one core; at 0.2 vCPU a session runs at roughly a fifth of real
 speed no matter how it is configured. The guards exist so that slowness stays
 *predictable and bounded* instead of taking the whole service down.
+## Firmware cache (no env var needed, on by default)
+
+`VELXIO_FW_CACHE_MB` (default 64, `0` disables) sizes a cache of successful
+builds keyed on the source files, board FQBN, board options, library scope,
+owner, the hardware flag, the arduino-cli version and a per-instance generation
+that bumps whenever a core is installed.
+
+A repeat of the same sketch therefore skips arduino-cli entirely — which matters
+more than any thread cap, because it removes the compile instead of slowing it
+down. On a teaching site where most builds are small edits of the same few
+sketches, hit rates are high; a single change to any input misses correctly.
+
+Only successful builds are stored, entries are written atomically, and a torn
+write is treated as a miss rather than served, so a cache fault cannot boot the
+wrong firmware. The cache lives under `$DATA_DIR/fw-cache`.

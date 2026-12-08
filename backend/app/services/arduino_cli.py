@@ -147,6 +147,138 @@ def humanize_cli_error(raw: str | None, *, action: str = "run arduino-cli") -> s
     return f"Could not {action}: {first[:300]}"
 
 
+# ── compiled-firmware cache ───────────────────────────────────────────────────
+# A compile is the burst half of the ESP32 cost: a minute or more of a core for
+# bytes that are identical whenever the source, board and options are. On a small
+# host that burst is what makes everyone else wait, and most builds on a teaching
+# site are repeats of the same handful of sketches.
+#
+# Keyed on everything that changes the emitted bytes, so a hit is safe to serve:
+# source files (name + content), fqbn, board options, library scope, owner, the
+# hardware flag, and the arduino-cli version (a core update invalidates). Only
+# successful builds are stored. Trimmed by total size so it cannot fill the disk.
+#
+# VELXIO_FW_CACHE_MB=0 disables it and restores the old behaviour exactly.
+
+FW_CACHE_MB_ENV = 'VELXIO_FW_CACHE_MB'
+_FW_CACHE_DEFAULT_MB = 64
+
+
+def _fw_cache_limit_mb() -> float:
+    try:
+        return float(os.environ.get(FW_CACHE_MB_ENV, '').strip() or _FW_CACHE_DEFAULT_MB)
+    except ValueError:
+        return _FW_CACHE_DEFAULT_MB
+
+
+def _fw_cache_dir() -> Path | None:
+    """Persistent directory for cached firmware, or None when disabled."""
+    if _fw_cache_limit_mb() <= 0:
+        return None
+    root = os.environ.get('DATA_DIR', '').strip()
+    base = Path(root) if root else Path.home() / '.velxio'
+    d = base / 'fw-cache'
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+
+def _fw_cache_key(files: list[dict], board_fqbn: str, board_options: dict | None,
+                  allowed_libraries: set[str] | None, owner_id: str | None,
+                  for_hardware: bool, cli_version: str, generation: int = 0) -> str:
+    h = hashlib.sha256()
+    h.update(f'ver:{cli_version}\n'.encode())
+    # A new generation never collides with an older toolchain's builds.
+    h.update(f'gen:{generation}\n'.encode())
+    h.update(f'board:{board_fqbn}\n'.encode())
+    try:
+        opts = json.dumps(board_options or {}, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        opts = repr(sorted((board_options or {}).items()))
+    h.update(f'opts:{opts}\n'.encode())
+    libs = ','.join(sorted(allowed_libraries)) if allowed_libraries else '*'
+    h.update(f'libs:{libs}\n'.encode())
+    h.update(f'owner:{owner_id or ""}\n'.encode())
+    h.update(f'hw:{int(bool(for_hardware))}\n'.encode())
+    for f in sorted(files, key=lambda e: str(e.get('name'))):
+        body = f.get('content') or ''
+        h.update(f'file:{f.get("name")}:{len(body)}\n'.encode())
+        h.update(body.encode('utf-8', 'surrogatepass'))
+        h.update(b'\n')
+    return h.hexdigest()[:40]
+
+
+def _fw_cache_get(cache_dir: Path | None, key: str) -> dict | None:
+    """Stored result payload with binary_content re-attached, or None on miss."""
+    if cache_dir is None or not key:
+        return None
+    meta, blob = cache_dir / f'{key}.json', cache_dir / f'{key}.bin'
+    if not (meta.is_file() and blob.is_file()):
+        return None
+    try:
+        payload = json.loads(meta.read_text(encoding='utf-8'))
+        payload['binary_content'] = base64.b64encode(blob.read_bytes()).decode('ascii')
+        payload['cached'] = True
+        return payload
+    except (OSError, ValueError, TypeError):
+        # A torn write must never boot the wrong image: treat it as a miss.
+        for p in (meta, blob):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        return None
+
+
+def _fw_cache_put(cache_dir: Path | None, key: str, payload: dict) -> None:
+    """Store the JSON-safe part plus the binary, atomically, then trim."""
+    if cache_dir is None or not key or not payload.get('binary_content'):
+        return
+    try:
+        raw = base64.b64decode(payload['binary_content'], validate=True)
+    except Exception:
+        return
+    meta = {k: v for k, v in payload.items() if k != 'binary_content'}
+    tmp_b, tmp_m = cache_dir / f'{key}.bin.tmp', cache_dir / f'{key}.json.tmp'
+    try:
+        tmp_b.write_bytes(raw)
+        tmp_m.write_text(json.dumps(meta), encoding='utf-8')
+        os.replace(tmp_b, cache_dir / f'{key}.bin')
+        os.replace(tmp_m, cache_dir / f'{key}.json')
+    except OSError:
+        for p in (tmp_b, tmp_m):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        return
+    _fw_cache_trim(cache_dir)
+
+
+def _fw_cache_trim(cache_dir: Path) -> None:
+    """Drop oldest entries until the cache fits its size budget."""
+    budget = int(_fw_cache_limit_mb() * 1024 * 1024)
+    try:
+        entries = [(p.stat().st_mtime_ns, p) for p in cache_dir.glob('*.bin') if p.is_file()]
+    except OSError:
+        return
+    total = sum(p.stat().st_size for _, p in entries)
+    for _, p in sorted(entries):          # oldest first
+        if total <= budget:
+            break
+        try:
+            size = p.stat().st_size
+            p.unlink()
+            side = p.with_suffix('.json')
+            if side.is_file():
+                side.unlink()
+            total -= size
+        except OSError:
+            continue
+
+
 def _discard_sketch_build_cache(sketch_dir: Path) -> None:
     """Remove the per-sketch build cache arduino-cli left for this compile.
 
@@ -430,6 +562,11 @@ class ArduinoCLIService:
         # Cached `core list` output; see _is_core_installed. Invalidated
         # wherever a core is installed so a fresh install is seen immediately.
         self._installed_cores: str | None = None
+        # Bumped whenever this instance's toolchain changes under it. Mixed into
+        # every firmware cache key, so a service object that installs a new core
+        # stops reading builds made by the old one — and a caller that wants no
+        # cache reuse (a test, a fresh process) simply makes a new instance.
+        self._fw_cache_gen = 0
         self._ensure_board_urls()
         # Runs at import time: the module-level instance is built before
         # uvicorn binds its port. arduino:avr is a ~100 MB download on a fresh
@@ -600,6 +737,9 @@ class ArduinoCLIService:
         print(f"[arduino-cli] Auto-installing core {install_spec} for board {fqbn}...")
 
         self._installed_cores = None  # a core is about to appear
+        # Builds made before this install came from a different toolchain,
+        # so their bytes are no longer what this source compiles to.
+        self._fw_cache_gen += 1
 
         def _install():
             return subprocess.run(
@@ -785,6 +925,35 @@ class ArduinoCLIService:
         print(f"\n=== Starting compilation ===")
         print(f"Board: {board_fqbn}")
         print(f"Files: {[f['name'] for f in files]}")
+
+        # Serve an identical previous build instead of paying for the compiler
+        # again. The key covers every input that changes the emitted bytes, and
+        # only successful builds are ever stored (see _fw_cache_key / _store).
+        cache_dir = _fw_cache_dir()
+        cache_key = ''
+        if cache_dir is not None:
+            try:
+                cache_key = _fw_cache_key(
+                    files, board_fqbn, board_options, allowed_libraries,
+                    owner_id, for_hardware, self._installed_cores or '',
+                    self._fw_cache_gen,
+                )
+                hit = _fw_cache_get(cache_dir, cache_key)
+                if hit is not None:
+                    print(f"[cache] firmware hit {cache_key[:12]} — skipped compile")
+                    return hit
+            except Exception as exc:  # a broken cache must never fail a build
+                print(f"[cache] lookup failed: {exc!r}")
+                cache_key = ''
+
+        def _memo(out: dict) -> dict:
+            """Store a successful build before returning it."""
+            if cache_dir is not None and cache_key and out.get('success'):
+                try:
+                    _fw_cache_put(cache_dir, cache_key, out)
+                except Exception as exc:
+                    print(f"[cache] store failed: {exc!r}")
+            return out
 
         # Create temporary directory for sketch
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -991,7 +1160,7 @@ class ArduinoCLIService:
                             print(f"[RP2040] Binary file: {target_file.name}, size: {len(raw_bytes)} bytes"
                                   f"{' (+ uf2)' if uf2_b64 else ''}")
                             print("=== RP2040 Compilation successful ===\n")
-                            return {
+                            return _memo({
                                 "success": True,
                                 "hex_content": None,
                                 "binary_content": binary_b64,
@@ -999,7 +1168,7 @@ class ArduinoCLIService:
                                 "uf2_content": uf2_b64,
                                 "stdout": result.stdout,
                                 "stderr": result.stderr
-                            }
+                            })
                         else:
                             print(f"[RP2040] Binary file not found. Files: {list(build_dir.iterdir())}")
                             print("=== RP2040 Compilation failed: binary not found ===\n")
@@ -1065,14 +1234,14 @@ class ArduinoCLIService:
                             binary_b64 = base64.b64encode(raw_bytes).decode('ascii')
                             print(f"[ESP32] Binary file: {target_file.name}, size: {len(raw_bytes)} bytes")
                             print("=== ESP32 Compilation successful ===\n")
-                            return {
+                            return _memo({
                                 "success": True,
                                 "hex_content": None,
                                 "binary_content": binary_b64,
                                 "binary_type": "bin",
                                 "stdout": result.stdout,
                                 "stderr": result.stderr
-                            }
+                            })
                         else:
                             print(f"[ESP32] Binary file not found. Files: {list(build_dir.iterdir())}")
                             print("=== ESP32 Compilation failed: binary not found ===\n")
@@ -1092,14 +1261,14 @@ class ArduinoCLIService:
                             binary_b64 = base64.b64encode(raw_bytes).decode('ascii')
                             print(f"[STM32] Binary file: {target_file.name}, size: {len(raw_bytes)} bytes")
                             print("=== STM32 Compilation successful ===\n")
-                            return {
+                            return _memo({
                                 "success": True,
                                 "hex_content": None,
                                 "binary_content": binary_b64,
                                 "binary_type": "elf" if target_file == elf_file else "bin",
                                 "stdout": result.stdout,
                                 "stderr": result.stderr,
-                            }
+                            })
                         else:
                             print(f"[STM32] ELF/bin not found. Files: {list(build_dir.iterdir())}")
                             return {
@@ -1118,13 +1287,13 @@ class ArduinoCLIService:
                             hex_content = hex_file.read_text()
                             print(f"Hex file size: {len(hex_content)} bytes")
                             print("=== AVR Compilation successful ===\n")
-                            return {
+                            return _memo({
                                 "success": True,
                                 "hex_content": hex_content,
                                 "binary_content": None,
                                 "stdout": result.stdout,
                                 "stderr": result.stderr
-                            }
+                            })
                         else:
                             print(f"Files in build dir: {list(build_dir.iterdir())}")
                             print("=== Compilation failed: hex file not found ===\n")
