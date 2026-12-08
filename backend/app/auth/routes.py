@@ -17,7 +17,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
@@ -31,6 +31,8 @@ router = APIRouter()
 _auth_limiter = SlidingWindowLimiter()
 _AUTH_LIMIT = 12
 _AUTH_WINDOW_S = 60.0
+_SIGNUP_CLAIM_COOKIE = "powerx.account.claimed"
+_SIGNUP_CLAIM_MAX_AGE = 60 * 60 * 24 * 365 * 5
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -161,8 +163,10 @@ async def auth_status() -> dict[str, Any]:
 
 
 @router.post("/signup", dependencies=[Depends(require_auth_enabled)])
-async def sign_up(body: SignUpBody, request: Request) -> dict[str, Any]:
+async def sign_up(body: SignUpBody, request: Request, response: Response) -> dict[str, Any]:
     _rate_limit(request, "signup")
+    if request.cookies.get(_SIGNUP_CLAIM_COOKIE):
+        raise HTTPException(status_code=409, detail="This browser already has an account. Sign in instead.")
     # The admin address is public in the client bundle. If sign-up could claim
     # it, the first visitor to try would own the admin panel.
     if store.is_admin_email(body.email):
@@ -176,11 +180,12 @@ async def sign_up(body: SignUpBody, request: Request) -> dict[str, Any]:
     # Every new account starts on the recovery screen: shown once, must be typed
     # back before anything else is reachable.
     code = await store.pending_recovery_code(user["id"])
+    _mark_browser_claimed(request, response)
     return {"token": crypto.sign_token(user["id"], user["email"], user["role"]), "user": user, "recoveryCode": code}
 
 
 @router.post("/signin", dependencies=[Depends(require_auth_enabled)])
-async def sign_in(body: SignInBody, request: Request) -> dict[str, Any]:
+async def sign_in(body: SignInBody, request: Request, response: Response) -> dict[str, Any]:
     _rate_limit(request, "signin")
     invalid = HTTPException(status_code=401, detail="Incorrect email or password")
     row = await store.find_by_email(body.email)
@@ -194,7 +199,21 @@ async def sign_in(body: SignInBody, request: Request) -> dict[str, Any]:
     row["last_seen"] = datetime.now(timezone.utc)
     user = store.public_user(row)
     code = await store.pending_recovery_code(row["id"])
+    _mark_browser_claimed(request, response)
     return {"token": crypto.sign_token(user["id"], user["email"], user["role"]), "user": user, "recoveryCode": code}
+
+
+def _mark_browser_claimed(request: Request, response: Response) -> None:
+    """Remember an account-bearing browser without storing identifying data."""
+    response.set_cookie(
+        _SIGNUP_CLAIM_COOKIE,
+        "1",
+        max_age=_SIGNUP_CLAIM_MAX_AGE,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/",
+    )
 
 
 @router.get("/me", dependencies=[Depends(require_auth_enabled)])
@@ -221,7 +240,7 @@ async def confirm_recovery(
 
 
 @router.post("/recover", dependencies=[Depends(require_auth_enabled)])
-async def recover(body: RecoverBody, request: Request) -> dict[str, Any]:
+async def recover(body: RecoverBody, request: Request, response: Response) -> dict[str, Any]:
     """Lost password, code in hand: set a new password and sign in.
 
     The code is spent here — a fresh one is issued and the account returns to
@@ -245,6 +264,7 @@ async def recover(body: RecoverBody, request: Request) -> dict[str, Any]:
     fresh = await store.seal_new_recovery_code(row["id"])
     await store.touch_last_seen(row["id"])
     user = store.public_user(await store.find_by_id(row["id"]))
+    _mark_browser_claimed(request, response)
     return {"token": crypto.sign_token(user["id"], user["email"], user["role"]), "user": user, "recoveryCode": fresh}
 
 

@@ -63,7 +63,11 @@ async function call<T>(path: string, init: RequestInit = {}, auth = false): Prom
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(`${getApiBase()}/auth${path}`, { ...init, headers });
+  const res = await fetch(`${getApiBase()}/auth${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {

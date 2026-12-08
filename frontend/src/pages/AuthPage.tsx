@@ -24,6 +24,7 @@ export function AuthPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [recoveryCopied, setRecoveryCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [codeEntry, setCodeEntry] = useState('');
   const [enabled, setEnabled] = useState(true);
@@ -47,6 +48,7 @@ export function AuthPage() {
         if (r.user) setUser(r.user);
         if (r.recoveryCode) {
           setRecoveryCode(r.recoveryCode);
+          setRecoveryCopied(false);
           setConfirming(true);
         }
       })
@@ -62,6 +64,7 @@ export function AuthPage() {
       setNewPassword('');
       if (result.recoveryCode) {
         setRecoveryCode(result.recoveryCode);
+        setRecoveryCopied(false);
         setConfirming(true);
       } else {
         navigate(target, { replace: true });
@@ -113,6 +116,7 @@ export function AuthPage() {
       await authApi.confirmRecovery(codeEntry);
       setConfirming(false);
       setRecoveryCode(null);
+      setRecoveryCopied(false);
       setCodeEntry('');
       navigate(target, { replace: true });
     });
@@ -122,6 +126,7 @@ export function AuthPage() {
     if (!recoveryCode) return;
     try {
       await navigator.clipboard.writeText(recoveryCode);
+      setRecoveryCopied(true);
       setNotice('Recovery code copied.');
     } catch {
       setNotice('Select the code and copy it manually.');
@@ -134,15 +139,27 @@ export function AuthPage() {
         <form className="auth-card" onSubmit={doConfirm}>
           <h1>Save your recovery code</h1>
           <p className="auth-muted">
-            This is the only way back in if you forget your password. It is shown once. Copy it somewhere safe, then
-            type it below to confirm you have it.
+            This is the only way back in if you forget your password. It is shown once. Copy it
+            somewhere safe, then type it below to confirm you have it.
           </p>
           <div className="auth-code" onClick={copy} title="Click to copy">
             {recoveryCode}
           </div>
           <button type="button" className="auth-btn" onClick={copy}>
-            Copy code
+            {recoveryCopied ? 'Code copied' : 'Copy code'}
           </button>
+          {!recoveryCopied && (
+            <button
+              type="button"
+              className="auth-link"
+              onClick={() => {
+                setRecoveryCopied(true);
+                setNotice('Code marked as copied.');
+              }}
+            >
+              I copied it manually
+            </button>
+          )}
           <label className="auth-field">
             <span>Type the code back</span>
             <input
@@ -156,7 +173,11 @@ export function AuthPage() {
           </label>
           {error && <p className="auth-error">{error}</p>}
           {notice && <p className="auth-ok">{notice}</p>}
-          <button type="submit" className="auth-btn auth-btn--primary" disabled={busy || !codeEntry.trim()}>
+          <button
+            type="submit"
+            className="auth-btn auth-btn--primary"
+            disabled={busy || !recoveryCopied || !codeEntry.trim()}
+          >
             {busy ? 'Checking…' : 'Confirm and continue'}
           </button>
         </form>
@@ -173,7 +194,11 @@ export function AuthPage() {
             {user.name} · {user.email}
             {user.role === 'admin' ? ' · admin' : ''}
           </p>
-          <button type="button" className="auth-btn auth-btn--primary" onClick={() => navigate(target, { replace: true })}>
+          <button
+            type="button"
+            className="auth-btn auth-btn--primary"
+            onClick={() => navigate(target, { replace: true })}
+          >
             Open the editor
           </button>
           {user.role === 'admin' && (
@@ -204,8 +229,17 @@ export function AuthPage() {
       <Link to="/" className="auth-brand">
         <span className="auth-brand__mark">⚡</span> Minis Electronics Compiler
       </Link>
-      <form className="auth-card" onSubmit={tab === 'signin' ? doSignIn : tab === 'signup' ? doSignUp : doRecover}>
-        <h1>{tab === 'signin' ? 'Sign in' : tab === 'signup' ? 'Create an account' : 'Recover your account'}</h1>
+      <form
+        className="auth-card"
+        onSubmit={tab === 'signin' ? doSignIn : tab === 'signup' ? doSignUp : doRecover}
+      >
+        <h1>
+          {tab === 'signin'
+            ? 'Sign in'
+            : tab === 'signup'
+              ? 'Create an account'
+              : 'Recover your account'}
+        </h1>
         <p className="auth-muted">
           {tab === 'signup'
             ? 'One account for the simulator. Your circuits still stay on your device.'
@@ -215,25 +249,47 @@ export function AuthPage() {
         </p>
         <div className="auth-tabs">
           {(['signin', 'signup', 'recover'] as Tab[]).map((t) => (
-            <button key={t} type="button" className={tab === t ? 'is-on' : ''} onClick={() => { setTab(t); setError(''); }}>
+            <button
+              key={t}
+              type="button"
+              className={tab === t ? 'is-on' : ''}
+              onClick={() => {
+                setTab(t);
+                setError('');
+              }}
+            >
               {t === 'signin' ? 'Sign in' : t === 'signup' ? 'Sign up' : 'Recovery'}
             </button>
           ))}
         </div>
 
         {!enabled && (
-          <p className="auth-error">Accounts are not configured on this server. Ask the operator to set AUTH_DATABASE_URL.</p>
+          <p className="auth-error">
+            Accounts are not configured on this server. Ask the operator to set AUTH_DATABASE_URL.
+          </p>
         )}
 
         {tab === 'signup' && (
           <>
             <label className="auth-field">
               <span>Full name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} minLength={2} maxLength={80} required />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                minLength={2}
+                maxLength={80}
+                required
+              />
             </label>
             <label className="auth-field">
               <span>Phone</span>
-              <input value={phone} onChange={(e) => setPhone(e.target.value)} minLength={7} maxLength={20} required />
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                minLength={7}
+                maxLength={20}
+                required
+              />
             </label>
           </>
         )}
@@ -241,22 +297,45 @@ export function AuthPage() {
         {tab !== 'recover' && (
           <label className="auth-field">
             <span>Email</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={200} required />
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              maxLength={200}
+              required
+            />
           </label>
         )}
         {tab === 'recover' && (
           <>
             <label className="auth-field">
               <span>Email</span>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
             </label>
             <label className="auth-field">
               <span>Recovery code</span>
-              <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={64} required />
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                maxLength={64}
+                required
+              />
             </label>
             <label className="auth-field">
               <span>New password</span>
-              <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={8} maxLength={200} required />
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={8}
+                maxLength={200}
+                required
+              />
             </label>
           </>
         )}
@@ -280,7 +359,13 @@ export function AuthPage() {
         {notice && <p className="auth-ok">{notice}</p>}
 
         <button type="submit" className="auth-btn auth-btn--primary" disabled={busy || !enabled}>
-          {busy ? 'Please wait…' : tab === 'signin' ? 'Sign in' : tab === 'signup' ? 'Create account' : 'Reset password'}
+          {busy
+            ? 'Please wait…'
+            : tab === 'signin'
+              ? 'Sign in'
+              : tab === 'signup'
+                ? 'Create account'
+                : 'Reset password'}
         </button>
 
         {tab === 'signin' && (
