@@ -39,9 +39,11 @@ beforeEach(() => {
     ],
     activeBoardId: 'arduino-uno',
   } as never);
-  useEditorStore.getState().createFileGroup('group-arduino-uno', [
-    { name: 'sketch.ino', content: 'void setup(){}\nvoid loop(){}\n' },
-  ]);
+  useEditorStore
+    .getState()
+    .createFileGroup('group-arduino-uno', [
+      { name: 'sketch.ino', content: 'void setup(){}\nvoid loop(){}\n' },
+    ]);
 });
 
 describe('the .vlx export command', () => {
@@ -79,6 +81,8 @@ describe('the .vlx export command', () => {
   });
 
   it('the open dialog still accepts what the export writes', () => {
-    expect(PROJECT_FILE_ACCEPT).toContain('.vlx');
+    expect(PROJECT_FILE_ACCEPT).toBe('.vlx,.zip');
+    expect(PROJECT_FILE_ACCEPT).not.toContain('application/json');
+    expect(PROJECT_FILE_ACCEPT).not.toContain('application/zip');
   });
 });

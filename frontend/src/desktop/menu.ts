@@ -105,9 +105,8 @@ function navigateTo(route: string): void {
   // of switching back to English. Mirrors how LanguageSwitcher does it.
   const cur = window.location.pathname;
   const localeMatch = cur.match(/^\/([a-z]{2}(?:-[a-z]{2})?)\b/);
-  const prefix = localeMatch && LOCALES.includes(localeMatch[1] as Locale)
-    ? `/${localeMatch[1]}`
-    : '';
+  const prefix =
+    localeMatch && LOCALES.includes(localeMatch[1] as Locale) ? `/${localeMatch[1]}` : '';
   const normalised = route.startsWith('/') ? route : `/${route}`;
   const next = `${prefix}${normalised}`;
   if (next === cur) return;
@@ -127,9 +126,7 @@ function setLocale(locale: string): void {
   }
   const target = locale as Locale;
   const next =
-    switchLocale(window.location.pathname, target) +
-    window.location.search +
-    window.location.hash;
+    switchLocale(window.location.pathname, target) + window.location.search + window.location.hash;
   if (next === window.location.pathname + window.location.search + window.location.hash) {
     return;
   }
@@ -143,7 +140,9 @@ function setLocale(locale: string): void {
 function pickAndImportVlx(): void {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = '.vlx,application/json';
+  // Extension-only is intentional: iOS Files hides downloaded .vlx files
+  // when application/json is also present because their MIME is often unknown.
+  input.accept = '.vlx';
   input.style.display = 'none';
   document.body.appendChild(input);
   input.addEventListener('change', async () => {
@@ -186,9 +185,7 @@ function newProject(): void {
     project.currentProject !== null;
 
   if (hasWork) {
-    const ok = window.confirm(
-      'Start a new project? Any unsaved changes will be lost.',
-    );
+    const ok = window.confirm('Start a new project? Any unsaved changes will be lost.');
     if (!ok) return;
   }
 
@@ -239,9 +236,8 @@ function newProject(): void {
   // the plain editor route.
   const cur = window.location.pathname;
   const localeMatch = cur.match(/^\/([a-z]{2}(?:-[a-z]{2})?)\b/);
-  const prefix = localeMatch && LOCALES.includes(localeMatch[1] as Locale)
-    ? `/${localeMatch[1]}`
-    : '';
+  const prefix =
+    localeMatch && LOCALES.includes(localeMatch[1] as Locale) ? `/${localeMatch[1]}` : '';
   const editorPath = `${prefix}/editor`;
   if (cur !== editorPath) {
     window.history.replaceState(null, '', editorPath);

@@ -73,5 +73,13 @@ export async function importProjectFile(file: File): Promise<ProjectImportResult
   );
 }
 
-/** File-input `accept` attribute that pairs with importProjectFile. */
-export const PROJECT_FILE_ACCEPT = '.vlx,.zip,application/json,application/zip';
+/**
+ * File-input `accept` attribute that pairs with importProjectFile.
+ *
+ * Keep this extension-only. iOS Files applies MIME filters strictly and many
+ * downloaded `.vlx` files are reported as `application/octet-stream` (or have
+ * no registered MIME type), so adding `application/json`/`application/zip`
+ * makes a valid `.vlx` document disappear from the picker entirely.
+ * importProjectFile still validates the filename and contents after selection.
+ */
+export const PROJECT_FILE_ACCEPT = '.vlx,.zip';
