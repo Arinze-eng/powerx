@@ -45,6 +45,8 @@
       "exportBom": "Export Bill of Materials (CSV — Pro)",
       "exportScreenshot": "Export schematic as image (PNG — Pro)",
       "importLabel": "Import editable circuit (.vlx / .zip)",
+      "importVlxShortLabel": "Import .vlx",
+      "importVlxTitle": "Open an editable circuit from a .vlx or .zip file",
       "exportVlxLabel": "Export full editable circuit (.vlx)",
       "exportVlxShortLabel": "Export .vlx",
       "exportVlxTitle": "Download the full editable circuit as a .vlx file",
