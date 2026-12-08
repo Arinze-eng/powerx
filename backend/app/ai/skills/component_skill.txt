@@ -1,14 +1,16 @@
 POWERX COMPONENT SKILL
 
 Read this once per chat, before any other assistant tool. It is the reference for
-add_board, add_component, set_property, add_wire, audit_wiring, compile, the simulator and serial.
+add_board, add_component, set_property, add_wire, audit_wiring, describe_part, electrical_check,
+set_spec, compile, the simulator and serial.
 Pin names are exact and case-sensitive. Use the names listed here.
 
 HOW A BUILD GOES
 1. list_boards: see the supported board kinds (the ids below) and what is already placed.
 2. add_board {type, x, y}: place a board. It becomes the active board. The returned id
    is the board's component id for every wire and board tool.
-3. list_parts {query}: find a part's id when unsure. add_component {type, x, y,
+3. list_parts {query}: find a part's id when unsure. describe_part {type} before placing it:
+   it lists the property keys, defaults, options and ranges. add_component {type, x, y,
    properties?} places it. The returned id is the part's component id.
 4. set_property {component_id, key, value}: change one property after placing.
    Boolean values are true/false, numbers are numbers, select values must be one of
@@ -23,6 +25,21 @@ HOW A BUILD GOES
    depends on the board's language (see SKETCH FILES).
 8. compile: returns success and errors. Fix every error before starting.
 9. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
+10. set_spec {targets}: when the user states what the circuit must do, record it as
+    measurable targets. Voltage: {component_id, pin, quantity:"voltage", min, max} is the
+    volts from that pin to ground. Current and power: {component_id, quantity:"current" or
+    "power", min, max} on a resistor only. Give min, max or both.
+11. electrical_check: solves the live circuit at worst case. It reports errors, warnings,
+    each wired pin's volts, each resistor's current and power, and the spec misses. Run it
+    after the values and wiring are set, and again after every fix.
+    - ERROR: fix it. A short, a reversed LED, a missing connection, a bad value.
+    - WARNING: fix it unless it is intended, and say so if it is.
+    - SPEC MISS: change a value or the wiring, then check again.
+    - A resistor over its power rating is a warning. Set its "power" property (e.g. "1/2 W"
+      or 0.5) to a rating that covers the dissipation, or change the value.
+    - Do not stop while an ERROR or a SPEC MISS remains. Explain any warning you keep.
+12. If the user says to keep the design as is, do not call any tool that changes parts,
+    values or wires. Report the readings and say what you would change.
 
 COORDINATES
 - Canvas pixels, origin top-left, y grows downward. Boards are large (see sizes in the

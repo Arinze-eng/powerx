@@ -35,6 +35,17 @@ import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { newlyUnwiredPartIds } from './assistantWiring';
 import {
+  MAX_FIX_ROUNDS,
+  designFeedback,
+  getSpec,
+  isMutatingTool,
+  lockIntentFromText,
+  resetDesignLoop,
+  setDesignLocked,
+  summarizeIssues,
+} from './designLoop';
+import { runElectricalCheck } from './electricalCheck';
+import {
   IMAGE_BUDGET_CHARS,
   MAX_IMAGES_PER_REQUEST,
   contentChars,
@@ -283,6 +294,24 @@ export function AssistantPanel() {
         useSimulatorStore.getState().components.map((part) => part.id),
       );
       let unwiredCorrectionRounds = 0;
+      // Design loop: a successful hardware change this turn, the feedback rounds
+      // used so far, and whether the last feedback round was answered with no change.
+      let changed = false;
+      let fixRounds = 0;
+      let awaitingChange = false;
+      if (turnMode === 'act') {
+        const intent = lockIntentFromText(text);
+        if (intent === 'lock') {
+          setDesignLocked(true);
+          push({
+            kind: 'notice',
+            text: 'Design locked. Parts, values and wires will not change until you ask to unlock.',
+          });
+        } else if (intent === 'unlock') {
+          setDesignLocked(false);
+          push({ kind: 'notice', text: 'Design unlocked.' });
+        }
+      }
       const content: ChatMessage['content'] = images.length
         ? ([
             ...(text ? [{ type: 'text' as const, text }] : []),
@@ -347,6 +376,49 @@ export function AssistantPanel() {
             }
           }
 
+          if (!calls.length && turnMode === 'act' && (changed || getSpec().length > 0)) {
+            const report = await runElectricalCheck();
+            const wasChanged = changed;
+            changed = false;
+            const feedback = designFeedback(report, fixRounds, MAX_FIX_ROUNDS);
+            if (!feedback) {
+              if (report.solved && wasChanged) {
+                push({ kind: 'notice', text: 'Electrical check passed: no errors or warnings.' });
+              }
+            } else {
+              const issues = summarizeIssues(report);
+              if (report.design_locked) {
+                push({
+                  kind: 'notice',
+                  text: `Electrical check found ${issues.length} issue(s), but the design is locked, so nothing was changed: ${issues.join(' | ')}`,
+                });
+              } else if (awaitingChange && !wasChanged) {
+                push({
+                  kind: 'notice',
+                  text: `Stopped: no change after the electrical check. Open issues: ${issues.join(' | ')}`,
+                });
+              } else if (fixRounds >= MAX_FIX_ROUNDS) {
+                push({
+                  kind: 'notice',
+                  text: `Still open after ${MAX_FIX_ROUNDS} fix rounds: ${issues.join(' | ')}`,
+                });
+              } else {
+                if (text.trim() || msg.reasoning?.trim()) {
+                  push({ kind: 'assistant', text, reasoning: msg.reasoning ?? '' });
+                }
+                history.current.push({ role: 'assistant', content: msg.content ?? null });
+                history.current.push({ role: 'user', content: feedback });
+                fixRounds++;
+                awaitingChange = true;
+                push({
+                  kind: 'notice',
+                  text: `Electrical check: ${issues.length} open issue(s). Asking the assistant to fix them (round ${fixRounds} of ${MAX_FIX_ROUNDS}).`,
+                });
+                continue;
+              }
+            }
+          }
+
           history.current.push({
             role: 'assistant',
             content: msg.content ?? null,
@@ -359,6 +431,7 @@ export function AssistantPanel() {
           for (const call of calls) {
             if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
             const outcome = await executeAssistantTool(call.function.name, call.function.arguments);
+            if (outcome.ok && isMutatingTool(call.function.name)) changed = true;
             history.current.push({
               role: 'tool',
               tool_call_id: call.id,
@@ -421,6 +494,7 @@ export function AssistantPanel() {
   const clearChat = useCallback(() => {
     abortRef.current?.abort();
     history.current = [];
+    resetDesignLoop();
     setItems([]);
     setApplied({});
     setPending([]);

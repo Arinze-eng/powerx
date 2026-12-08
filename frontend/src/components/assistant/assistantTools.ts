@@ -22,6 +22,15 @@ import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 import { assistantSkill } from '../../lib/aiApi';
 import { auditWiring as buildWiringAudit } from './assistantWiring';
+import {
+  LOCKED_MESSAGE,
+  isDesignLocked,
+  isMutatingTool,
+  parseSpec,
+  setSpecTargets,
+  getSpec,
+} from './designLoop';
+import { runElectricalCheck } from './electricalCheck';
 
 /** Canvas offset of a part's pins from its stored x/y (matches the canvas). */
 const PART_PIN_OFFSET = 6;
@@ -310,7 +319,11 @@ function setPartProperty(args: Record<string, unknown>): ToolOutcome {
   if (!part) return fail(`No part with id "${componentId}".`);
   if (!key) return fail('key is required.');
   const prev = part.properties?.[key];
-  useSimulatorStore.getState().recordSetProperty(componentId, key, prev, args.value);
+  // Same order as the canvas property panel: apply first, then record for
+  // undo. recordSetProperty does not apply the value itself (applyNow: false).
+  const sim = useSimulatorStore.getState();
+  sim.updateComponent(componentId, { properties: { ...part.properties, [key]: args.value } });
+  sim.recordSetProperty(componentId, key, prev, args.value);
   return ok({ id: componentId, key, value: args.value });
 }
 
@@ -398,6 +411,47 @@ async function auditCircuitWiring(): Promise<ToolOutcome> {
     sim.wires,
   );
   return ok(audit);
+}
+
+// ── design reference, electrical check, spec ────────────────────────────────
+
+/** A part's registry entry: its properties, so the model can set them right. */
+function describePart(args: Record<string, unknown>): ToolOutcome {
+  const type = String(args.type ?? '').trim();
+  if (!type) return fail('type is required.');
+  if (type in BOARD_KIND_LABELS) return fail(`"${type}" is a board. Use list_boards for boards.`);
+  const meta = ComponentRegistry.getInstance().getById(type);
+  if (!meta) return fail(`Unknown part type "${type}". Use list_parts to search.`);
+  const properties = meta.properties.map((p) => ({
+    name: p.name,
+    type: p.type,
+    default: p.defaultValue,
+    ...(p.options ? { options: p.options } : {}),
+    ...(p.min !== undefined ? { min: p.min } : {}),
+    ...(p.max !== undefined ? { max: p.max } : {}),
+    ...(p.description ? { description: p.description } : {}),
+  }));
+  return ok({
+    id: meta.id,
+    name: meta.name,
+    category: meta.category,
+    pins: meta.pinCount,
+    ...(meta.description ? { description: meta.description } : {}),
+    properties,
+    ...(meta.ratings ? { ratings: meta.ratings } : {}),
+  });
+}
+
+async function electricalCheck(): Promise<ToolOutcome> {
+  const report = await runElectricalCheck();
+  return ok({ ...report });
+}
+
+function setSpec(args: Record<string, unknown>): ToolOutcome {
+  const parsed = parseSpec(args.targets ?? []);
+  if (!parsed.ok) return fail(parsed.error);
+  setSpecTargets(parsed.targets);
+  return ok({ targets: parsed.targets.length, spec: getSpec() });
 }
 
 // ── build and simulate ─────────────────────────────────────────────────────
@@ -533,6 +587,9 @@ async function readComponentSkill(): Promise<ToolOutcome> {
 
 /** Run one tool call. Never throws: failures come back as `ok: false`. */
 export async function executeAssistantTool(name: string, rawArgs: string): Promise<ToolOutcome> {
+  // The user asked to keep the design as is: refuse every hardware change.
+  if (isMutatingTool(name) && isDesignLocked()) return fail(LOCKED_MESSAGE);
+
   let args: Record<string, unknown> = {};
   try {
     const parsed: unknown = rawArgs?.trim() ? JSON.parse(rawArgs) : {};
@@ -557,6 +614,12 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return listParts(args);
       case 'list_boards':
         return listBoards(args);
+      case 'describe_part':
+        return describePart(args);
+      case 'electrical_check':
+        return await electricalCheck();
+      case 'set_spec':
+        return setSpec(args);
       case 'add_board':
         return addBoard(args);
       case 'move_board':

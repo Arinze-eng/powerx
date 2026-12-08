@@ -1778,7 +1778,7 @@ function formatResistance(r: number): string {
 }
 
 /** Parse `'10k'`, `'2.2K'`, `'4.7M'`, `'470'` into ohms. */
-function parseResistance(raw: string): number {
+export function parseResistance(raw: string): number {
   const s = raw.trim();
   const m = /^([-+]?[0-9]*\.?[0-9]+)([kKmMgG]?)/.exec(s);
   if (!m) return NaN;

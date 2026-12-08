@@ -73,6 +73,14 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         [],
     ),
     _fn(
+        "describe_part",
+        "Read a part's registry entry before placing it: its pin count, category, and every "
+        "property with its type, default, allowed options and range. Use it to pick the right "
+        "property keys and values (e.g. a resistor's 'value' and 'power' rating) before add_component.",
+        {"type": _STR},
+        ["type"],
+    ),
+    _fn(
         "add_board",
         "Place a supported development board on the canvas. `type` must be a board kind "
         "returned by list_boards. Returns the board instance id; use that id for wires and board tools.",
@@ -146,6 +154,42 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "Delete one wire by id.",
         {"wire_id": _STR},
         ["wire_id"],
+    ),
+    _fn(
+        "electrical_check",
+        "Solve the live circuit at its worst case and report errors, warnings, the voltage on each "
+        "wired pin, each resistor's current and power, and any spec target that is not met. "
+        "Run it after the wiring and values are set, and after every change while fixing. "
+        "Errors and warnings are real faults to fix (or explain if they are intended).",
+        {},
+        [],
+    ),
+    _fn(
+        "set_spec",
+        "Set what the circuit must do, as measurable targets. Replaces the previous spec; pass an "
+        "empty array to clear it. Each target needs a component_id and a quantity: 'voltage' "
+        "(volts from the pin to ground, needs 'pin') or 'current' / 'power' (resistors only). "
+        "Give min, max or both. electrical_check reports the targets that are missed.",
+        {
+            "targets": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "component_id": _STR,
+                        "pin": _STR,
+                        "quantity": {"type": "string", "enum": ["voltage", "current", "power"]},
+                        "min": _NUM,
+                        "max": _NUM,
+                        "label": _STR,
+                    },
+                    "required": ["component_id", "quantity"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["targets"],
     ),
     _fn(
         "audit_wiring",

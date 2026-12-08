@@ -454,7 +454,15 @@ _MODE_INSTRUCTIONS = {
         "read_serial. If compile or startup fails, report the real failure rather than "
         "claiming it works. Use move_board, remove_board and set_active_board to manage "
         "board instances. While a sketch is running, use control_button to press or release "
-        "a pushbutton and read_serial to inspect the firmware response."
+        "a pushbutton and read_serial to inspect the firmware response. "
+        "Circuit design against a spec: when the user states what the circuit must do (a voltage, "
+        "a current, a power limit), call set_spec with measurable targets. Build the circuit, "
+        "then call electrical_check. Fix every ERROR and every spec miss by changing values or "
+        "wiring, and check again until both are clear. Treat each WARNING as a real fault: fix it, "
+        "or say why it is intended. Give every resistor a power rating that covers its dissipation "
+        "(describe_part lists the property). If the user asks to keep the design as is, change no "
+        "parts, values or wires; report the readings and what you would change instead. The user "
+        "sets and clears that lock, not you."
     ),
     "suggest": (
         "Do not call tools. Answer in text. When you propose a complete file, put the "
