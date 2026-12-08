@@ -2791,6 +2791,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           : b,
       ),
     }));
+    get().updateWirePositions(boardId);
   }
 
   /** A simulation is running: the board's own, or the active board's (the
@@ -3944,6 +3945,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         boardPosition: s.activeBoardId === id ? pos : s.boardPosition,
         boards: s.boards.map((b) => (b.id === id ? { ...b, x: pos.x, y: pos.y } : b)),
       }));
+      get().updateWirePositions(id);
     },
 
     setActiveBoardId: (boardId: string) => {
@@ -5844,9 +5846,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           !startComp && startBoard ? boardSize(startBoard.boardKind) : undefined,
           !startComp && startBoard ? normalizeScale(startBoard.scale) : 1,
         );
-        updated.start = startPos
-          ? { ...wire.start, x: startPos.x, y: startPos.y }
-          : { ...wire.start, x: startX, y: startY };
+        // Pin coordinates are a render cache. During restore the custom
+        // element may not be mounted yet, so never replace a saved endpoint
+        // with the component/board corner while waiting for pinInfo.
+        updated.start = startPos ? { ...wire.start, x: startPos.x, y: startPos.y } : wire.start;
 
         // Resolve end — same (6,6) wrapper offset as start above.
         const endComp = state.components.find((c) => c.id === wire.end.componentId);
@@ -5867,9 +5870,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           !endComp && endBoard ? boardSize(endBoard.boardKind) : undefined,
           !endComp && endBoard ? normalizeScale(endBoard.scale) : 1,
         );
-        updated.end = endPos
-          ? { ...wire.end, x: endPos.x, y: endPos.y }
-          : { ...wire.end, x: endX, y: endY };
+        updated.end = endPos ? { ...wire.end, x: endPos.x, y: endPos.y } : wire.end;
         if (startPos && endPos) pinned.add(wire.id);
 
         return updated;

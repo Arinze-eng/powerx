@@ -11,6 +11,7 @@ interface PrintSnapshot {
   bodyClass: string;
   world: {
     transform: string;
+    transformOrigin: string;
     width: string;
     height: string;
   };
@@ -33,6 +34,10 @@ export interface CircuitPrintBounds {
 const PRINT_PADDING = 48;
 const WORLD_WIDTH = 4000;
 const WORLD_HEIGHT = 3000;
+// CSS pixels at 96 DPI. The print stylesheet reserves 12mm margins.
+const A4_LANDSCAPE_WIDTH = 1122;
+const A4_LANDSCAPE_HEIGHT = 794;
+const PRINT_MARGIN_PX = 45;
 
 function finite(value: number): boolean {
   return Number.isFinite(value);
@@ -85,7 +90,7 @@ export function measureCircuitPrintBounds(canvas: HTMLElement): CircuitPrintBoun
     bounds.maxY = Math.max(bounds.maxY, rect.maxY);
   };
 
-  canvas.querySelectorAll<HTMLElement>('[data-component-id], [data-board-id]').forEach((element) => {
+  canvas.querySelectorAll<HTMLElement>('[data-component-id], [data-board-id], [data-board-rotation]').forEach((element) => {
     include(toWorldRect(element.getBoundingClientRect(), worldRect, scale));
   });
 
@@ -124,13 +129,14 @@ export function printFullCircuitDiagram(): boolean {
   const canvas = document.querySelector<HTMLElement>('.canvas-content');
   const world = canvas?.querySelector<HTMLElement>('.canvas-world');
   if (!canvas || !world) return false;
-  if (!canvas.querySelector('[data-component-id], [data-board-id]')) return false;
+  if (!canvas.querySelector('[data-component-id], [data-board-id], [data-board-rotation]')) return false;
 
   const bounds = measureCircuitPrintBounds(canvas);
   const snapshot: PrintSnapshot = {
     bodyClass: document.body.className,
     world: {
       transform: world.style.transform,
+      transformOrigin: world.style.transformOrigin,
       width: world.style.width,
       height: world.style.height,
     },
@@ -146,6 +152,7 @@ export function printFullCircuitDiagram(): boolean {
     if (restored) return;
     restored = true;
     world.style.transform = snapshot.world.transform;
+    world.style.transformOrigin = snapshot.world.transformOrigin;
     world.style.width = snapshot.world.width;
     world.style.height = snapshot.world.height;
     canvas.style.overflow = snapshot.canvas.overflow;
@@ -157,12 +164,20 @@ export function printFullCircuitDiagram(): boolean {
 
   // Move the world origin to the printable bounds and remove editor pan/zoom.
   // Print CSS below makes the canvas itself the only visible page content.
-  world.style.transform = `translate(${-bounds.minX}px, ${-bounds.minY}px) scale(1)`;
+  const printableWidth = A4_LANDSCAPE_WIDTH - PRINT_MARGIN_PX * 2;
+  const printableHeight = A4_LANDSCAPE_HEIGHT - PRINT_MARGIN_PX * 2;
+  const scale = Math.min(1, printableWidth / bounds.width, printableHeight / bounds.height);
+
+  // Move the world origin to the measured bounds and fit the complete circuit
+  // inside one A4 landscape page. The browser's print preview can still apply
+  // its own final printer scaling, but it no longer has to guess or crop.
+  world.style.transformOrigin = '0 0';
+  world.style.transform = `translate(${-bounds.minX * scale}px, ${-bounds.minY * scale}px) scale(${scale})`;
   world.style.width = `${bounds.width}px`;
   world.style.height = `${bounds.height}px`;
   canvas.style.overflow = 'visible';
-  canvas.style.width = `${bounds.width}px`;
-  canvas.style.height = `${bounds.height}px`;
+  canvas.style.width = `${Math.max(1, bounds.width * scale)}px`;
+  canvas.style.height = `${Math.max(1, bounds.height * scale)}px`;
   document.body.classList.add('circuit-print-mode');
   window.addEventListener('afterprint', restore, { once: true });
 
