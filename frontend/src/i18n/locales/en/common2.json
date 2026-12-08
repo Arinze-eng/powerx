@@ -21,6 +21,12 @@
       },
       "stop": "Stop",
       "reset": "Reset",
+      "copyFullCode": "Copy full code",
+      "copyFullCodeTitle": "Copy the entire {{filename}} file",
+      "codeCopied": "Copied!",
+      "codeCopiedStatus": "{{filename}} copied in full",
+      "copyCodeFailed": "Copy failed",
+      "copyCodeFailedStatus": "Could not copy {{filename}}",
       "compileAll": "Compile all boards",
       "runAll": "Run all boards",
       "libraries": {

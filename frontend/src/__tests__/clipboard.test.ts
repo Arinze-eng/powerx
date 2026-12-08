@@ -33,6 +33,25 @@ describe('copyText', () => {
     expect(document.querySelector('textarea')).toBeNull();
   });
 
+  it('selects and copies the complete contents of a long source file', async () => {
+    setClipboard(undefined);
+    const fullSource = Array.from(
+      { length: 2400 },
+      (_, i) => `void step${i}() { value = ${i}; }`,
+    ).join('\n');
+    const exec = vi.fn(() => {
+      const area = document.querySelector('textarea');
+      expect(area?.value).toBe(fullSource);
+      expect(area?.selectionStart).toBe(0);
+      expect(area?.selectionEnd).toBe(fullSource.length);
+      return true;
+    });
+    (document as unknown as { execCommand: unknown }).execCommand = exec;
+
+    await expect(copyText(fullSource)).resolves.toBe(true);
+    expect(exec).toHaveBeenCalledWith('copy');
+  });
+
   it('falls back when writeText rejects', async () => {
     setClipboard({ writeText: vi.fn().mockRejectedValue(new Error('denied')) });
     const exec = vi.fn().mockReturnValue(true);

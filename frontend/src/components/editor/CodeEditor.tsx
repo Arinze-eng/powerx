@@ -1,6 +1,7 @@
 import Editor, { type Monaco } from '@monaco-editor/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Check, Copy, X } from 'lucide-react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useCompileLogsStore } from '../../store/useCompileLogsStore';
@@ -11,11 +12,13 @@ import { CHIP_JSON_SCHEMA, CHIP_JSON_SCHEMA_URI } from './chipJsonSchema';
 import { defineVelxioThemes, monacoThemeFor } from './monacoThemes';
 import { useResolvedTheme } from '../../hooks/useTheme';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { copyText } from '../../lib/clipboard';
 import {
   hasDocumentFormatter,
   registerCodeFormatters,
   setFormatterMessages,
 } from './codeFormatters';
+import './CodeEditor.css';
 
 function getLanguage(filename: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
@@ -43,6 +46,19 @@ export const CodeEditor = () => {
   const activeFile = files.find((f) => f.id === activeFileId);
   const language = activeFile ? getLanguage(activeFile.name) : 'cpp';
   const { t } = useTranslation();
+  const [copyFeedback, setCopyFeedback] = useState<'copied' | 'failed' | null>(null);
+  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+  }, []);
+
+  const handleCopyFullCode = async () => {
+    if (!activeFile) return;
+    const copied = await copyText(activeFile.content);
+    setCopyFeedback(copied ? 'copied' : 'failed');
+    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+    copyFeedbackTimer.current = setTimeout(() => setCopyFeedback(null), 2400);
+  };
 
   // The live editor instance, so the Edit menu's "Format document" can drive
   // Monaco's own format action (the same one the right-click menu and
@@ -187,11 +203,50 @@ export const CodeEditor = () => {
   }
 
   return (
-    <div style={{ height: '100%', width: '100%' }}>
+    <div className="code-editor-shell">
+      {activeFile && (
+        <div className="code-editor-copybar">
+          <button
+            type="button"
+            className="code-editor-copy-button"
+            onClick={handleCopyFullCode}
+            aria-label={t('editor.toolbar.copyFullCode', 'Copy full code')}
+            title={t('editor.toolbar.copyFullCodeTitle', 'Copy the entire {{filename}} file', {
+              filename: activeFile.name,
+            })}
+          >
+            {copyFeedback === 'copied' ? (
+              <Check size={18} aria-hidden />
+            ) : copyFeedback === 'failed' ? (
+              <X size={18} aria-hidden />
+            ) : (
+              <Copy size={18} aria-hidden />
+            )}
+            <span>
+              {copyFeedback === 'copied'
+                ? t('editor.toolbar.codeCopied', 'Copied!')
+                : copyFeedback === 'failed'
+                  ? t('editor.toolbar.copyCodeFailed', 'Copy failed')
+                  : t('editor.toolbar.copyFullCode', 'Copy full code')}
+            </span>
+          </button>
+          <span className="code-editor-copy-status" role="status" aria-live="polite">
+            {copyFeedback === 'copied'
+              ? t('editor.toolbar.codeCopiedStatus', '{{filename}} copied in full', {
+                  filename: activeFile.name,
+                })
+              : copyFeedback === 'failed'
+                ? t('editor.toolbar.copyCodeFailedStatus', 'Could not copy {{filename}}', {
+                    filename: activeFile.name,
+                  })
+                : ''}
+          </span>
+        </div>
+      )}
       <Editor
         // key forces a fresh editor instance per file (preserves undo/redo per file)
         key={activeFileId}
-        height="100%"
+        height="calc(100% - 48px)"
         language={language}
         theme={theme}
         value={activeFile?.content ?? ''}
