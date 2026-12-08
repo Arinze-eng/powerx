@@ -582,18 +582,20 @@ function AddModelForm({
   const [customModel, setCustomModel] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [discoveryKey, setDiscoveryKey] = useState('');
   const [vision, setVision] = useState(false);
   const [reasoning, setReasoning] = useState(false);
+  const selectedEndpoint = endpoints.find((ep) => String(ep.id) === endpoint);
+  const hasEnabledKey = selectedEndpoint?.keys.some((key) => key.enabled) ?? false;
 
-  const loadModels = async () => {
-    if (endpoint === ENDPOINT_ANY) return;
+  const discoverModels = async (endpointId: number) => {
     setLoadingModels(true);
     setDiscoveryError(null);
     setModels([]);
     setModelId('');
     setCustomModel(false);
     try {
-      const result = await adminApi.listEndpointModels(Number(endpoint));
+      const result = await adminApi.listEndpointModels(endpointId);
       setModels(result.models);
       if (result.models.length === 0)
         setDiscoveryError('No models were returned; enter a model ID manually.');
@@ -604,6 +606,33 @@ function AddModelForm({
     } finally {
       setLoadingModels(false);
     }
+  };
+
+  const loadModels = () => {
+    if (endpoint !== ENDPOINT_ANY && hasEnabledKey) {
+      void discoverModels(Number(endpoint));
+    }
+  };
+
+  const saveKeyAndLoadModels = () => {
+    const key = discoveryKey.trim();
+    if (endpoint === ENDPOINT_ANY || key.length < 8) return;
+    const endpointId = Number(endpoint);
+    void run(async () => {
+      setLoadingModels(true);
+      setDiscoveryError(null);
+      setModels([]);
+      setModelId('');
+      setCustomModel(false);
+      try {
+        const next = await adminApi.createKey(endpointId, key, 'Model discovery');
+        setDiscoveryKey('');
+        await discoverModels(endpointId);
+        return next;
+      } finally {
+        setLoadingModels(false);
+      }
+    }, 'API key saved for this endpoint.');
   };
 
   const submit = (e: FormEvent) => {
@@ -636,6 +665,7 @@ function AddModelForm({
             setEndpoint(e.target.value);
             setModels([]);
             setModelId('');
+            setDiscoveryKey('');
             setCustomModel(false);
             setDiscoveryError(null);
           }}
@@ -648,11 +678,36 @@ function AddModelForm({
             </option>
           ))}
         </select>
-        {endpoint !== ENDPOINT_ANY && (
+        {endpoint !== ENDPOINT_ANY && !hasEnabledKey && (
+          <>
+            <p className="admin-muted admin-model-discovery-note">
+              This endpoint requires an API key to list its models. Save the key here; it will be
+              stored securely and used for requests to this endpoint.
+            </p>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder={`API key for ${selectedEndpoint?.name ?? 'this endpoint'}`}
+              value={discoveryKey}
+              onChange={(e) => setDiscoveryKey(e.target.value)}
+              minLength={8}
+              aria-label={`API key for ${selectedEndpoint?.name ?? 'selected endpoint'}`}
+            />
+            <button
+              type="button"
+              className="admin-btn"
+              onClick={saveKeyAndLoadModels}
+              disabled={busy || loadingModels || discoveryKey.trim().length < 8}
+            >
+              {loadingModels ? 'Saving and loading…' : 'Save key & load models'}
+            </button>
+          </>
+        )}
+        {endpoint !== ENDPOINT_ANY && hasEnabledKey && (
           <button
             type="button"
             className="admin-btn"
-            onClick={() => void loadModels()}
+            onClick={loadModels}
             disabled={busy || loadingModels}
           >
             {loadingModels ? 'Loading…' : 'Load models'}

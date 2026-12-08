@@ -54,6 +54,11 @@
   justify-content: flex-end;
 }
 
+.admin-model-discovery-note {
+  flex: 1 1 100%;
+  margin: 4px 0 0;
+}
+
 .admin-card {
   border: 1px solid rgba(127, 127, 127, 0.3);
   border-radius: 10px;
