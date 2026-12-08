@@ -464,7 +464,7 @@ const SAVE_STATUS_CLASS: Record<AutoSaveState['status'], string> = {
 export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewClick, autoSave }) => {
   const { t } = useTranslation();
   // Hidden <input type="file"> we trigger via ref when the user clicks
-  // the Open project button.  Accepts both .vlx (Velxio native) and .zip
+  // the Open project button.  Accepts both .vlx (Minis Electronics Compiler native) and .zip
   // (Wokwi bundle); the dispatcher in utils/importProject.ts decides which
   // loader to run based on the file extension.  Kept outside React state so
   // the change event still fires when the user picks the same file twice.
@@ -943,7 +943,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
           </button>
           <button
             className="file-explorer-save-btn"
-            title="Open project (.vlx Velxio or .zip Wokwi)"
+            title="Open project (.vlx Minis Electronics Compiler or .zip Wokwi)"
             onClick={handleOpenProjectClick}
           >
             <IcoOpen />

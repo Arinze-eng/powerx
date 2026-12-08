@@ -3,7 +3,7 @@ import boardSvg from '../../assets/Raspberry_Pi_2_illustration.svg';
 import { buildPi40PinHeader } from './pi40PinHeader';
 
 /**
- * Raspberry Pi 2 Model B — Velxio board art.
+ * Raspberry Pi 2 Model B — Minis Electronics Compiler board art.
  *
  * Shares the 85 x 56 mm "B+ form factor" with the Pi 3, which is why this
  * board used to be drawn AS a Pi 3. The outline and the connector positions

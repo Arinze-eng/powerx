@@ -3,7 +3,7 @@ import raspberryPiZeroSvg from '../../assets/Raspberry_Pi_Zero_illustration.svg'
 import { buildPi40PinHeader } from './pi40PinHeader';
 
 /**
- * Raspberry Pi Zero 2 W — Velxio board art.
+ * Raspberry Pi Zero 2 W — Minis Electronics Compiler board art.
  *
  * The Zero used to borrow the Pi 3's picture. That is wrong in the one way a
  * board picture can be wrong: it is a different SIZE. The Zero is 65 x 30 mm

@@ -5,7 +5,7 @@
  * Until 2026-11 the build settings of an ESP32 (flash size, flash mode and
  * speed, PSRAM, partitions) lived only in the board's context menu, under
  * Board Options. Whoever flashed from the toolbar or from the agent's card
- * never saw them, and a module that differs from what Velxio assumes (an
+ * never saw them, and a module that differs from what Minis Electronics Compiler assumes (an
  * ESP32-S3 N16R8: 16 MB of flash, octal PSRAM) ran a firmware built for
  * another one: psramFound() false, a camera without its frame buffer. The
  * box shows what the build will REALLY use (effectiveBoardOptions, the same

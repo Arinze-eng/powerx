@@ -890,7 +890,7 @@ export const EditorToolbar = ({
 
     // Board-less circuits have no MCU to start. If there are custom-chip CPUs
     // on the canvas, compile them (WASM + ROM) and re-attach so they pick up
-    // the fresh WASM — Velxio runs custom chips with no Arduino/ESP32 board,
+    // the fresh WASM — Minis Electronics Compiler runs custom chips with no Arduino/ESP32 board,
     // as a general-purpose electronics simulator. Then resume the electrical
     // solver (replays any switch toggles captured while paused).
     if (isBoardless) {
@@ -2247,7 +2247,7 @@ export const EditorToolbar = ({
 
           <div className="toolbar-group toolbar-group-right">
             {/* Hidden file input for project import. Accepts both .vlx
-                (Velxio native) and .zip (Wokwi bundle); the dispatcher in
+                (Minis Electronics Compiler native) and .zip (Wokwi bundle); the dispatcher in
                 utils/importProject.ts picks the right loader by extension. */}
             <input
               ref={importInputRef}

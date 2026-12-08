@@ -121,7 +121,7 @@ const BOARD_DESCRIPTIONS: Record<BoardKind, string> = {
 };
 
 /**
- * wokwi-elements ships art for boards Velxio does not emulate; the metadata
+ * wokwi-elements ships art for boards Minis Electronics Compiler does not emulate; the metadata
  * auto-scan sweeps them into the registry as plain components. Listing one in
  * the picker promises a board that will never boot, so they are hidden here —
  * NOT deleted from components-metadata.json, because saved projects that

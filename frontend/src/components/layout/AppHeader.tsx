@@ -106,7 +106,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
   }, [hasStrip]);
 
   // Tauri desktop: no brand row. Brand/auto-save/share/auth-slot all live
-  // elsewhere in desktop: the title bar shows "Velxio Desktop", the native
+  // elsewhere in desktop: the title bar shows "Minis Electronics Compiler Desktop", the native
   // menubar has File/Edit/View/Help, auto-save is a Pro cloud feature
   // (desktop saves to .vlx), share generates a velxio.dev URL that doesn't
   // apply to a desktop session, and the license flow owns its own
@@ -160,7 +160,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
               <path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4" />
             </svg>
             <Link to={localize('/')} style={{ textDecoration: 'none', color: 'inherit' }}>
-              <span className="header-title">Velxio</span>
+              <span className="header-title">Minis Electronics Compiler</span>
             </Link>
           </div>
 

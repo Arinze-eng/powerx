@@ -61,6 +61,13 @@ SIMULATOR AND SERIAL
 BOARD KINDS
 Use the id in the brackets as add_board.type. Pins are in the order the editor reports them.
 
+PREFER AN ARDUINO BOARD. Arduino, ATtiny85 and the Pi Pico simulate in the user's
+browser and cost the server nothing. An ESP32 runs on a server QEMU process that
+holds a full CPU core and ~400 MB for the whole session, so ESP32 sessions are
+limited and may be queued. Default to arduino-uno (~95% of projects). Reach for
+an ESP32 only when the project truly needs WiFi, BLE, the camera, dual cores, or
+ESP-IDF/PSRAM — and say why.
+
 - arduino-uno | Arduino Uno, 274x202 px
   pins: A5.2, A4.2, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5
 - arduino-nano | Arduino Nano, 170x67 px

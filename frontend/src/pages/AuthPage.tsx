@@ -202,7 +202,7 @@ export function AuthPage() {
   return (
     <div className="auth-page">
       <Link to="/" className="auth-brand">
-        <span className="auth-brand__mark">⚡</span> powerx
+        <span className="auth-brand__mark">⚡</span> Minis Electronics Compiler
       </Link>
       <form className="auth-card" onSubmit={tab === 'signin' ? doSignIn : tab === 'signup' ? doSignUp : doRecover}>
         <h1>{tab === 'signin' ? 'Sign in' : tab === 'signup' ? 'Create an account' : 'Recover your account'}</h1>

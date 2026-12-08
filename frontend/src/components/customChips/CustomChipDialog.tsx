@@ -108,7 +108,7 @@ export const CustomChipDialog = ({ chipName, onClose, onPick }: CustomChipDialog
   );
 };
 
-// ── Inline styles (matches the visual language of other Velxio modals) ──
+// ── Inline styles (matches the visual language of other Minis Electronics Compiler modals) ──
 
 const overlayStyle: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)',

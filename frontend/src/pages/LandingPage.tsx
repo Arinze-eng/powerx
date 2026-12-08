@@ -1,5 +1,5 @@
 /**
- * Landing page for powerx — the public face of the site.
+ * Landing page for the Minis Electronics Compiler — the public face of the site.
  *
  * Every claim here is checked against this build: board list from
  * types/board.ts, part count from components-metadata.json, example count from
@@ -83,7 +83,7 @@ export function LandingPage() {
       <header className="lp-nav">
         <div className="lp-wrap lp-nav__in">
           <span className="lp-brand">
-            <span className="lp-brand__mark">⚡</span> powerx
+            <span className="lp-brand__mark">⚡</span> Minis Electronics Compiler
           </span>
           <nav className="lp-nav__links">
             <a href="#capabilities">Capabilities</a>
@@ -285,9 +285,9 @@ export function LandingPage() {
       <footer className="lp-foot">
         <div className="lp-wrap lp-foot__in">
           <span className="lp-brand">
-            <span className="lp-brand__mark">⚡</span> powerx
+            <span className="lp-brand__mark">⚡</span> Minis Electronics Compiler
           </span>
-          <span>Built on Velxio · AGPL-3.0 · runs entirely in your browser</span>
+          <span>Built on Minis Electronics Compiler · AGPL-3.0 · runs entirely in your browser</span>
         </div>
       </footer>
     </div>

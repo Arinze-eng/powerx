@@ -22,7 +22,7 @@
  *     board kind (see `lib/proWebFlash.ts`), the browser's own port
  *     picker replaces the dropdown — the modal opens on a single
  *     "Connect & Flash" button. Without an overlay (pure OSS web
- *     build), it shows the "requires Velxio Desktop" fallback.
+ *     build), it shows the "requires Minis Electronics Compiler Desktop" fallback.
  *
  * Plus one route that needs neither: RP2040 / RP2350 boards program from
  * a .uf2 dropped on their BOOTSEL USB drive, so for those the dialog

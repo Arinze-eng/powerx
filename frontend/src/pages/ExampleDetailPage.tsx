@@ -55,8 +55,8 @@ export const ExampleDetailPage: React.FC = () => {
 
   // SEO — called unconditionally (hooks must not be inside conditionals).
   const seoTitle = example
-    ? `${example.title} — Free Arduino Simulator Example | Velxio`
-    : 'Example Not Found | Velxio';
+    ? `${example.title} — Free Arduino Simulator Example | Minis Electronics Compiler`
+    : 'Example Not Found | Minis Electronics Compiler';
 
   const boardLabel = example
     ? (BOARD_LABELS[example.boardType ?? 'arduino-uno'] ?? example.boardType ?? 'Arduino Uno')
@@ -150,7 +150,7 @@ export const ExampleDetailPage: React.FC = () => {
           style={{ width: '100%', maxWidth: 760, marginBottom: 32, fontSize: 13, color: 'var(--wb-9)' }}
         >
           <Link to="/" style={{ color: 'var(--wb-9)', textDecoration: 'none' }}>
-            Velxio
+            Minis Electronics Compiler
           </Link>
           {' / '}
           <Link to="/examples" style={{ color: 'var(--wb-9)', textDecoration: 'none' }}>
@@ -369,7 +369,7 @@ export const ExampleDetailPage: React.FC = () => {
               url: `${DOMAIN}/examples/${example.id}`,
               educationalLevel: example.difficulty,
               learningResourceType: 'Simulation',
-              provider: { '@type': 'Organization', name: 'Velxio', url: DOMAIN },
+              provider: { '@type': 'Organization', name: 'Minis Electronics Compiler', url: DOMAIN },
               about: { '@type': 'Thing', name: boardLabel },
             }),
           }}
