@@ -45,6 +45,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
   // that registry changes so the History entry appears and disappears.
   useSyncExternalStore(subscribeEditorCommands, getEditorCommandsVersion);
   const historyAvailable = hasEditorCommand('sim.history');
+  const circuitFileActionsAvailable =
+    hasEditorCommand('project.printPdf') ||
+    hasEditorCommand('project.import') ||
+    hasEditorCommand('project.exportVlx');
   const { t } = useTranslation();
   const localize = useLocalizedHref();
   const currentLocale = useCurrentLocale();
@@ -205,6 +209,46 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
               >
                 {t('header.nav.history', 'Simulation history')}
               </button>
+            )}
+            {circuitFileActionsAvailable && (
+              <>
+                {hasEditorCommand('project.printPdf') && (
+                  <button
+                    type="button"
+                    className="header-nav-link header-nav-button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      runEditorCommand('project.printPdf');
+                    }}
+                  >
+                    {t('editor.toolbar.printPdfLabel', 'Print / save full circuit as PDF')}
+                  </button>
+                )}
+                {hasEditorCommand('project.import') && (
+                  <button
+                    type="button"
+                    className="header-nav-link header-nav-button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      runEditorCommand('project.import');
+                    }}
+                  >
+                    {t('editor.toolbar.importLabel', 'Import editable circuit (.vlx / .zip)')}
+                  </button>
+                )}
+                {hasEditorCommand('project.exportVlx') && (
+                  <button
+                    type="button"
+                    className="header-nav-link header-nav-button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      runEditorCommand('project.exportVlx');
+                    }}
+                  >
+                    {t('editor.toolbar.exportVlxLabel', 'Export full editable circuit (.vlx)')}
+                  </button>
+                )}
+              </>
             )}
             {import.meta.env.VITE_PRO_BUILD && (
               <>
