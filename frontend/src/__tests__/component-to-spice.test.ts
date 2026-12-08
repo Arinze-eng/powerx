@@ -42,6 +42,30 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'dc-fan': { pins: ['VCC', 'GND'] },
   // Power parts (see power-parts.test.ts for their behaviour).
   'battery-pack-4aaa': { pins: ['+', '−'], properties: { cells: '4' } },
+  // The six parts added after this guard last covered them. Each pin list is
+  // what the mapper in componentToSpice actually looks up — a fixture that only
+  // satisfies the count but misses a required pin returns null and fails the
+  // "every mapping emits at least one card" test, which is the point.
+  'dc-link-capacitor': {
+    pins: ['+', '-'],
+    properties: { capacitance: '470u', esr: '0.02' },
+  },
+  'diode-rectifier-10a': { pins: ['A', 'K'] },
+  'tvs-sma': { pins: ['A', 'K'] },
+  'mosfet-n-power': {
+    pins: ['D', 'G', 'S'],
+    properties: { vto: '2', kp: '5' },
+  },
+  'current-sensor-acs712': {
+    pins: ['IP+', 'IP-', 'VCC', 'VOUT', 'GND'],
+    properties: { sensitivity: '0.185', zeroCurrent: '2.5' },
+  },
+  'h-bridge-power': {
+    pins: [
+      'VPOWER', 'GND', 'VLOGIC', 'EN12', 'EN34',
+      'IN1', 'IN2', 'IN3', 'IN4', 'OUT1', 'OUT2', 'OUT3', 'OUT4',
+    ],
+  },
   'solar-panel-6v': { pins: ['+', '−'], properties: { light: '100' } },
   'fuse-5x20': { pins: ['1', '2'], properties: { rating: '1' } },
   transformer: { pins: ['P1', 'P2', 'S1', 'S2'], properties: { ratio: '2' } },
