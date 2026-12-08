@@ -69,6 +69,7 @@ import './EditorToolbar.css';
 import { ThemeToggle } from '../layout/ThemeToggle';
 import { getResolvedTheme } from '../../lib/theme';
 import { isSeatWire } from '../../utils/breadboardNets';
+import { printFullCircuitDiagram } from '../../utils/printCircuitDiagram';
 
 /**
  * Output-console group for circuit pre-flight + runtime faults. Routing these
@@ -1632,6 +1633,18 @@ export const EditorToolbar = ({
     }
   };
 
+  /** Print the live canvas at full world bounds so the browser can save it as PDF. */
+  const handlePrintCircuitPdf = () => {
+    if (!printFullCircuitDiagram()) {
+      setMessage({ type: 'error', text: 'Open a circuit canvas before exporting a PDF.' });
+      return;
+    }
+    setMessage({
+      type: 'success',
+      text: 'Print dialog opened — choose “Save as PDF” to export the full circuit.',
+    });
+  };
+
   // Phase 3 D3.1 — BOM export. Pro-tier-gated by the backend (402 if not pro).
   // We let everyone click; the 402 response feeds the upgrade prompt below
   // so free/maker users hit the funnel naturally instead of an obviously-
@@ -1832,6 +1845,7 @@ export const EditorToolbar = ({
     exportVlx: () => handleExportVlx(),
     bom: () => void handleExportBom(),
     screenshot: () => void handleExportScreenshot(),
+    printPdf: () => handlePrintCircuitPdf(),
     firmware: () => firmwareInputRef.current?.click(),
     // Pro actions fire the same window events the old "..." menu items
     // fired; without the overlay they are silent no-ops, which is fine —
@@ -1869,6 +1883,7 @@ export const EditorToolbar = ({
       registerEditorCommand('project.exportVlx', () => menuCommandsRef.current.exportVlx()),
       registerEditorCommand('project.exportBom', () => menuCommandsRef.current.bom()),
       registerEditorCommand('project.exportScreenshot', () => menuCommandsRef.current.screenshot()),
+      registerEditorCommand('project.printPdf', () => menuCommandsRef.current.printPdf()),
       registerEditorCommand('firmware.upload', () => menuCommandsRef.current.firmware()),
       registerEditorCommand('project.share', () => menuCommandsRef.current.share()),
       registerEditorCommand('project.githubSync', () => menuCommandsRef.current.githubSync()),

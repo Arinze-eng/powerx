@@ -25,6 +25,7 @@ export type EditorCommandId =
   | 'project.exportVlx'
   | 'project.exportBom'
   | 'project.exportScreenshot'
+  | 'project.printPdf'
   | 'file.new'
   // Monaco's own Format Document action, registered by CodeEditor while the
   // open file has a formatter (C/C++, Python, JSON) — see codeFormatters.ts.

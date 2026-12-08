@@ -163,6 +163,11 @@ export const EditorMenuBar: React.FC = () => {
       label: t('editor.toolbar.exportScreenshotLabel', 'Schematic image (PNG)'),
       pro: true,
     },
+    {
+      kind: 'command',
+      id: 'project.printPdf',
+      label: t('editor.toolbar.printPdfLabel', 'Print / save full circuit as PDF'),
+    },
     { kind: 'separator' },
     // The toolbar's "..." menu folded in here — same actions, same PRO
     // pills, one button fewer in the strip.

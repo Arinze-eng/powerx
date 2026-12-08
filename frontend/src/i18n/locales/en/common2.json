@@ -49,6 +49,7 @@
       "exportLabel": "Export project (.zip)",
       "exportBomLabel": "Bill of Materials (CSV)",
       "exportScreenshotLabel": "Schematic image (PNG)",
+      "printPdfLabel": "Print / save full circuit as PDF",
       "shareLabel": "Share / Embed",
       "githubSyncLabel": "Sync to GitHub",
       "uploadFirmwareLabel": "Upload firmware",

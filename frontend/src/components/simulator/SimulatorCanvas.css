@@ -644,3 +644,72 @@
     animation: none;
   }
 }
+
+/* ── Full-circuit browser print / Save as PDF ──────────────────────────────
+   printCircuitDiagram.ts temporarily moves the world origin to its measured
+   bounds. Keep live custom elements and SVG wires visible so the export works
+   for both hand-drawn and AI-generated circuits. */
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+
+  body.circuit-print-mode {
+    background: #fff !important;
+    overflow: visible !important;
+  }
+
+  body.circuit-print-mode > * {
+    visibility: hidden !important;
+  }
+
+  body.circuit-print-mode .simulator-canvas-container,
+  body.circuit-print-mode .simulator-canvas-container * {
+    visibility: visible !important;
+  }
+
+  body.circuit-print-mode .app-header,
+  body.circuit-print-mode .editor-menubar,
+  body.circuit-print-mode .editor-toolbar-wrapper,
+  body.circuit-print-mode .canvas-header,
+  body.circuit-print-mode .zoom-controls,
+  body.circuit-print-mode [role='dialog'],
+  body.circuit-print-mode [data-velxio-slot] {
+    display: none !important;
+  }
+
+  body.circuit-print-mode .simulator-canvas-container,
+  body.circuit-print-mode .simulator-canvas {
+    position: static !important;
+    display: block !important;
+    width: max-content !important;
+    height: max-content !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body.circuit-print-mode .canvas-content {
+    position: relative !important;
+    display: block !important;
+    overflow: visible !important;
+    background: #fff !important;
+    background-image: none !important;
+    border: 0 !important;
+  }
+
+  body.circuit-print-mode .canvas-world {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    transform: none !important;
+  }
+
+  body.circuit-print-mode .component-selection-overlay,
+  body.circuit-print-mode [data-wire-handle],
+  body.circuit-print-mode .alignment-guide {
+    display: none !important;
+  }
+}
