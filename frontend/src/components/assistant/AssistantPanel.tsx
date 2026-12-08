@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type KeyboardEvent,
 } from 'react';
 import {
@@ -537,9 +538,9 @@ export function AssistantPanel() {
     setAttachError(null);
   }, []);
 
-  const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
+  /** Convert and queue files, respecting the per-message cap. Shared by the
+   * file picker and clipboard paste so the two cannot drift. */
+  const addImages = async (files: File[]) => {
     if (files.length === 0) return;
     const room = MAX_IMAGES_PER_REQUEST - pending.length;
     if (room <= 0) {
@@ -558,6 +559,34 @@ export function AssistantPanel() {
     } catch (err) {
       setAttachError(errorMessage(err));
     }
+  };
+
+  const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    await addImages(files);
+  };
+
+  // Paste a screenshot straight into the composer. Only intercept when the
+  // clipboard actually holds an image and attach is allowed, so pasting text
+  // behaves exactly as before.
+  const onPaste = async (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const files = items
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (files.length === 0) return;
+    e.preventDefault();
+    if (!canAttach) {
+      setAttachError(
+        vision === true
+          ? 'This model cannot read images yet.'
+          : 'Images need a model that can read them.',
+      );
+      return;
+    }
+    await addImages(files);
   };
 
   const removePending = (index: number) => {
@@ -807,7 +836,14 @@ export function AssistantPanel() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={mode === 'act' ? 'Ask me to change the project…' : 'Ask a question…'}
+                onPaste={onPaste}
+                placeholder={
+                  vision === true
+                    ? 'Ask a question — paste or attach an image…'
+                    : mode === 'act'
+                      ? 'Ask me to change the project…'
+                      : 'Ask a question…'
+                }
                 rows={2}
                 maxLength={4000}
               />

@@ -28,6 +28,8 @@ from typing import Any
 
 from cryptography.fernet import Fernet
 
+from .capabilities import seed_capabilities
+
 DEFAULT_SYSTEM_PROMPT = (
     "You are the built-in assistant of the Minis Electronics Compiler circuit "
     "simulator. You help the user with their Arduino sketch, their circuit "
@@ -335,7 +337,20 @@ class AIStore:
         legacy = self.legacy_model()
         if not legacy:
             return []
-        return [ModelRow(id=LEGACY_MODEL_ROW_ID, endpoint_id=None, model_id=legacy, vision=False, reasoning=False)]
+        # The legacy single-model setting predates the capability columns, so it
+        # has no admin vision/reasoning flags to read. Seed them from the model
+        # name; otherwise a deployment on gpt-4o or gemini reports vision=False
+        # and the assistant hides image upload even though the model reads images.
+        vision, reasoning = seed_capabilities(legacy, False, False)
+        return [
+            ModelRow(
+                id=LEGACY_MODEL_ROW_ID,
+                endpoint_id=None,
+                model_id=legacy,
+                vision=vision,
+                reasoning=reasoning,
+            )
+        ]
 
     def active_routes(self) -> list[Route]:
         """Every (model, key) pair that can serve a request, models first, keys in id order."""
@@ -345,6 +360,10 @@ class AIStore:
         keys = self.active_keys()
         routes: list[Route] = []
         for m in models:
+            # Seed unset capability flags from the model name so an admin who
+            # added gpt-4o without ticking "vision" still gets image upload.
+            # A True already stored by the admin is never downgraded.
+            vision, reasoning = seed_capabilities(m.model_id, m.vision, m.reasoning)
             for k in keys:
                 if m.endpoint_id is not None and k.endpoint_id != m.endpoint_id:
                     continue
@@ -353,8 +372,8 @@ class AIStore:
                         key_id=(m.id, k.key_id),
                         model_row_id=m.id,
                         model_id=m.model_id,
-                        vision=m.vision,
-                        reasoning=m.reasoning,
+                        vision=vision,
+                        reasoning=reasoning,
                         key=k,
                     )
                 )
