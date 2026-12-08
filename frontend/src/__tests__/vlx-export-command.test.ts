@@ -18,7 +18,7 @@ import { dirname, resolve } from 'node:path';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { buildVlxBlob, parseVlxFile } from '../utils/vlxFile';
-import { PROJECT_FILE_ACCEPT } from '../utils/importProject';
+import { PROJECT_FILE_ACCEPT_DESKTOP, projectFileAccept, importProjectFile } from '../utils/importProject';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (p: string) => readFileSync(resolve(here, '..', p), 'utf8');
@@ -81,8 +81,105 @@ describe('the .vlx export command', () => {
   });
 
   it('the open dialog still accepts what the export writes', () => {
-    expect(PROJECT_FILE_ACCEPT).toBe('.vlx,.zip');
-    expect(PROJECT_FILE_ACCEPT).not.toContain('application/json');
-    expect(PROJECT_FILE_ACCEPT).not.toContain('application/zip');
+    // Desktop keeps a real filter — it is honoured there and hides
+    // unrelated files.
+    expect(PROJECT_FILE_ACCEPT_DESKTOP).toBe('.vlx,.zip');
+    // Never a MIME type: iOS maps an `.vlx` to nothing, and a MIME entry
+    // would filter out the very file the app just exported.
+    expect(PROJECT_FILE_ACCEPT_DESKTOP).not.toContain('application/json');
+    expect(PROJECT_FILE_ACCEPT_DESKTOP).not.toContain('application/zip');
+  });
+
+  it('drops the accept filter on touch platforms, where the OS picker would hide .vlx', () => {
+    // The reported bug: `accept=".vlx,.zip"` collapsed to "zip only" on iOS
+    // and Android because neither OS can map `.vlx` to a MIME type, so the
+    // user's downloaded project sat greyed out and untappable in Files.
+    const ua = navigator.userAgent;
+    const setUA = (value: string, touchPoints?: number) => {
+      Object.defineProperty(navigator, 'userAgent', { value, configurable: true });
+      if (touchPoints !== undefined) {
+        Object.defineProperty(navigator, 'maxTouchPoints', {
+          value: touchPoints,
+          configurable: true,
+        });
+      }
+    };
+
+    try {
+      // iPhone without the "Mobile" token still counts (iPadOS desktop UA).
+      setUA(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      );
+      expect(projectFileAccept()).toBe('');
+
+      setUA('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile');
+      expect(projectFileAccept()).toBe('');
+
+      // iPadOS 13+ claims to be a Mac; only touch points give it away.
+      setUA('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5);
+      expect(projectFileAccept()).toBe('');
+
+      // A real desktop Mac keeps the filter.
+      setUA('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 0);
+      expect(projectFileAccept()).toBe(PROJECT_FILE_ACCEPT_DESKTOP);
+
+      setUA('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120');
+      expect(projectFileAccept()).toBe(PROJECT_FILE_ACCEPT_DESKTOP);
+    } finally {
+      Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+    }
+  });
+});
+
+describe('importing a .vlx whose metadata lies', () => {
+  /**
+   * Android's DocumentsProvider (Downloads, Drive, some file managers) can
+   * hand over a File whose `name` has lost its extension and whose `type` is
+   * empty. iOS Files reports a downloaded `.vlx` as
+   * `application/octet-stream`. Both used to fail with "unsupported project
+   * file" even though the bytes were a perfectly valid project.
+   */
+  const vlxJson = async () =>
+    JSON.stringify({
+      format: 'velxio-project',
+      version: 1,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      name: 'inverter-24v-5kw',
+      boards: [
+        {
+          id: 'arduino-uno',
+          boardKind: 'arduino-uno',
+          x: 0,
+          y: 0,
+          activeFileGroupId: 'group-arduino-uno',
+          languageMode: 'arduino',
+        },
+      ],
+      fileGroups: {
+        'group-arduino-uno': [{ name: 'sketch.ino', content: 'void setup(){}\nvoid loop(){}\n' }],
+      },
+      components: [],
+      wires: [],
+      activeBoardId: 'arduino-uno',
+    });
+
+  it('loads by content when the name has no extension and the type is empty', async () => {
+    const file = new File([await vlxJson()], 'inverter-24v-5kw', { type: '' });
+    const result = await importProjectFile(file);
+    expect(result.kind).toBe('vlx');
+    expect(useSimulatorStore.getState().boards[0].boardKind).toBe('arduino-uno');
+  });
+
+  it('loads when iOS reports application/octet-stream', async () => {
+    const file = new File([await vlxJson()], 'inverter-24v-5kw', {
+      type: 'application/octet-stream',
+    });
+    const result = await importProjectFile(file);
+    expect(result.kind).toBe('vlx');
+  });
+
+  it('still refuses something that is neither a project nor a zip', async () => {
+    const file = new File(['not a project at all'], 'notes', { type: 'text/plain' });
+    await expect(importProjectFile(file)).rejects.toThrow(/Unsupported project file/);
   });
 });

@@ -30,7 +30,7 @@ import { startAnalogScopeFeed, stopAnalogScopeFeed } from '../simulation/spice/a
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { FileExplorer } from '../components/editor/FileExplorer';
 import { installDesktopMenuListener } from '../desktop/menu';
-import { PROJECT_FILE_ACCEPT } from '../utils/importProject';
+import { projectFileAccept } from '../utils/importProject';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -123,10 +123,17 @@ afterEach(() => {
 
 /** The hidden input the Import / Open project button clicks. */
 function projectInput(): HTMLInputElement {
-  const input = [...host.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(
-    (i) => i.accept === PROJECT_FILE_ACCEPT,
+  // Match on the class the import inputs share rather than on the exact
+  // `accept` value: `accept` is platform-dependent (empty on phones, where
+  // the OS picker would otherwise drop `.vlx`), so comparing it to a constant
+  // silently found nothing once that fix landed.
+  const input = [...host.querySelectorAll<HTMLInputElement>('input[type="file"]')].find((i) =>
+    i.classList.contains('project-file-input-hidden'),
   );
   expect(input, 'the project file input').toBeDefined();
+  // Guard the mobile regression: a hard-coded extension filter is what made
+  // `.vlx` untappable on iOS/Android.
+  expect(input!.accept).toBe(projectFileAccept());
   return input!;
 }
 

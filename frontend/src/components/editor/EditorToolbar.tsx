@@ -55,7 +55,7 @@ import {
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
-import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
+import { importProjectFile, projectFileAccept } from '../../utils/importProject';
 import { showMessageDialog } from '../../store/useMessageDialogStore';
 import { readFirmwareFile } from '../../utils/firmwareLoader';
 import {
@@ -2287,13 +2287,22 @@ export const EditorToolbar = ({
 
           <div className="toolbar-group toolbar-group-right">
             {/* Hidden file input for project import. Accepts both .vlx
-                (Minis Electronics Compiler native) and .zip (Wokwi bundle); the dispatcher in
-                utils/importProject.ts picks the right loader by extension. */}
+                (Minis Electronics Compiler native) and .zip (Wokwi bundle);
+                the dispatcher in utils/importProject.ts picks the right
+                loader by extension.
+
+                `accept` comes from projectFileAccept() and is EMPTY on
+                phones: iOS/Android pickers drop an `accept` extension they
+                cannot map to a MIME type, which greyed out every `.vlx`.
+                Kept rendered (not display:none) and paired with the <label>
+                below so the picker also opens on iOS, where scripted
+                `.click()` on an unrendered input is ignored. */}
             <input
               ref={importInputRef}
+              id="project-import-input"
               type="file"
-              accept={PROJECT_FILE_ACCEPT}
-              style={{ display: 'none' }}
+              accept={projectFileAccept()}
+              className="project-file-input-hidden"
               onChange={handleImportFile}
             />
             {/* Hidden file input for firmware upload */}
@@ -2342,16 +2351,15 @@ export const EditorToolbar = ({
               <Download size={16} aria-hidden />
               <span className="tb-libraries-label">{t('editor.toolbar.exportVlxShortLabel', 'Export .vlx')}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
+            <label
+              htmlFor="project-import-input"
               className="tb-btn-libraries tb-btn-import-vlx"
               aria-label={t('editor.toolbar.importLabel', 'Import editable circuit (.vlx / .zip)')}
               title={t('editor.toolbar.importVlxTitle', 'Open an editable circuit from a .vlx or .zip file')}
             >
               <Upload size={16} aria-hidden />
               <span className="tb-libraries-label">{t('editor.toolbar.importVlxShortLabel', 'Import .vlx')}</span>
-            </button>
+            </label>
 
             {/* Import / Export moved to the File menu in the header — the
                 hidden input above stays because the File-menu command

@@ -11,7 +11,7 @@ import { getChipActions, getChipActionsVersion, subscribeChipActions } from '../
 import { fileIconFor, getFileIconsVersion, subscribeFileIcons } from '../../lib/fileIcons';
 import type { BoardKind } from '../../types/board';
 import { boardDisplayName, isKnownBoardKind, isPiBoardKind } from '../../types/board';
-import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
+import { importProjectFile, projectFileAccept } from '../../utils/importProject';
 import { retargetBoardWires } from '../../utils/wokwiZip';
 import { showMessageDialog, showConfirmDialog } from '../../store/useMessageDialogStore';
 import { registerEditorCommand } from '../../lib/editorCommands';
@@ -463,13 +463,19 @@ const SAVE_STATUS_CLASS: Record<AutoSaveState['status'], string> = {
 
 export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewClick, autoSave }) => {
   const { t } = useTranslation();
-  // Hidden <input type="file"> we trigger via ref when the user clicks
-  // the Open project button.  Accepts both .vlx (Minis Electronics Compiler native) and .zip
-  // (Wokwi bundle); the dispatcher in utils/importProject.ts decides which
-  // loader to run based on the file extension.  Kept outside React state so
-  // the change event still fires when the user picks the same file twice.
+  // <input type="file"> triggered by the Open project button. Accepts both
+  // .vlx (Minis Electronics Compiler native) and .zip (Wokwi bundle); the
+  // dispatcher in utils/importProject.ts decides which loader to run from the
+  // file's real content. Kept outside React state so the change event still
+  // fires when the user picks the same file twice.
+  //
+  // `accept` MUST come from projectFileAccept(): a literal '.vlx,.zip' is
+  // dropped to "zip only" by the iOS/Android pickers (neither OS can map
+  // `.vlx` to a MIME type), which greyed out every .vlx and made it
+  // untappable — the "cannot import .vlx on my phone" report.
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const handleOpenProjectClick = useCallback(() => {
+    // Fallback for browsers/AT that do not forward a <label> tap to its input.
     fileInputRef.current?.click();
   }, []);
   const handleProjectFilePicked = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -941,19 +947,24 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
           >
             <IcoNewWorkspace />
           </button>
-          <button
+          {/* A <label> rather than a <button>: on iOS a scripted .click() on
+              a visually-hidden input is ignored, but a native label tap is
+              forwarded to the input by the browser. The project.open
+              editor command still calls handleOpenProjectClick directly. */}
+          <label
             className="file-explorer-save-btn"
+            htmlFor="file-explorer-project-input"
             title="Open project (.vlx Minis Electronics Compiler or .zip Wokwi)"
-            onClick={handleOpenProjectClick}
           >
             <IcoOpen />
-          </button>
+          </label>
           <input
             ref={fileInputRef}
+            id="file-explorer-project-input"
             type="file"
-            accept={PROJECT_FILE_ACCEPT}
+            accept={projectFileAccept()}
+            className="project-file-input-hidden"
             onChange={handleProjectFilePicked}
-            style={{ display: 'none' }}
           />
           <input
             ref={chipImageInputRef}

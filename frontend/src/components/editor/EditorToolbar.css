@@ -114,6 +114,31 @@
   border: 0;
 }
 
+/* Visually hidden but still RENDERED, for file inputs opened via a <label>.
+   `display: none` makes iOS Safari refuse to open the picker at all when the
+   input is activated from script, and a <label for=...> needs a laid-out
+   target to forward the tap to. This keeps the input in the layout (so the
+   native label activation works on every browser) without painting it. */
+.project-file-input-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A <label> acting as the Import button must look and behave exactly like the
+   toolbar button it replaced (iOS needs the native label → input hop). */
+.tb-btn-import-vlx {
+  cursor: pointer;
+}
+
 /* Compile — accent blue (token, not neon) */
 .tb-btn-compile {
   color: var(--color-action-primary);
