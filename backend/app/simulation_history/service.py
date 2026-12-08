@@ -128,3 +128,15 @@ async def get_for_user(user_id: str, entry_id: uuid.UUID) -> dict[str, Any] | No
         "createdAt": row["created_at"].isoformat(),
         "snapshot": snapshot,
     }
+
+
+async def delete_for_user(user_id: str, entry_id: uuid.UUID) -> bool:
+    await ensure_schema()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM simulation_history WHERE id = $1::uuid AND user_id = $2::uuid",
+            entry_id,
+            user_id,
+        )
+    return result.endswith(" 1")

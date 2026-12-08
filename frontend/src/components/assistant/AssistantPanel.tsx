@@ -46,6 +46,7 @@ import {
   summarizeIssues,
 } from './designLoop';
 import { runElectricalCheck } from './electricalCheck';
+import { useAssistantHistoryStore } from '../../store/useAssistantHistoryStore';
 import {
   IMAGE_BUDGET_CHARS,
   MAX_IMAGES_PER_REQUEST,
@@ -238,6 +239,32 @@ function summarize(data: Record<string, unknown>): string {
   return parts.slice(0, 4).join(', ') || 'done';
 }
 
+function itemsFromHistory(history: ChatMessage[]): UiItem[] {
+  return history.flatMap((message, index) => {
+    const text = messageText(message.content);
+    if (message.role === 'user') {
+      const images = Array.isArray(message.content)
+        ? message.content
+            .filter((part) => part.type === 'image_url')
+            .map((part) => part.image_url.url)
+        : [];
+      return [{ id: index + 1, kind: 'user' as const, text, images }];
+    }
+    if (message.role === 'assistant') {
+      return text || message.tool_calls?.length
+        ? [{ id: index + 1, kind: 'assistant' as const, text, reasoning: '' }]
+        : [];
+    }
+    return [{
+      id: index + 1,
+      kind: 'tool' as const,
+      name: 'tool result',
+      ok: true,
+      summary: text.slice(0, SUMMARY_STRING_MAX) || 'done',
+    }];
+  });
+}
+
 // Use the broad image wildcard: mobile photo pickers may report HEIC or an
 // empty subtype, and imageToDataUrl converts decodable formats to JPEG.
 const IMAGE_TYPES = 'image/*';
@@ -258,10 +285,30 @@ export function AssistantPanel() {
   const [attachError, setAttachError] = useState<string | null>(null);
 
   const history = useRef<ChatMessage[]>([]);
+  const sharedHistory = useAssistantHistoryStore((state) => state.history);
+  const setSharedHistory = useAssistantHistoryStore((state) => state.setHistory);
+  const historyHydrated = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const nextId = useRef(1);
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const syncHistory = useCallback(() => {
+    setSharedHistory(history.current);
+  }, [setSharedHistory]);
+
+  useEffect(() => {
+    if (!historyHydrated.current) {
+      history.current = sharedHistory.map((message) => ({ ...message }));
+      if (sharedHistory.length) setItems(itemsFromHistory(sharedHistory));
+      historyHydrated.current = true;
+      return;
+    }
+    if (JSON.stringify(history.current) !== JSON.stringify(sharedHistory)) {
+      history.current = sharedHistory.map((message) => ({ ...message }));
+      setItems(itemsFromHistory(sharedHistory));
+    }
+  }, [sharedHistory]);
 
   const push = useCallback((item: DistributiveOmit<UiItem, 'id'>) => {
     const id = nextId.current++;
@@ -322,6 +369,7 @@ export function AssistantPanel() {
           ] satisfies ContentPart[])
         : text;
       history.current.push({ role: 'user', content });
+      syncHistory();
       push({ kind: 'user', text, images });
       setBusy(true);
       const ctrl = new AbortController();
@@ -358,12 +406,14 @@ export function AssistantPanel() {
             );
             if (unconnectedIds.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
               history.current.push({ role: 'assistant', content: msg.content ?? null });
+              syncHistory();
               const feedback =
                 `Wiring completeness check: newly placed wireable component(s) ${unconnectedIds.join(', ')} ` +
                 `have no wires attached. Do not finish yet. Inspect their pins and the circuit intent, add the ` +
                 `required connections with add_wire, then call audit_wiring. If a part is intentionally ` +
                 `unconnected, explain why explicitly instead of claiming the circuit is fully wired.`;
               history.current.push({ role: 'user', content: feedback });
+              syncHistory();
               unwiredCorrectionRounds++;
               push({
                 kind: 'notice',
@@ -384,6 +434,7 @@ export function AssistantPanel() {
               : [];
             if (blockers.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
               history.current.push({ role: 'assistant', content: msg.content ?? null });
+              syncHistory();
               const blockerText = blockers
                 .slice(0, 12)
                 .map((blocker) => {
@@ -401,6 +452,7 @@ export function AssistantPanel() {
                 `or remove_wire as appropriate, then call audit_wiring again. Leave unused GPIOs, NC ` +
                 `pins, and documented optional/spare pins unconnected when the circuit does not use them.`;
               history.current.push({ role: 'user', content: feedback });
+              syncHistory();
               unwiredCorrectionRounds++;
               push({ kind: 'notice', text: `Resolving ${blockers.length} wiring blocker(s)…` });
               continue;
@@ -445,6 +497,7 @@ export function AssistantPanel() {
                 }
                 history.current.push({ role: 'assistant', content: msg.content ?? null });
                 history.current.push({ role: 'user', content: feedback });
+                syncHistory();
                 fixRounds++;
                 awaitingChange = true;
                 push({
@@ -461,6 +514,7 @@ export function AssistantPanel() {
             content: msg.content ?? null,
             ...(calls.length ? { tool_calls: calls } : {}),
           });
+          syncHistory();
           // The reasoning is shown to the user but never sent back in the history.
           if (text.trim() || reasoning.trim()) push({ kind: 'assistant', text, reasoning });
           if (!calls.length) break;
@@ -474,6 +528,7 @@ export function AssistantPanel() {
               tool_call_id: call.id,
               content: JSON.stringify(outcome.data),
             });
+            syncHistory();
             push({
               kind: 'tool',
               name: call.function.name,
@@ -492,12 +547,14 @@ export function AssistantPanel() {
       } catch (err) {
         const stopped = err instanceof DOMException && err.name === 'AbortError';
         closeDanglingToolCalls(history.current, stopped ? 'Stopped by the user.' : 'Interrupted.');
+        syncHistory();
         if (stopped) {
           push({ kind: 'notice', text: 'Stopped.' });
         } else {
           // Nothing was answered: drop this user turn and give the text and images back.
           if (history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
             history.current.length = snapshot;
+            syncHistory();
             setInput((cur) => (cur ? cur : text));
             setPending((cur) => (cur.length ? cur : images));
             setItems((prev) => {
@@ -515,7 +572,7 @@ export function AssistantPanel() {
         setBusy(false);
       }
     },
-    [mode, push],
+    [mode, push, syncHistory],
   );
 
   const send = useCallback(() => {
@@ -531,6 +588,7 @@ export function AssistantPanel() {
   const clearChat = useCallback(() => {
     abortRef.current?.abort();
     history.current = [];
+    useAssistantHistoryStore.getState().clearHistory();
     resetDesignLoop();
     setItems([]);
     setApplied({});

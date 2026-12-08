@@ -10,6 +10,7 @@ import type { BoardInstance, BoardKind } from '../types/board';
 import type { Component } from '../types/components';
 import type { Wire } from '../types/wire';
 import type { SimulationSnapshot } from '../lib/simulationHistoryApi';
+import type { ChatMessage } from '../lib/aiApi';
 
 export interface WorkspacePayload {
   boards: BoardInstance[];
@@ -17,6 +18,7 @@ export interface WorkspacePayload {
   components: Component[];
   wires: Wire[];
   activeBoardId: string | null;
+  aiHistory: ChatMessage[];
 }
 
 export function snapshotToWorkspacePayload(snapshot: SimulationSnapshot): WorkspacePayload {
@@ -77,5 +79,12 @@ export function snapshotToWorkspacePayload(snapshot: SimulationSnapshot): Worksp
       ? snapshot.active_board_id
       : (boards[0]?.id ?? null);
 
-  return { boards, fileGroups, components, wires, activeBoardId };
+  return {
+    boards,
+    fileGroups,
+    components,
+    wires,
+    activeBoardId,
+    aiHistory: snapshot.ai_history ?? [],
+  };
 }

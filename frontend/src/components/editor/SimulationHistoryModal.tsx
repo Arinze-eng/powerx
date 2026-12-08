@@ -3,6 +3,7 @@ import { simulationHistoryApi, type SimulationHistoryItem } from '../../lib/simu
 import { useProjectStore } from '../../store/useProjectStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
+import { useAssistantHistoryStore } from '../../store/useAssistantHistoryStore';
 import './SimulationHistoryModal.css';
 
 const PAGE_SIZE = 30;
@@ -14,6 +15,7 @@ export function SimulationHistoryModal({ isOpen, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
 
@@ -74,11 +76,26 @@ export function SimulationHistoryModal({ isOpen, onClose }: Props) {
       const payload = snapshotToWorkspacePayload(entry.snapshot);
       useProjectStore.getState().clearCurrentProject();
       useSimulatorStore.getState().loadProjectState(payload);
+      useAssistantHistoryStore.getState().setHistory(payload.aiHistory);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not restore this simulation.');
     } finally {
       setRestoringId(null);
+    }
+  };
+
+  const remove = async (item: SimulationHistoryItem) => {
+    if (!window.confirm(`Delete “${item.name}” from simulation history? This cannot be undone.`)) return;
+    setDeletingId(item.id);
+    setError('');
+    try {
+      await simulationHistoryApi.delete(item.id);
+      setItems((previous) => previous.filter((entry) => entry.id !== item.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete this simulation.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -100,7 +117,7 @@ export function SimulationHistoryModal({ isOpen, onClose }: Props) {
         <header className="simulation-history-header">
           <div>
             <h2 id="simulation-history-title">Simulation history</h2>
-            <p>Each run saves a private snapshot of your circuit and code.</p>
+            <p>Each run saves your private circuit, code, and AI conversation so you can continue later.</p>
           </div>
           <button
             type="button"
@@ -136,9 +153,18 @@ export function SimulationHistoryModal({ isOpen, onClose }: Props) {
                 <button
                   type="button"
                   onClick={() => void restore(item)}
-                  disabled={restoringId !== null}
+                  disabled={restoringId !== null || deletingId !== null}
                 >
                   {restoringId === item.id ? 'Restoring…' : 'Restore'}
+                </button>
+                <button
+                  type="button"
+                  className="simulation-history-delete"
+                  onClick={() => void remove(item)}
+                  disabled={restoringId !== null || deletingId !== null}
+                  aria-label={`Delete ${item.name}`}
+                >
+                  {deletingId === item.id ? 'Deleting…' : 'Delete'}
                 </button>
               </article>
             ))}

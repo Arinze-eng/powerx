@@ -70,6 +70,7 @@ import { ThemeToggle } from '../layout/ThemeToggle';
 import { getResolvedTheme } from '../../lib/theme';
 import { isSeatWire } from '../../utils/breadboardNets';
 import { printFullCircuitDiagram } from '../../utils/printCircuitDiagram';
+import { persistedAssistantHistory } from '../../store/useAssistantHistoryStore';
 
 /**
  * Output-console group for circuit pre-flight + runtime faults. Routing these
@@ -861,7 +862,11 @@ export const EditorToolbar = ({
       'Boardless circuit'
     ).trim();
     const payload = buildSavePayload({ name, isPublic: false });
-    const snapshot: SimulationSnapshot = { ...payload, active_board_id: sim.activeBoardId };
+    const snapshot: SimulationSnapshot = {
+      ...payload,
+      active_board_id: sim.activeBoardId,
+      ai_history: persistedAssistantHistory(),
+    };
     void simulationHistoryApi
       .create(name, payload.board_type, snapshot)
       .then(() => window.dispatchEvent(new Event('simulation-history-updated')))

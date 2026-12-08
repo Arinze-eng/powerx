@@ -1,9 +1,11 @@
 import { getApiBase } from './apiBase';
 import { getToken } from './authApi';
 import type { ProjectSaveData } from '../services/projectService';
+import type { ChatMessage } from './aiApi';
 
 export interface SimulationSnapshot extends ProjectSaveData {
   active_board_id: string | null;
+  ai_history?: ChatMessage[];
 }
 
 export interface SimulationHistoryItem {
@@ -50,4 +52,6 @@ export const simulationHistoryApi = {
     request<SimulationHistoryItem & { snapshot: SimulationSnapshot }>(
       `/simulation-history/${encodeURIComponent(id)}`,
     ),
+  delete: (id: string) =>
+    request<{ deleted: boolean }>(`/simulation-history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

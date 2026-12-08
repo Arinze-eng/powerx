@@ -17,6 +17,7 @@ import { snapshotToWorkspacePayload } from '../utils/simulationSnapshot';
 import type { SimulationSnapshot } from '../lib/simulationHistoryApi';
 import type { Component } from '../types/components';
 import type { Wire } from '../types/wire';
+import { useAssistantHistoryStore } from '../store/useAssistantHistoryStore';
 
 /** Save as EditorToolbar does, then pass through the server's JSON storage. */
 function takeSnapshot(): SimulationSnapshot {
@@ -57,6 +58,7 @@ function groupsOf(boardIds: string[]) {
 describe('simulation history round trip', () => {
   beforeEach(() => {
     useSimulatorStore.setState({ components: [], wires: [] });
+    useAssistantHistoryStore.getState().clearHistory();
   });
 
   it('restores code, circuit and the active board after a run', () => {
@@ -137,5 +139,18 @@ describe('simulation history round trip', () => {
     const board = useSimulatorStore.getState().boards.find((b) => b.id === uno.id)!;
     expect(board.libraries).toEqual(['Servo']);
     expect(board.rotation).toBe(90);
+  });
+
+  it('restores the AI transcript with the simulation workspace', () => {
+    const snapshot = takeSnapshot();
+    snapshot.ai_history = [
+      { role: 'user', content: 'Build a regulated power circuit.' },
+      { role: 'assistant', content: 'I placed the power components and checked the circuit.' },
+    ];
+
+    const payload = snapshotToWorkspacePayload(snapshot);
+    useAssistantHistoryStore.getState().setHistory(payload.aiHistory);
+
+    expect(useAssistantHistoryStore.getState().history).toEqual(snapshot.ai_history);
   });
 });

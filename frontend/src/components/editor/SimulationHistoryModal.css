@@ -102,6 +102,10 @@
   background: var(--wb-6);
 }
 
+.simulation-history-item .simulation-history-delete {
+  color: var(--color-feedback-error);
+}
+
 .simulation-history-item button:disabled,
 .simulation-history-more:disabled {
   opacity: 0.55;

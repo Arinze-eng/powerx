@@ -57,3 +57,14 @@ async def get_history(
     if not entry:
         raise HTTPException(status_code=404, detail="Simulation history item not found")
     return entry
+
+
+@router.delete("/simulation-history/{entry_id}", dependencies=[Depends(require_auth_enabled)])
+async def delete_history(
+    entry_id: UUID,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, bool]:
+    deleted = await service.delete_for_user(user["id"], entry_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Simulation history item not found")
+    return {"deleted": True}
