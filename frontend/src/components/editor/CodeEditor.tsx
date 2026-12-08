@@ -1,7 +1,6 @@
 import Editor, { type Monaco } from '@monaco-editor/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, X } from 'lucide-react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useCompileLogsStore } from '../../store/useCompileLogsStore';
@@ -12,13 +11,11 @@ import { CHIP_JSON_SCHEMA, CHIP_JSON_SCHEMA_URI } from './chipJsonSchema';
 import { defineVelxioThemes, monacoThemeFor } from './monacoThemes';
 import { useResolvedTheme } from '../../hooks/useTheme';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
-import { copyText } from '../../lib/clipboard';
 import {
   hasDocumentFormatter,
   registerCodeFormatters,
   setFormatterMessages,
 } from './codeFormatters';
-import './CodeEditor.css';
 
 function getLanguage(filename: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
@@ -37,8 +34,15 @@ function getLanguage(filename: string): string {
 }
 
 export const CodeEditor = () => {
-  const { files, activeFileId, activeGroupId, setFileContent, fontSize, manifestViewBoardId, revealLocation } =
-    useEditorStore();
+  const {
+    files,
+    activeFileId,
+    activeGroupId,
+    setFileContent,
+    fontSize,
+    manifestViewBoardId,
+    revealLocation,
+  } = useEditorStore();
   const boards = useSimulatorStore((s) => s.boards);
   // App-wide light/dark, not an editor-only setting: the editor sits flush
   // against the canvas and the panels, so it follows the same switch.
@@ -46,20 +50,6 @@ export const CodeEditor = () => {
   const activeFile = files.find((f) => f.id === activeFileId);
   const language = activeFile ? getLanguage(activeFile.name) : 'cpp';
   const { t } = useTranslation();
-  const [copyFeedback, setCopyFeedback] = useState<'copied' | 'failed' | null>(null);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-  }, []);
-
-  const handleCopyFullCode = async () => {
-    if (!activeFile) return;
-    const copied = await copyText(activeFile.content);
-    setCopyFeedback(copied ? 'copied' : 'failed');
-    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-    copyFeedbackTimer.current = setTimeout(() => setCopyFeedback(null), 2400);
-  };
-
   // The live editor instance, so the Edit menu's "Format document" can drive
   // Monaco's own format action (the same one the right-click menu and
   // Shift+Alt+F run). Re-set on every file switch: the editor is keyed by
@@ -84,11 +74,19 @@ export const CodeEditor = () => {
     const markers: MonacoEditor.IMarkerData[] = [];
     if (activeFile && !manifestViewBoardId) {
       for (const { location } of compileLogs) {
-        if (location?.groupId !== activeGroupId || location.fileId !== activeFile.id ||
-            location.name !== activeFile.name || location.content !== activeFile.content) continue;
+        if (
+          location?.groupId !== activeGroupId ||
+          location.fileId !== activeFile.id ||
+          location.name !== activeFile.name ||
+          location.content !== activeFile.content
+        )
+          continue;
         const position = model.validatePosition(location.position);
         markers.push({
-          severity: location.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+          severity:
+            location.severity === 'error'
+              ? monaco.MarkerSeverity.Error
+              : monaco.MarkerSeverity.Warning,
           source: 'Compiler',
           message: location.message,
           startLineNumber: position.lineNumber,
@@ -101,8 +99,14 @@ export const CodeEditor = () => {
     monaco.editor.setModelMarkers(model, 'velxio-compiler', markers);
   }, [instance, compileLogs, activeGroupId, activeFile, manifestViewBoardId]);
   useEffect(() => {
-    if (!instance || manifestViewBoardId || !revealLocation ||
-        revealLocation.fileId !== activeFileId || revealLocation.groupId !== activeGroupId) return;
+    if (
+      !instance ||
+      manifestViewBoardId ||
+      !revealLocation ||
+      revealLocation.fileId !== activeFileId ||
+      revealLocation.groupId !== activeGroupId
+    )
+      return;
     const position = instance.getModel()?.validatePosition(revealLocation.position);
     if (!position) return;
     instance.setPosition(position);
@@ -120,11 +124,13 @@ export const CodeEditor = () => {
       ['edit.find', 'actions.find'],
       ['edit.replace', 'editor.action.startFindReplaceAction'],
     ] as const;
-    const removers = editActions.map(([id, action]) => registerEditorCommand(id, () => {
-      if (!instance.getModel()) return;
-      instance.focus();
-      instance.trigger('editMenu', action, null);
-    }));
+    const removers = editActions.map(([id, action]) =>
+      registerEditorCommand(id, () => {
+        if (!instance.getModel()) return;
+        instance.focus();
+        instance.trigger('editMenu', action, null);
+      }),
+    );
     return () => removers.forEach((remove) => remove());
   }, [instance, activeFileId, manifestViewBoardId]);
   useEffect(() => {
@@ -203,50 +209,11 @@ export const CodeEditor = () => {
   }
 
   return (
-    <div className="code-editor-shell">
-      {activeFile && (
-        <div className="code-editor-copybar">
-          <button
-            type="button"
-            className="code-editor-copy-button"
-            onClick={handleCopyFullCode}
-            aria-label={t('editor.toolbar.copyFullCode', 'Copy full code')}
-            title={t('editor.toolbar.copyFullCodeTitle', 'Copy the entire {{filename}} file', {
-              filename: activeFile.name,
-            })}
-          >
-            {copyFeedback === 'copied' ? (
-              <Check size={18} aria-hidden />
-            ) : copyFeedback === 'failed' ? (
-              <X size={18} aria-hidden />
-            ) : (
-              <Copy size={18} aria-hidden />
-            )}
-            <span>
-              {copyFeedback === 'copied'
-                ? t('editor.toolbar.codeCopied', 'Copied!')
-                : copyFeedback === 'failed'
-                  ? t('editor.toolbar.copyCodeFailed', 'Copy failed')
-                  : t('editor.toolbar.copyFullCode', 'Copy full code')}
-            </span>
-          </button>
-          <span className="code-editor-copy-status" role="status" aria-live="polite">
-            {copyFeedback === 'copied'
-              ? t('editor.toolbar.codeCopiedStatus', '{{filename}} copied in full', {
-                  filename: activeFile.name,
-                })
-              : copyFeedback === 'failed'
-                ? t('editor.toolbar.copyCodeFailedStatus', 'Could not copy {{filename}}', {
-                    filename: activeFile.name,
-                  })
-                : ''}
-          </span>
-        </div>
-      )}
+    <div style={{ height: '100%', width: '100%' }}>
       <Editor
         // key forces a fresh editor instance per file (preserves undo/redo per file)
         key={activeFileId}
-        height="calc(100% - 48px)"
+        height="100%"
         language={language}
         theme={theme}
         value={activeFile?.content ?? ''}

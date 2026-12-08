@@ -91,6 +91,29 @@
   cursor: not-allowed;
 }
 
+.tb-btn-copy-code {
+  width: 36px;
+  height: 36px;
+  color: var(--color-action-primary);
+  touch-action: manipulation;
+}
+
+.tb-btn-copy-code:hover:not(:disabled) {
+  background: var(--color-accent-soft);
+}
+
+.tb-copy-code-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Compile — accent blue (token, not neon) */
 .tb-btn-compile {
   color: var(--color-action-primary);
@@ -434,11 +457,6 @@
 
 /* ── Overflow (…) menu ──────────────────────────── */
 
-
-
-
-
-
 /* ── Run split-button (multi-board: primary Run = all boards + menu) ──── */
 .tb-run-split {
   position: relative;
@@ -505,7 +523,6 @@
   opacity: 0.5;
   cursor: default;
 }
-
 
 /* Pro pill — signals premium items in the overflow menu BEFORE the user
    clicks. Used in place of a hidden gate so free users aren't surprised

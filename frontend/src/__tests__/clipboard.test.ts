@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { copyText } from '../lib/clipboard';
 
 const realClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+const realUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
 
 function setClipboard(value: unknown) {
   Object.defineProperty(navigator, 'clipboard', { value, configurable: true });
@@ -11,6 +12,7 @@ function setClipboard(value: unknown) {
 afterEach(() => {
   if (realClipboard) Object.defineProperty(navigator, 'clipboard', realClipboard);
   else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+  if (realUserAgent) Object.defineProperty(navigator, 'userAgent', realUserAgent);
   vi.restoreAllMocks();
   document.body.innerHTML = '';
 });
@@ -42,6 +44,7 @@ describe('copyText', () => {
     const exec = vi.fn(() => {
       const area = document.querySelector('textarea');
       expect(area?.value).toBe(fullSource);
+      expect(document.activeElement).toBe(area);
       expect(area?.selectionStart).toBe(0);
       expect(area?.selectionEnd).toBe(fullSource.length);
       return true;
@@ -50,6 +53,29 @@ describe('copyText', () => {
 
     await expect(copyText(fullSource)).resolves.toBe(true);
     expect(exec).toHaveBeenCalledWith('copy');
+  });
+
+  it('uses a synchronous full-file fallback for iPhone browsers', async () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+      configurable: true,
+    });
+    const writeText = vi.fn().mockRejectedValue(new Error('permission denied'));
+    setClipboard({ writeText });
+    const fullSource = 'first line\n'.repeat(5000);
+    const exec = vi.fn(() => {
+      const area = document.querySelector('textarea');
+      expect(area?.value).toBe(fullSource);
+      expect(document.activeElement).toBe(area);
+      expect(area?.selectionStart).toBe(0);
+      expect(area?.selectionEnd).toBe(fullSource.length);
+      return true;
+    });
+    (document as unknown as { execCommand: unknown }).execCommand = exec;
+
+    await expect(copyText(fullSource)).resolves.toBe(true);
+    expect(exec).toHaveBeenCalledWith('copy');
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it('falls back when writeText rejects', async () => {

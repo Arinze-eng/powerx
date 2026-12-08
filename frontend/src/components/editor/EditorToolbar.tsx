@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { CircleAlert, History, X } from 'lucide-react';
+import { Check, CircleAlert, Copy, History, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
@@ -40,6 +40,7 @@ import { useProjectStore } from '../../store/useProjectStore';
 import { getToken } from '../../lib/authApi';
 import { simulationHistoryApi, type SimulationSnapshot } from '../../lib/simulationHistoryApi';
 import { buildSavePayload } from '../../utils/projectPayload';
+import { copyText } from '../../lib/clipboard';
 import { triggerDownloadVlx } from '../../utils/vlxFile';
 import { compileProgress, MULTI_BOARD_PROGRESS_ID } from '../../store/useCompileProgressStore';
 import { LibraryManagerModal } from '../simulator/LibraryManagerModal';
@@ -193,7 +194,8 @@ export const EditorToolbar = ({
   rightSlot,
 }: EditorToolbarProps) => {
   const { t } = useTranslation();
-  const { files, codeChangedSinceLastCompile, markCompiled } = useEditorStore();
+  const { files, activeFileId, codeChangedSinceLastCompile, markCompiled } = useEditorStore();
+  const activeCodeFile = files.find((file) => file.id === activeFileId);
   const {
     boards,
     activeBoardId,
@@ -293,6 +295,8 @@ export const EditorToolbar = ({
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [missingLibHint, setMissingLibHint] = useState(false);
+  const [copyCodeStatus, setCopyCodeStatus] = useState<'copied' | 'failed' | null>(null);
+  const copyCodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Split-button menu for the multi-board Run control ("Run all" / "Run active only").
   const [runMenuOpen, setRunMenuOpen] = useState(false);
   const [simulationHistoryOpen, setSimulationHistoryOpen] = useState(false);
@@ -306,6 +310,22 @@ export const EditorToolbar = ({
   // when it lands, or the button stays hidden until something else changes.
   const [, setFlashImplTick] = useState(0);
   useEffect(() => onWebFlashImplChange(() => setFlashImplTick((n) => n + 1)), []);
+  useEffect(
+    () => () => {
+      if (copyCodeTimer.current) clearTimeout(copyCodeTimer.current);
+    },
+    [],
+  );
+
+  const copyFullCode = async () => {
+    const { files: activeFiles, activeFileId } = useEditorStore.getState();
+    const activeFile = activeFiles.find((file) => file.id === activeFileId);
+    if (!activeFile) return;
+    const copied = await copyText(activeFile.content);
+    setCopyCodeStatus(copied ? 'copied' : 'failed');
+    if (copyCodeTimer.current) clearTimeout(copyCodeTimer.current);
+    copyCodeTimer.current = setTimeout(() => setCopyCodeStatus(null), 2200);
+  };
 
   // Open the Library Manager when another component (e.g. the velxio.json entry
   // in the FileExplorer) asks for it via a window event. Avoids prop-drilling
@@ -2323,6 +2343,31 @@ export const EditorToolbar = ({
                 <polyline points="4 17 10 11 4 5" />
                 <line x1="12" y1="19" x2="20" y2="19" />
               </svg>
+            </button>
+            <button
+              type="button"
+              className="tb-btn tb-btn-copy-code"
+              onClick={() => void copyFullCode()}
+              disabled={!activeCodeFile}
+              aria-label={t('editor.toolbar.copyFullCode', 'Copy full code')}
+              title={t('editor.toolbar.copyFullCodeTitle', 'Copy the entire {{filename}} file', {
+                filename: activeCodeFile?.name ?? '',
+              })}
+            >
+              {copyCodeStatus === 'copied' ? (
+                <Check size={18} aria-hidden />
+              ) : copyCodeStatus === 'failed' ? (
+                <X size={18} aria-hidden />
+              ) : (
+                <Copy size={18} aria-hidden />
+              )}
+              <span className="tb-copy-code-status" role="status" aria-live="polite">
+                {copyCodeStatus === 'copied'
+                  ? t('editor.toolbar.codeCopied', 'Copied!')
+                  : copyCodeStatus === 'failed'
+                    ? t('editor.toolbar.copyCodeFailed', 'Copy failed')
+                    : ''}
+              </span>
             </button>
             <ThemeToggle />
             {rightSlot}
