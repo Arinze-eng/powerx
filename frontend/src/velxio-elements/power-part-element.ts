@@ -151,6 +151,11 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'ldo-ka78r05': 'LDO 5V',
   'boost-ncp1400': 'Boost',
   'buck-lm2596': 'Buck',
+  'lipo-charger-mcp73831': 'LiPo charger',
+  'motor-driver-tb6612fng': 'Motor driver',
+  'ldo-lm1117': 'LDO 3.3V',
+  'bjt-bd237': 'NPN 2A',
+  'bjt-bd238': 'PNP 2A',
 };
 
 /** The tag each power part is registered under. */
@@ -162,6 +167,11 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'ldo-ka78r05': 'velxio-ldo-ka78r05',
   'boost-ncp1400': 'velxio-boost-ncp1400',
   'buck-lm2596': 'velxio-buck-lm2596',
+  'lipo-charger-mcp73831': 'velxio-lipo-charger-mcp73831',
+  'motor-driver-tb6612fng': 'velxio-motor-driver-tb6612fng',
+  'ldo-lm1117': 'velxio-ldo-lm1117',
+  'bjt-bd237': 'velxio-bjt-bd237',
+  'bjt-bd238': 'velxio-bjt-bd238',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.

@@ -15,6 +15,11 @@ import '../velxio-elements/power-part-element';
 
 const components = (metadata as { components: ComponentMetadata[] }).components;
 const POWER_IDS = Object.keys(POWER_PART_TAGS);
+// Every part is 'analog' in the catalog except the motor driver, which sits
+// with the L293D under 'electromech'.
+const POWER_PART_CATEGORY: Record<string, string> = {
+  'motor-driver-tb6612fng': 'electromech',
+};
 
 type Spice = Parameters<typeof componentToSpice>[0];
 
@@ -28,11 +33,14 @@ function emit(
 }
 
 describe('power parts: catalog', () => {
-  it('lists the seven parts in the component metadata with their tags', () => {
+  it('lists every power part in the component metadata with its tag and category', () => {
     for (const id of POWER_IDS) {
       const entry = components.find((c) => c.id === id);
       expect(entry, id).toBeDefined();
-      expect(entry).toMatchObject({ tagName: POWER_PART_TAGS[id], category: 'analog' });
+      expect(entry).toMatchObject({
+        tagName: POWER_PART_TAGS[id],
+        category: POWER_PART_CATEGORY[id] ?? 'analog',
+      });
       expect(entry!.tags).toContain('power');
     }
   });
@@ -57,16 +65,18 @@ describe('power parts: catalog', () => {
 
 describe('power parts: layout', () => {
   // Leads may run a little past the drawing (the LDO's legs, the battery's
-  // terminals), so pins get a margin of 16 px beyond the box.
+  // terminals, the transistor's 10-unit legs, about 19 px at this size), so
+  // pins get a margin of 24 px beyond the box. The art draws with overflow
+  // visible, so the leg tips show and wires land on them.
   it.each(POWER_IDS)('%s has its pins on or near the drawing', (id) => {
     const layout = powerPartLayout(POWER_PART_GEOMETRY[id]);
     expect(Math.max(layout.width, layout.height)).toBeCloseTo(POWER_PART_SIZE_PX, 0);
     expect(layout.pins.length).toBe(Object.keys(POWER_PART_GEOMETRY[id].pins).length);
     for (const pin of layout.pins) {
-      expect(pin.x, `${id} ${pin.name} x`).toBeGreaterThanOrEqual(-16);
-      expect(pin.x, `${id} ${pin.name} x`).toBeLessThanOrEqual(layout.width + 16);
-      expect(pin.y, `${id} ${pin.name} y`).toBeGreaterThanOrEqual(-16);
-      expect(pin.y, `${id} ${pin.name} y`).toBeLessThanOrEqual(layout.height + 16);
+      expect(pin.x, `${id} ${pin.name} x`).toBeGreaterThanOrEqual(-24);
+      expect(pin.x, `${id} ${pin.name} x`).toBeLessThanOrEqual(layout.width + 24);
+      expect(pin.y, `${id} ${pin.name} y`).toBeGreaterThanOrEqual(-24);
+      expect(pin.y, `${id} ${pin.name} y`).toBeLessThanOrEqual(layout.height + 24);
     }
   });
 
@@ -79,6 +89,14 @@ describe('power parts: layout', () => {
       'ldo-ka78r05': ['VIN', 'VOUT', 'GND'],
       'boost-ncp1400': ['VIN', 'VOUT', 'GND'],
       'buck-lm2596': ['IN+', 'IN-', 'OUT+', 'OUT-'],
+      'lipo-charger-mcp73831': ['VIN', 'VBAT', 'GND', 'PROG', 'STAT'],
+      'motor-driver-tb6612fng': [
+        'AIN1', 'AIN2', 'PWMA', 'STBY', 'AO1', 'AO2', 'BIN1', 'BIN2',
+        'PWMB', 'BO1', 'BO2', 'VCC', 'VM', 'GND',
+      ],
+      'ldo-lm1117': ['VIN', 'VOUT', 'GND'],
+      'bjt-bd237': ['B', 'C', 'E'],
+      'bjt-bd238': ['B', 'C', 'E'],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -162,6 +180,38 @@ describe('power parts: SPICE', () => {
     expect(e?.cards[0]).toContain('max(0, min(3.3, V(vin,0)-0.5))');
     expect(e?.cards.join('\n')).toContain('*0.9)');
     expect(e?.supplies).toEqual(['vout']);
+  });
+
+  it('LM1117 defaults to 3.3 V and takes its setpoint from vout', () => {
+    const d = emit('ldo-lm1117', { VIN: 'vin', GND: '0', VOUT: 'vout' });
+    expect(d?.cards[0]).toContain('max(0, min(V(vin)-V(0)-1.2, 3.3))');
+    const e = emit('ldo-lm1117', { VIN: 'vin', GND: '0', VOUT: 'vout' }, { vout: '5' });
+    expect(e?.cards[0]).toContain('min(V(vin)-V(0)-1.2, 5)');
+    expect(d?.supplies).toEqual(['vout']);
+  });
+
+  it('LiPo charger holds VBAT at 4.2 V less the 0.3 V it needs above the cell', () => {
+    const e = emit('lipo-charger-mcp73831', { VIN: 'vin', GND: '0', VBAT: 'vbat', PROG: null, STAT: null });
+    expect(e?.cards[0]).toContain('max(0, min(4.2, V(vin)-V(0)-0.3))');
+    expect(e?.supplies).toEqual(['vbat']);
+  });
+
+  it('BD237 and BD238 emit a Gummel-Poon card of their own polarity', () => {
+    const npn = emit('bjt-bd237', { C: 'c', B: 'b', E: 'e' });
+    const pnp = emit('bjt-bd238', { C: 'c', B: 'b', E: 'e' });
+    expect([...npn!.modelsUsed].join('\n')).toMatch(/\.model QBD237 NPN\(/);
+    expect([...pnp!.modelsUsed].join('\n')).toMatch(/\.model QBD238 PNP\(/);
+  });
+
+  it('TB6612 short-brakes on PWM low: the low side sinks while the other input is low', () => {
+    const e = emit('motor-driver-tb6612fng', {
+      AIN1: 'a1', AIN2: 'a2', PWMA: 'pwm', STBY: 'stby', AO1: 'o1', AO2: 'o2',
+      VCC: 'vcc', VM: 'vm', GND: '0',
+    });
+    const snk = e!.cards.find((c) => c.startsWith('B_p1_a1_snk'));
+    expect(snk).toBeDefined();
+    expect(snk).toContain('min(1,');
+    expect(snk).toContain('(1 - ');
   });
 
   it('returns null for a part with a pin left unwired', () => {

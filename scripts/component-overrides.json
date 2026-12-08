@@ -3191,6 +3191,110 @@
         "power",
         "regulator"
       ]
+    },
+    {
+      "id": "lipo-charger-mcp73831",
+      "tagName": "velxio-lipo-charger-mcp73831",
+      "name": "LiPo Charger (MCP73831)",
+      "category": "analog",
+      "description": "Single-cell LiPo charger. Holds the battery at 4.2 V while VIN is at least 0.3 V above it, and drops out below that. Charge current is not limited: the battery takes whatever its own resistance allows.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "tags": [
+        "lipo",
+        "charger",
+        "battery",
+        "li-ion",
+        "mcp73831",
+        "power"
+      ]
+    },
+    {
+      "id": "motor-driver-tb6612fng",
+      "tagName": "velxio-motor-driver-tb6612fng",
+      "name": "Motor Driver (TB6612FNG)",
+      "category": "electromech",
+      "description": "Dual H-bridge motor driver. IN1/IN2 set each channel's direction and STBY low disables both. PWM low is a short brake, so tie PWM high for full speed. Modelled as a quasi-static logic gate, not an average.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 14,
+      "tags": [
+        "motor driver",
+        "h-bridge",
+        "tb6612",
+        "dual",
+        "dc motor",
+        "power"
+      ]
+    },
+    {
+      "id": "ldo-lm1117",
+      "tagName": "velxio-ldo-lm1117",
+      "name": "LDO (LM1117-3.3)",
+      "category": "analog",
+      "description": "3.3 V low-dropout regulator: holds vout (3.3 V by default) once the input is at least 1.2 V above it. The voltage it drops is dissipated as heat.",
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "3.3",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "3.3"
+      },
+      "pinCount": 3,
+      "tags": [
+        "ldo",
+        "regulator",
+        "linear",
+        "3.3v",
+        "lm1117",
+        "low dropout",
+        "power",
+        "voltage regulator"
+      ]
+    },
+    {
+      "id": "bjt-bd237",
+      "tagName": "velxio-bjt-bd237",
+      "name": "NPN Power Transistor (BD237)",
+      "category": "analog",
+      "description": "NPN power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "bd237",
+        "npn",
+        "transistor",
+        "bjt",
+        "power transistor",
+        "2a",
+        "power"
+      ]
+    },
+    {
+      "id": "bjt-bd238",
+      "tagName": "velxio-bjt-bd238",
+      "name": "PNP Power Transistor (BD238)",
+      "category": "analog",
+      "description": "PNP power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "bd238",
+        "pnp",
+        "transistor",
+        "bjt",
+        "power transistor",
+        "2a",
+        "power"
+      ]
     }
   ],
   "led": {

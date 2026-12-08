@@ -17,6 +17,17 @@ Source files (Fritzing `svg/core/`):
 | ldo-ka78r05.svg | breadboard/KA78R05_Low_Dropout_Voltage_Regulator_f20bf48_002.svg |
 | boost-ncp1400.svg | breadboard/NCP1400_5V_Step-Up_v11_breadboard.svg |
 | buck-lm2596.svg | breadboard/RioRand_LM2596_94ce9810d0922bc731e2f315085d46ab_1_breadboard.svg |
+| lipo-charger-mcp73831.svg | breadboard/sparkfun-poweric_sot23-5_breadboard.svg |
+| motor-driver-tb6612fng.svg | breadboard/SSOP24_breadboard.svg |
+| ldo-lm1117.svg | breadboard/sparkfun-poweric_sot223_breadboard.svg |
+| bjt-bd237.svg | breadboard/powertransistor_npn.svg |
+| bjt-bd238.svg | breadboard/powertransistor_pnp.svg |
+
+Note on `motor-driver-tb6612fng.svg`: the artwork comes from Fritzing's
+SSOP-24 breadboard image, and the connector names are taken from the Fritzing
+part `sparkfun-poweric-tb6621fng-.fzp`, whose title and file name read
+TB6621FNG. The pinout (AIN1, AIN2, PWMA, STBY, AO1, AO2, BIN1, BIN2, PWMB,
+BO1, BO2, VCC, VM, GND) is that of the TB6612FNG, which is the part modelled.
 
 Pin positions in `frontend/src/velxio-elements/power-part-geometry.ts` are
 derived from the Fritzing breadboard connectors (`scripts/power-parts/build-assets.py`).

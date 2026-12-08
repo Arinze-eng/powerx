@@ -46,4 +46,29 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     pins: { 'IN+': { x: 60.722, y: 60.334 }, 'IN-': { x: 61.444, y: 841.83 }, 'OUT+': { x: 1829.8, y: 60.52 }, 'OUT-': { x: 1830.2, y: 844.54 } },
     source: 'breadboard/RioRand_LM2596_94ce9810d0922bc731e2f315085d46ab_1_breadboard.svg',
   },
+  'lipo-charger-mcp73831': {
+    viewBox: [0, 0, 300, 400],
+    pins: { 'VIN': { x: 250.0, y: 50.0 }, 'VBAT': { x: 250.0, y: 350.0 }, 'GND': { x: 150.0, y: 350.0 }, 'PROG': { x: 150.0, y: 50.0 }, 'STAT': { x: 50.0, y: 350.0 } },
+    source: 'breadboard/sparkfun-poweric_sot23-5_breadboard.svg',
+  },
+  'motor-driver-tb6612fng': {
+    viewBox: [0, 0, 86.4, 43.2],
+    pins: { 'AIN1': { x: 25.2, y: 3.6 }, 'AIN2': { x: 18.0, y: 3.6 }, 'PWMA': { x: 10.8, y: 3.6 }, 'STBY': { x: 39.6, y: 3.6 }, 'AO1': { x: 3.6, y: 39.6 }, 'AO2': { x: 32.4, y: 39.6 }, 'BIN1': { x: 54.0, y: 3.6 }, 'BIN2': { x: 61.2, y: 3.6 }, 'PWMB': { x: 68.4, y: 3.6 }, 'BO1': { x: 75.6, y: 39.6 }, 'BO2': { x: 46.8, y: 39.6 }, 'VCC': { x: 32.4, y: 3.6 }, 'VM': { x: 3.6, y: 3.6 }, 'GND': { x: 46.8, y: 3.6 } },
+    source: 'breadboard/SSOP24_breadboard.svg',
+  },
+  'ldo-lm1117': {
+    viewBox: [0, 0, 333, 600],
+    pins: { 'VIN': { x: 216.5, y: 50.0 }, 'VOUT': { x: 216.5, y: 550.0 }, 'GND': { x: 116.5, y: 550.0 } },
+    source: 'breadboard/sparkfun-poweric_sot223_breadboard.svg',
+  },
+  'bjt-bd237': {
+    viewBox: [0, 0, 36.998, 62.317],
+    pins: { 'B': { x: 9.001, y: 72.317 }, 'C': { x: 18.999, y: 72.317 }, 'E': { x: 28.997, y: 72.317 } },
+    source: 'breadboard/powertransistor_npn.svg',
+  },
+  'bjt-bd238': {
+    viewBox: [0, 0, 36.998, 62.317],
+    pins: { 'B': { x: 9.001, y: 72.317 }, 'C': { x: 18.999, y: 72.317 }, 'E': { x: 28.997, y: 72.317 } },
+    source: 'breadboard/powertransistor_pnp.svg',
+  },
 };

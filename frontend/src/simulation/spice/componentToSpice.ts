@@ -1152,6 +1152,57 @@ const MAPPERS: Record<string, Mapper> = {
     };
   },
 
+  // LM1117 (SOT-223) 3.3 V LDO, fixed: the ADJ pin is its ground. It holds
+  // vout (3.3 V unless the part's vout property says otherwise) down to
+  // 1.2 V of dropout (the datasheet's maximum at 800 mA).
+  'ldo-lm1117': (comp, netLookup) => {
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    const setpoint = converterSetpoint(comp, 3.3);
+    return {
+      cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-1.2, ${setpoint}))`),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
+  },
+  // MCP73831 single-cell LiPo charger: VBAT held at the 4.2 V float voltage
+  // while VIN is at least 0.3 V above it, dropping out below that. Only the
+  // voltage is modelled: the charge current (PROG sets 1000 V / R_PROG) is
+  // not limited, and STAT is not driven, so a battery across VBAT takes
+  // whatever current its own resistance allows.
+  'lipo-charger-mcp73831': (comp, netLookup) => {
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vbat = netLookup('VBAT');
+    if (!vin || !gnd || !vbat) return null;
+    return {
+      cards: regulatorCards(comp.id, vin, gnd, vbat, `max(0, min(4.2, V(${vin})-V(${gnd})-0.3))`),
+      modelsUsed: new Set(),
+      supplies: [vbat],
+    };
+  },
+  // BD237 (NPN) and BD238 (PNP), 80 V VCEO, 2 A: the ON Semiconductor
+  // Gummel-Poon cards from LTspice's standard.bjt (bd237 / bd238), with their
+  // CEO breakdown at the rated 80 V.
+  'bjt-bd237': (comp, netLookup) =>
+    bjtEmission(comp, netLookup, {
+      name: 'QBD237',
+      vceo: 80,
+      pnp: false,
+      model:
+        '.model QBD237 NPN(IS=3.39253p BF=108.002 NF=0.85 VAF=54.0829 IKF=1.0435 ISE=6.43245p NE=3.3968 BR=4.46493 NR=0.843007 VAR=4.13248 IKR=3.42156 ISC=3.89999e-13 NC=3.99 RB=8.81471 IRB=0.1 RBM=0.1 RE=0.00101545 RC=0.282939 XTB=0.1 XTI=1 EG=1.206 CJE=6.77107e-08 VJE=0.559947 MJE=0.503582 TF=10n XTF=1.35725 VTF=0.996034 ITF=0.999921 CJC=4.44295e-10 VJC=0.400232 MJC=0.41007 XCJC=0.803125 FC=0.598714 TR=100n PTF=0)',
+    }),
+  'bjt-bd238': (comp, netLookup) =>
+    bjtEmission(comp, netLookup, {
+      name: 'QBD238',
+      vceo: 80,
+      pnp: true,
+      model:
+        '.model QBD238 PNP(IS=6.82166e-13 BF=112.18 NF=0.852203 VAF=88.5742 IKF=0.971633 ISE=6.55349e-12 NE=3.38335 BR=4.87698 NR=0.829022 VAR=4.07273 IKR=6.06127 ISC=3.89994e-13 NC=3.99 RB=9.80893 IRB=0.1 RBM=0.1 RE=0.000963169 RC=0.239477 XTB=0.100036 XTI=1.0218 EG=1.206 CJE=6.4357e-08 VJE=0.569245 MJE=0.494207 TF=1e-08 XTF=1.35725 VTF=0.99604 ITF=0.999923 CJC=4.44225e-10 VJC=0.400202 MJC=0.41017 XCJC=0.803125 FC=0.59817 TR=100n PTF=0)',
+    }),
+
   // Behavioral model: V_out = min(V_in - V_dropout, V_nom). Dropout voltage
   // ≈ 2V for classic 78xx / 79xx series. When V_in is too low, V_out drops
   // to (V_in − V_dropout), matching real-chip behaviour in under-voltage,
@@ -1721,6 +1772,64 @@ const MAPPERS: Record<string, Mapper> = {
         '.model L293D_SNK D(Is=6.5e-10 N=2 Rs=0.22)',
         // One junction, 1.3 V at 0.6 A.
         '.model L293D_CLAMP D(Is=1e-12 N=1 Rs=1)',
+      ]),
+    };
+  },
+
+  // TB6612FNG dual H-bridge (Toshiba datasheet, H-SW control function table).
+  // STBY low: both outputs off (standby). STBY high: IN1 = IN2 = H is short
+  // brake at any PWM; IN1 = IN2 = L is stop (both outputs off, high impedance);
+  // IN1 != IN2 drives the motor with PWM high (CW or CCW) and short-brakes
+  // with PWM low. PWM low is a brake, not a coast, so an unwired PWM (200 kohm
+  // pull-down, reads LOW) brakes any drive: tie PWM high for full speed.
+  //
+  // Each output is a switch to VM (its high side) and a switch to ground (its
+  // low side), with Ron 0.25 ohm each: 0.5 ohm upper + lower (the datasheet's
+  // typical). Logic inputs switch at 0.5 Vcc, the midpoint of VIL 0.3 Vcc and
+  // VIH 0.7 Vcc. Every input has a 200 kohm pull-down, so an unwired input
+  // reads LOW (an unwired STBY is standby). With VCC unwired the threshold is
+  // 2.5 V, a 5 V logic supply. Clamp diodes sit on each output to VM and to
+  // ground: the body diodes of the output stage.
+  'motor-driver-tb6612fng': (comp, netLookup) => {
+    const vm = netLookup('VM');
+    const vcc = netLookup('VCC');
+    const thr = vcc ? `(0.5*V(${vcc}))` : 2.5;
+    const lvl = (net: string | null): string => (net ? logicStep(net, thr) : '0');
+    const stby = lvl(netLookup('STBY'));
+    const cards: string[] = [];
+    // Output AO1 is driven by IN1 (IN2 its complement), AO2 by IN2. The high
+    // side needs its own input high, the other input low and PWM high. The low
+    // side sinks when the other input is high (reverse, or a brake with IN1 =
+    // IN2 = H), or when PWM is low with its own input high (a brake).
+    for (const ch of ['A', 'B']) {
+      const pwm = lvl(netLookup(`PWM${ch}`));
+      const in1 = lvl(netLookup(`${ch}IN1`));
+      const in2 = lvl(netLookup(`${ch}IN2`));
+      const outs: Array<{ k: string; out: string | null; a: string; b: string }> = [
+        { k: '1', out: netLookup(`${ch}O1`), a: in1, b: in2 },
+        { k: '2', out: netLookup(`${ch}O2`), a: in2, b: in1 },
+      ];
+      for (const { k, out, a, b } of outs) {
+        if (!out) continue;
+        const o = `${comp.id}_${ch.toLowerCase()}${k}`;
+        cards.push(`B_${o}_src ${o}_srcc 0 V = ${stby} * ${pwm} * ${a} * (1 - ${b})`);
+        cards.push(`B_${o}_snk ${o}_snkc 0 V = ${stby} * min(1, ${b} + (1 - ${pwm}) * ${a})`);
+        if (vm) {
+          cards.push(`S_${o}_src ${vm} ${out} ${o}_srcc 0 TB6612_SW`);
+          cards.push(`D_${o}_clamph ${out} ${vm} TB6612_CLAMP`);
+        }
+        cards.push(`S_${o}_snk ${out} 0 ${o}_snkc 0 TB6612_SW`);
+        cards.push(`D_${o}_clampl 0 ${out} TB6612_CLAMP`);
+      }
+    }
+    if (cards.length === 0) return null;
+    return {
+      cards,
+      modelsUsed: new Set([
+        // Closed above 0.5 V of its control, which is 0 or 1 V. Ron 0.25 ohm.
+        '.model TB6612_SW SW(Vt=0.5 Vh=0.1 Ron=0.25 Roff=1G)',
+        // A plain junction for the output stage's body diodes.
+        '.model TB6612_CLAMP D(Is=1e-9 N=1 Rs=0.1)',
       ]),
     };
   },

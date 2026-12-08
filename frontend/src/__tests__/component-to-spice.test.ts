@@ -52,6 +52,17 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
     topology: { VIN: 'vcc', GND: 'gnd', VOUT: 'load' },
   },
   'buck-lm2596': { pins: ['IN+', 'IN-', 'OUT+', 'OUT-'], properties: { vout: '3.3' } },
+  'lipo-charger-mcp73831': {
+    pins: ['VIN', 'GND', 'VBAT', 'PROG', 'STAT'],
+    topology: { VIN: 'vcc', GND: 'gnd', VBAT: 'load', PROG: 'load', STAT: 'load' },
+  },
+  // Multi-output driver: wired in power-parts-spice.test.ts (truth table).
+  'motor-driver-tb6612fng': {
+    pins: ['AIN1', 'AIN2', 'PWMA', 'STBY', 'AO1', 'AO2', 'BIN1', 'BIN2', 'PWMB', 'BO1', 'BO2', 'VCC', 'VM', 'GND'],
+  },
+  'ldo-lm1117': { pins: ['VIN', 'VOUT', 'GND'], topology: { VIN: 'vcc', GND: 'gnd', VOUT: 'load' } },
+  'bjt-bd237': { pins: ['C', 'B', 'E'] },
+  'bjt-bd238': { pins: ['C', 'B', 'E'] },
   resistor: { pins: ['1', '2'] },
   'resistor-us': { pins: ['1', '2'] },
   capacitor: { pins: ['1', '2'] },
@@ -341,6 +352,7 @@ const NEEDS_CUSTOM_TOPOLOGY = new Set([
   'ic-74hc32',
   'ic-74hc86',
   'motor-driver-l293d',
+  'motor-driver-tb6612fng',
 ]);
 
 describe('componentToSpice — ngspice accepts every card', () => {

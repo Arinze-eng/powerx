@@ -13,6 +13,7 @@ Writes:
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -37,6 +38,19 @@ PARTS = {
                       {'VIN': 'connector13', 'VOUT': 'connector12', 'GND': 'connector11'}),
     'buck-lm2596': ('RioRand_LM2596_94ce9810d0922bc731e2f315085d46ab_1.fzp',
                     {'IN+': 'connector0', 'IN-': 'connector1', 'OUT+': 'connector2', 'OUT-': 'connector3'}),
+    'lipo-charger-mcp73831': ('sparkfun-poweric-mcp73831-.fzp',
+                              {'VIN': 'connector3', 'VBAT': 'connector2', 'GND': 'connector1',
+                               'PROG': 'connector4', 'STAT': 'connector0'}),
+    'motor-driver-tb6612fng': ('sparkfun-poweric-tb6621fng-.fzp',
+                               {'AIN1': 'connector20', 'AIN2': 'connector21', 'PWMA': 'connector22',
+                                'STBY': 'connector18', 'AO1': 'connector0', 'AO2': 'connector4',
+                                'BIN1': 'connector16', 'BIN2': 'connector15', 'PWMB': 'connector14',
+                                'BO1': 'connector10', 'BO2': 'connector6', 'VCC': 'connector19',
+                                'VM': 'connector23', 'GND': 'connector17'}),
+    'ldo-lm1117': ('sparkfun-poweric-v_reg_lm1117-sot223.fzp',
+                   {'VIN': 'connector2', 'VOUT': 'connector1', 'GND': 'connector0'}),
+    'bjt-bd237': ('basic_power_transistor_npn.fzp', {'B': 'connector0', 'C': 'connector1', 'E': 'connector2'}),
+    'bjt-bd238': ('basic_power_transistor_pnp.fzp', {'B': 'connector0', 'C': 'connector1', 'E': 'connector2'}),
 }
 
 SVG_NS = '{http://www.w3.org/2000/svg}'
@@ -69,15 +83,66 @@ def find_by_id(root, ident):
     return None
 
 
-def has_transform(root, target):
-    # Any ancestor or the element itself with a transform makes raw coords unreliable.
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def parse_transform(text):
+    """An SVG transform attribute as one affine matrix (a, b, c, d, e, f)."""
+    m = IDENTITY
+    for name, args in re.findall(r'([a-zA-Z]+)\(([^)]*)\)', text or ''):
+        v = [float(x) for x in re.split(r'[\s,]+', args.strip()) if x]
+        if name == 'matrix':
+            t = tuple(v[:6])
+        elif name == 'translate':
+            t = (1.0, 0.0, 0.0, 1.0, v[0], v[1] if len(v) > 1 else 0.0)
+        elif name == 'scale':
+            sy = v[1] if len(v) > 1 else v[0]
+            t = (v[0], 0.0, 0.0, sy, 0.0, 0.0)
+        elif name == 'rotate':
+            a = math.radians(v[0])
+            cos, sin = math.cos(a), math.sin(a)
+            t = (cos, sin, -sin, cos, 0.0, 0.0)
+            if len(v) == 3:
+                cx, cy = v[1], v[2]
+                t = mul(mul((1.0, 0.0, 0.0, 1.0, cx, cy), t), (1.0, 0.0, 0.0, 1.0, -cx, -cy))
+        else:
+            continue
+        m = mul(m, t)
+    return m
+
+
+def mul(p, q):
+    """p then q, as matrices applied to points: result = p * q."""
+    a1, b1, c1, d1, e1, f1 = p
+    a2, b2, c2, d2, e2, f2 = q
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def world_matrix(root, target):
+    """The matrix from an element's own coordinates to the root's user space."""
     parents = {c: p for p in root.iter() for c in p}
+    chain = []
     node = target
     while node is not None:
-        if node.get('transform'):
-            return True
+        chain.append(node)
         node = parents.get(node)
-    return False
+    m = IDENTITY
+    for node in reversed(chain):
+        m = mul(m, parse_transform(node.get('transform')))
+    return m
+
+
+def apply(m, pt):
+    a, b, c, d, e, f = m
+    x, y = pt
+    return (a * x + c * y + e, b * x + d * y + f)
 
 
 def center_of(el):
@@ -90,18 +155,6 @@ def center_of(el):
     if tag == 'line':
         return (f('x1') + f('x2')) / 2, (f('y1') + f('y2')) / 2
     return None
-
-
-def leg_tip(root, leg_id, pin_center):
-    leg = find_by_id(root, leg_id)
-    if leg is None or local(leg.tag) != 'line':
-        return None
-    a = (float(leg.get('x1')), float(leg.get('y1')))
-    b = (float(leg.get('x2')), float(leg.get('y2')))
-    # The tip is the end away from the pin rectangle (which sits on the body).
-    da = math.dist(a, pin_center)
-    db = math.dist(b, pin_center)
-    return b if db >= da else a
 
 
 def process(name, fzp_file, pin_map):
@@ -122,11 +175,21 @@ def process(name, fzp_file, pin_map):
         pin_el = find_by_id(root, svg_id)
         if pin_el is None:
             raise SystemExit(f'{name}: no element {svg_id} in {svg_rel}')
-        if has_transform(root, pin_el):
-            print(f'  warn {name}: {svg_id} sits under a transform', file=sys.stderr)
-        centre = center_of(pin_el)
-        leg = leg_tip(root, connector.replace('connector', 'connector') + 'leg', centre) if centre else None
-        point = leg or centre
+        # A pin can be a group (rect plus polygons); its first shape is the pin rectangle.
+        shape = pin_el
+        if local(pin_el.tag) == 'g':
+            shape = next((el for el in pin_el.iter()
+                          if local(el.tag) in ('rect', 'circle', 'ellipse', 'line')), None)
+        if shape is None or center_of(shape) is None:
+            raise SystemExit(f'{name}: {svg_id} has no rect, circle, ellipse or line')
+        centre = apply(world_matrix(root, shape), center_of(shape))
+        leg_el = find_by_id(root, connector + 'leg')
+        point = centre
+        if leg_el is not None and local(leg_el.tag) == 'line':
+            leg_m = world_matrix(root, leg_el)
+            a = apply(leg_m, (float(leg_el.get('x1')), float(leg_el.get('y1'))))
+            b = apply(leg_m, (float(leg_el.get('x2')), float(leg_el.get('y2'))))
+            point = b if math.dist(b, centre) >= math.dist(a, centre) else a
         pins[velxio_name] = (round(point[0], 3), round(point[1], 3))
     os.makedirs(OUT_SVG, exist_ok=True)
     shutil.copyfile(src, os.path.join(OUT_SVG, f'{name}.svg'))
