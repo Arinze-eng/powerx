@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { Check, CircleAlert, Copy, History, X } from 'lucide-react';
+import { Check, CircleAlert, Copy, Download, History, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
@@ -2324,6 +2324,18 @@ export const EditorToolbar = ({
                 <path d="M12 22V12" />
               </svg>
               <span className="tb-libraries-label">{t('editor.toolbar.libraries.label')}</span>
+            </button>
+
+            {/* One-click lossless handoff for the complete editable circuit. */}
+            <button
+              type="button"
+              onClick={handleExportVlx}
+              className="tb-btn-libraries tb-btn-export-vlx"
+              aria-label={t('editor.toolbar.exportVlxLabel', 'Export full editable circuit (.vlx)')}
+              title={t('editor.toolbar.exportVlxTitle', 'Download the full editable circuit as a .vlx file')}
+            >
+              <Download size={16} aria-hidden />
+              <span className="tb-libraries-label">{t('editor.toolbar.exportVlxShortLabel', 'Export .vlx')}</span>
             </button>
 
             {/* Import / Export moved to the File menu in the header — the
