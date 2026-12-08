@@ -1429,6 +1429,56 @@ const MAPPERS: Record<string, Mapper> = {
     };
   },
 
+  // KiCad-aligned power-management ICs. These are intentionally behavioral models:
+  // they capture rail topology and dropout/efficiency for education, not switch-level
+  // control-loop stability, thermal limits, or datasheet compliance.
+  'ic-tp4056': (comp, netLookup) => {
+    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const bat = netLookup('BAT');
+    if (!vin || !gnd || !bat) return null;
+    const setpoint = converterSetpoint(comp, 4.2);
+    return { cards: regulatorCards(comp.id, vin, gnd, bat, `max(0, min(${setpoint}, V(${vin})-V(${gnd})-0.2))`), modelsUsed: new Set(), supplies: [bat] };
+  },
+  'ic-mp1584': (comp, netLookup) => {
+    const vin = netLookup('VIN+'); const inRef = netLookup('VIN-');
+    const vout = netLookup('VOUT+'); const outRef = netLookup('VOUT-');
+    if (!vin || !inRef || !vout || !outRef) return null;
+    const setpoint = converterSetpoint(comp, 5);
+    return { cards: switchingConverterCards(comp.id, vin, inRef, vout, outRef, 0.92, `max(0, min(${setpoint}, V(${vin},${inRef})-0.4))`), modelsUsed: new Set(), supplies: [vout] };
+  },
+  'ic-xl6009': (comp, netLookup) => {
+    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    const setpoint = converterSetpoint(comp, 12);
+    return { cards: switchingConverterCards(comp.id, vin, gnd, vout, gnd, 0.85, `u(V(${vin})-V(${gnd})-3)*max(${setpoint}, V(${vin})-V(${gnd})+0.8)`), modelsUsed: new Set(), supplies: [vout] };
+  },
+
+
+  'ic-ir2110': (comp, netLookup) => {
+    const vcc = netLookup('VCC'); const com = netLookup('COM'); const hin = netLookup('HIN'); const lin = netLookup('LIN'); const sd = netLookup('SD'); const ho = netLookup('HO'); const lo = netLookup('LO');
+    if (!vcc || !com || !hin || !lin || !sd || !ho || !lo) return null;
+    return { cards: [`B_${comp.id}_ho ${ho} ${com} V = V(${vcc},${com})*${logicStep(hin, 2.5)}*${logicStep(sd, 2.5)}`, `B_${comp.id}_lo ${lo} ${com} V = V(${vcc},${com})*${logicStep(lin, 2.5)}*${logicStep(sd, 2.5)}`, `R_${comp.id}_vcc ${vcc} ${com} 100k`], modelsUsed: new Set(), drives: [ho, lo] };
+  },
+  'ic-l7812': (comp, netLookup) => {
+    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    return { cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-2, 12))`), modelsUsed: new Set(), supplies: [vout] };
+  },
+  'ic-ams1117': (comp, netLookup) => {
+    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    if (!vin || !gnd || !vout) return null;
+    return { cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-1.2, 3.3))`), modelsUsed: new Set(), supplies: [vout] };
+  },
+  'ic-sg3525': (comp, netLookup) => {
+    const vcc = netLookup('VCC'); const gnd = netLookup('GND'); const a = netLookup('OUT_A'); const b = netLookup('OUT_B');
+    if (!vcc || !gnd || !a || !b) return null;
+    return { cards: [`B_${comp.id}_a ${a} ${gnd} V = V(${vcc},${gnd})*0.5`, `B_${comp.id}_b ${b} ${gnd} V = V(${vcc},${gnd})*0.5`, `R_${comp.id}_vcc ${vcc} ${gnd} 100k`], modelsUsed: new Set(), drives: [a, b] };
+  },
+  'ic-acs714': (comp, netLookup) => {
+    const ip = twoPin(comp, netLookup, 'IP+', 'IP-'); const vcc = netLookup('VCC'); const gnd = netLookup('GND'); const out = netLookup('VOUT');
+    if (!ip || !vcc || !gnd || !out) return null;
+    return { cards: [`V_${comp.id}_path ${ip[0]} ${ip[1]} DC 0`, `B_${comp.id}_out ${out} ${gnd} V = 2.5 + 0.185*i(V_${comp.id}_path)`, `R_${comp.id}_out ${out} ${gnd} 10Meg`, `R_${comp.id}_supply ${vcc} ${gnd} 100k`], modelsUsed: new Set(), drives: [out] };
+  },
+
   // ── Battery / DC cell sources ────────────────────────────────────────────
   // Modelled as a V-source + tiny series resistance (approx. ESR). The
   // positive terminal is 'VCC' / '+' and the negative is 'GND' / '−'.

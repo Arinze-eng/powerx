@@ -25,6 +25,14 @@ const POWER_PART_CATEGORY: Record<string, string> = {
   'zener-power-5v1': 'analog',
   'mosfet-p-power': 'analog',
   'current-shunt-10m': 'analog',
+  'ic-tp4056': 'analog',
+  'ic-mp1584': 'analog',
+  'ic-xl6009': 'analog',
+  'ic-ir2110': 'analog',
+  'ic-l7812': 'analog',
+  'ic-ams1117': 'analog',
+  'ic-sg3525': 'analog',
+  'ic-acs714': 'analog',
 };
 
 type Spice = Parameters<typeof componentToSpice>[0];
@@ -129,6 +137,14 @@ describe('power parts: layout', () => {
       'zener-power-5v1': ['A', 'K'],
       'mosfet-p-power': ['D', 'G', 'S'],
       'current-shunt-10m': ['1', '2'],
+      'ic-tp4056': ['VIN', 'PROG', 'BAT', 'ST', 'GND'],
+      'ic-mp1584': ['VIN+', 'VIN-', 'VOUT+', 'VOUT-'],
+      'ic-xl6009': ['VIN', 'VOUT', 'GND'],
+      'ic-ir2110': ['HIN', 'LIN', 'SD', 'VCC', 'COM', 'VB', 'VS', 'HO', 'LO'],
+      'ic-l7812': ['VIN', 'GND', 'VOUT'],
+      'ic-ams1117': ['VIN', 'GND', 'VOUT'],
+      'ic-sg3525': ['INV', 'NINV', 'SYNC', 'OSC_OUT', 'CT', 'RT', 'DISCH', 'SOFT_START', 'COMP', 'SHUTDOWN', 'OUT_A', 'GND', 'VC', 'OUT_B', 'VCC', 'VREF'],
+      'ic-acs714': ['IP+', 'IP-', 'VCC', 'VOUT', 'GND'],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -140,6 +156,15 @@ describe('power parts: layout', () => {
 });
 
 describe('power parts: SPICE', () => {
+
+  it('adds the requested driver, regulator, PWM controller, and current-sensor IC models', () => {
+    expect(emit('ic-l7812', { VIN: 'vin', GND: '0', VOUT: 'out' })?.supplies).toEqual(['out']);
+    expect(emit('ic-ams1117', { VIN: 'vin', GND: '0', VOUT: 'out' })?.cards[0]).toContain('-1.2, 3.3');
+    expect(emit('ic-ir2110', { VCC: 'vcc', COM: '0', HIN: 'hin', LIN: 'lin', SD: 'sd', HO: 'ho', LO: 'lo' })?.drives).toEqual(['ho', 'lo']);
+    expect(emit('ic-sg3525', { VCC: 'vcc', GND: '0', OUT_A: 'a', OUT_B: 'b' })?.drives).toEqual(['a', 'b']);
+    expect(emit('ic-acs714', { 'IP+': 'ip+', 'IP-': 'ip-', VCC: 'vcc', VOUT: 'sense', GND: '0' })?.drives).toEqual(['sense']);
+  });
+
   it('battery pack is 6 V behind 0.6 ohm, supplying its + net', () => {
     const e = emit('battery-pack-4aaa', { '+': 'vbat', '−': '0' });
     expect(e?.cards).toEqual(['V_p1 vbat p1_int DC 6', 'R_p1_esr p1_int 0 0.6']);
@@ -288,6 +313,18 @@ describe('power parts: SPICE', () => {
     expect(pmos?.cards[1]).toContain('MPPOWER');
     const shunt = emit('current-shunt-10m', { '1': 'a', '2': 'b' });
     expect(shunt?.cards).toEqual(['R_p1 a b 0.01']);
+  });
+
+  it('maps the TP4056, MP1584, and XL6009 power ICs as bounded rail models', () => {
+    const charger = emit('ic-tp4056', { VIN: 'vin', GND: '0', BAT: 'bat', PROG: null, ST: null });
+    expect(charger?.cards[0]).toContain('min(4.2, V(vin)-V(0)-0.2)');
+    expect(charger?.supplies).toEqual(['bat']);
+    const buck = emit('ic-mp1584', { 'VIN+': 'vin', 'VIN-': '0', 'VOUT+': 'out', 'VOUT-': '0' }, { vout: 3.3 });
+    expect(buck?.cards[0]).toContain('min(3.3, V(vin,0)-0.4)');
+    expect(buck?.supplies).toEqual(['out']);
+    const boost = emit('ic-xl6009', { VIN: 'vin', GND: '0', VOUT: 'out' }, { vout: 12 });
+    expect(boost?.cards[0]).toContain('max(12, V(vin)-V(0)+0.8)');
+    expect(boost?.supplies).toEqual(['out']);
   });
 
   it('maps the rectifier, TVS, and power MOSFET with their expected models', () => {

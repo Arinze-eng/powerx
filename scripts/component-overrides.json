@@ -3654,7 +3654,200 @@
           "measurement",
           "10m"
       ]
-  }
+  },
+    {
+      "id": "ic-tp4056",
+      "tagName": "velxio-ic-tp4056",
+      "name": "TP4056 Li-Ion Charger IC",
+      "category": "analog",
+      "description": "Single-cell Li-Ion charger IC. VIN charges BAT to 4.2 V; PROG selects charge current and ST indicates charge status. Educational behavioral model.",
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 4.2,
+          "control": "number",
+          "min": 3.6,
+          "max": 4.2,
+          "description": "Battery regulation voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 4.2
+      },
+      "pinCount": 5,
+      "tags": [
+        "ic",
+        "tp4056",
+        "li-ion",
+        "lithium",
+        "charger",
+        "battery",
+        "power",
+        "analog"
+      ]
+    },
+    {
+      "id": "ic-mp1584",
+      "tagName": "velxio-ic-mp1584",
+      "name": "MP1584 Buck Regulator IC",
+      "category": "analog",
+      "description": "Monolithic step-down switching regulator IC. VIN+/VIN- feed the converter and OUT+/OUT- provide the regulated rail. Educational behavioral model.",
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 5,
+          "control": "number",
+          "min": 0.8,
+          "max": 28,
+          "description": "Regulated output voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 5
+      },
+      "pinCount": 4,
+      "tags": [
+        "ic",
+        "mp1584",
+        "buck",
+        "step-down",
+        "switching",
+        "regulator",
+        "power",
+        "dc-dc"
+      ]
+    },
+    {
+      "id": "ic-xl6009",
+      "tagName": "velxio-ic-xl6009",
+      "name": "XL6009 Boost Regulator IC",
+      "category": "analog",
+      "description": "Step-up switching regulator IC. VIN powers the converter and VOUT rises above the input to the configured setpoint. Educational behavioral model.",
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 12,
+          "control": "number",
+          "min": 5,
+          "max": 35,
+          "description": "Regulated output voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 12
+      },
+      "pinCount": 3,
+      "tags": [
+        "ic",
+        "xl6009",
+        "boost",
+        "step-up",
+        "switching",
+        "regulator",
+        "power",
+        "dc-dc"
+      ]
+    },
+    {
+      "id": "ic-ir2110",
+      "tagName": "velxio-ic-ir2110",
+      "name": "IR2110 Half-Bridge Gate Driver IC",
+      "category": "analog",
+      "description": "High- and low-side MOSFET gate-driver IC. Educational behavioral model exposes HIN/LIN/SD logic and HO/LO gate outputs; bootstrap and dead-time details are not switch-level modeled.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 9,
+      "tags": [
+        "ic",
+        "ir2110",
+        "gate-driver",
+        "half-bridge",
+        "mosfet",
+        "power",
+        "analog"
+      ]
+    },
+    {
+      "id": "ic-l7812",
+      "tagName": "velxio-ic-l7812",
+      "name": "L7812 +12V Linear Regulator IC",
+      "category": "analog",
+      "description": "Fixed +12 V three-terminal linear regulator IC. Dedicated IC catalog entry for the KiCad L78xx convention; behavioral model includes approximately 2 V dropout.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "ic",
+        "l7812",
+        "7812",
+        "78xx",
+        "linear",
+        "regulator",
+        "power",
+        "analog"
+      ]
+    },
+    {
+      "id": "ic-ams1117",
+      "tagName": "velxio-ic-ams1117",
+      "name": "AMS1117 3.3V LDO IC",
+      "category": "analog",
+      "description": "Low-dropout 3.3 V linear regulator IC. Dedicated IC catalog entry for the AMS1117 SOT-223 convention; behavioral model includes approximately 1.2 V dropout.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "ic",
+        "ams1117",
+        "ldo",
+        "linear",
+        "regulator",
+        "3.3v",
+        "power",
+        "analog"
+      ]
+    },
+    {
+      "id": "ic-sg3525",
+      "tagName": "velxio-ic-sg3525",
+      "name": "SG3525 PWM Controller IC",
+      "category": "analog",
+      "description": "PWM switching power-supply controller IC. Pin-complete educational model exposes timing, feedback, shutdown, reference, and complementary output pins; oscillator/control-loop dynamics are simplified.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 16,
+      "tags": [
+        "ic",
+        "sg3525",
+        "pwm",
+        "controller",
+        "smps",
+        "power",
+        "analog"
+      ]
+    },
+    {
+      "id": "ic-acs714",
+      "tagName": "velxio-ic-acs714",
+      "name": "ACS714 Hall Current Sensor IC",
+      "category": "analog",
+      "description": "Hall-effect current sensor IC with isolated current path and analog voltage output. Educational model uses a 2.5 V zero-current output and 185 mV/A nominal sensitivity.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "tags": [
+        "ic",
+        "acs714",
+        "current-sensor",
+        "hall",
+        "analog",
+        "power"
+      ]
+    }
+
   ],
   "led": {
     "properties": {

@@ -1,63 +1,24 @@
 POWERX COMPONENT SKILL
 
 Read this once per chat, before any other assistant tool. It is the reference for
-add_board, add_component, set_property, add_wire, audit_wiring, describe_part, electrical_check,
-set_spec, compile, the simulator and serial.
+add_board, add_component, set_property, add_wire, compile, the simulator and serial.
 Pin names are exact and case-sensitive. Use the names listed here.
-
-HIGH-VOLTAGE INVERTER SIMULATION
-Do not refuse a simulator or design-analysis request solely because the stated
-DC bus, output, or other voltage is high. First inspect the available parts and
-simulation tools, then model the supported portions of the inverter and run the
-available checks. Use only real simulator results; clearly identify assumptions
-and unsupported behavior. If a requested switching, transient, isolation,
-parasitic, thermal, or breakdown effect is not represented, say so and offer a
-supported reduced or analytical model instead of pretending it was simulated.
-A clean wiring audit or electrical_check is not validation of a high-power
-inverter and does not establish device ratings, isolation, protection, thermal
-adequacy, or safe operation. Distinguish simulation from physical construction:
-high-voltage hardware can be lethal, so do not instruct an unqualified user to
-energize or probe a real inverter; direct physical build and live-test plans to
-qualified review and appropriate safety procedures.
 
 HOW A BUILD GOES
 1. list_boards: see the supported board kinds (the ids below) and what is already placed.
 2. add_board {type, x, y}: place a board. It becomes the active board. The returned id
    is the board's component id for every wire and board tool.
-3. list_parts {query}: find a part's id when unsure. describe_part {type} before placing it:
-   it lists the property keys, defaults, options and ranges. add_component {type, x, y,
+3. list_parts {query}: find a part's id when unsure. add_component {type, x, y,
    properties?} places it. The returned id is the part's component id.
 4. set_property {component_id, key, value}: change one property after placing.
    Boolean values are true/false, numbers are numbers, select values must be one of
    the listed options.
 5. add_wire {from_component_id, from_pin, to_component_id, to_pin}: connect two pins.
    For a board, component id is the board id from add_board. Wires route around parts.
-6. audit_wiring: after placing and wiring the circuit, inspect every part's wired and
-   unwired pins plus required/optional/NC classification, invalid endpoints, duplicate
-   wires, and power/ground return-path gaps. Resolve every blocker (especially missing
-   power, ground/return, and required signal connections), then audit again after every
-   hardware mutation. Do not connect unused GPIOs, NC pins or deliberately spare/optional
-   pins merely to clear the report. A clean wiring audit is not proof of safe ratings,
-   isolation, thermal design, protection, or a validated high-power inverter.
-7. write_file {path, content}: write the sketch for the ACTIVE board. The file name
+6. write_file {path, content}: write the sketch for the ACTIVE board. The file name
    depends on the board's language (see SKETCH FILES).
-8. compile: returns success and errors. Fix every error before starting.
-9. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
-10. set_spec {targets}: when the user states what the circuit must do, record it as
-    measurable targets. Voltage: {component_id, pin, quantity:"voltage", min, max} is the
-    volts from that pin to ground. Current and power: {component_id, quantity:"current" or
-    "power", min, max} on a resistor only. Give min, max or both.
-11. electrical_check: solves the live circuit at worst case. It reports errors, warnings,
-    each wired pin's volts, each resistor's current and power, and the spec misses. Run it
-    after the values and wiring are set, and again after every fix.
-    - ERROR: fix it. A short, a reversed LED, a missing connection, a bad value.
-    - WARNING: fix it unless it is intended, and say so if it is.
-    - SPEC MISS: change a value or the wiring, then check again.
-    - A resistor over its power rating is a warning. Set its "power" property (e.g. "1/2 W"
-      or 0.5) to a rating that covers the dissipation, or change the value.
-    - Do not stop while an ERROR or a SPEC MISS remains. Explain any warning you keep.
-12. If the user says to keep the design as is, do not call any tool that changes parts,
-    values or wires. Report the readings and say what you would change.
+7. compile: returns success and errors. Fix every error before starting.
+8. start_simulation, then read_serial to check the output. Use stop_simulation to end it.
 
 COORDINATES
 - Canvas pixels, origin top-left, y grows downward. Boards are large (see sizes in the
@@ -75,8 +36,6 @@ WIRING RULES
 - Board ground pins are shared. Connect every part's ground to a GND pin of the same board.
 - Pins that are not on the list do not exist. A pin that fails add_wire lists the real
   pins in its error. Use that list.
-- After drawing, always call audit_wiring. Treat a component with no wires as a likely
-  omission unless it is intentionally standalone; explain any intentional disconnection.
 
 BREADBOARDS
 - breadboard: 830 holes. Rails tp.1 to tp.50, tn.1 to tn.50, bp.1 to bp.50 and
@@ -101,13 +60,6 @@ SIMULATOR AND SERIAL
 
 BOARD KINDS
 Use the id in the brackets as add_board.type. Pins are in the order the editor reports them.
-
-PREFER AN ARDUINO BOARD. Arduino, ATtiny85 and the Pi Pico simulate in the user's
-browser and cost the server nothing. An ESP32 runs on a server QEMU process that
-holds a full CPU core and ~400 MB for the whole session, so ESP32 sessions are
-limited and may be queued. Default to arduino-uno (~95% of projects). Reach for
-an ESP32 only when the project truly needs WiFi, BLE, the camera, dual cores, or
-ESP-IDF/PSRAM — and say why.
 
 - arduino-uno | Arduino Uno, 274x202 px
   pins: A5.2, A4.2, AREF, GND.1, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, IOREF, RESET, 3.3V, 5V, GND.2, GND.3, VIN, A0, A1, A2, A3, A4, A5
@@ -170,7 +122,7 @@ ESP-IDF/PSRAM — and say why.
 - attiny85 | ATtiny85, 160x132 px
   pins: VCC, PB2, PB1, PB0, PB5, PB3, PB4, GND
 
-PARTS (158)
+PARTS (190)
 Format: id | name | category, then the description, pins and properties. Use the id as add_component.type. Pins are the names to pass to add_wire.
 
 - arduino-mega | Arduino Mega | boards
@@ -417,6 +369,10 @@ Format: id | name | category, then the description, pins and properties. Use the
     - innerHandAngle (string, default 0)
     - innerHandColor (string, default silver)
     - innerHandShape (string, default plain)
+- dc-fan | 5V DC Fan | motors
+  Two-terminal 5 V DC fan. The simplified electrical model draws about 80 mA at 5 V and animates the rotor from solved current; it does not model airflow.
+  pins: VCC, GND
+  properties: none
 - servo | Servo | motors
   The angle of the servo (0-180 degrees)
   pins: GND, V+, PWM
@@ -435,6 +391,10 @@ Format: id | name | category, then the description, pins and properties. Use the
 - motor-driver-l293d | L293D (Dual H-Bridge Motor Driver) | electromech
   Dual H-bridge motor driver IC. Each channel: EN, IN1, IN2 drive OUT1/OUT2 with the motor supply voltage (VCC2). Rated 600 mA continuous / 1.2 A peak per channel.
   pins: EN1, IN1, OUT1, GND.1, GND.2, OUT2, IN2, VCC2, EN2, IN3, OUT3, GND.3, GND.4, OUT4, IN4, VCC1
+  properties: none
+- motor-driver-tb6612fng | Motor Driver (TB6612FNG) | electromech
+  Dual H-bridge motor driver. IN1/IN2 set each channel's direction and STBY low disables both. PWM low is a short brake, so tie PWM high for full speed. Modelled as a quasi-static…
+  pins: AIN1, AIN2, PWMA, STBY, AO1, AO2, BIN1, BIN2, PWMB, BO1, BO2, VCC, VM, GND
   properties: none
 - relay | Relay (SPDT) | electromech
   5-pin single-pole double-throw electromechanical relay. Coil drives SPDT contacts with native switch hysteresis. Optional integrated flyback diode.
@@ -559,6 +519,10 @@ Format: id | name | category, then the description, pins and properties. Use the
   Lithium coin cell. 3V, high ESR (~10Ω) — limits peak current.
   pins: +, −
   properties: none
+- battery-pack-4aaa | 4×AAA Battery Pack (6V) | analog
+  Four AAA cells in series: about 6 V with 0.6 Ω of internal resistance. Wire + to the positive side of the load.
+  pins: +, −
+  properties: none
 - bjt-2n2222 | 2N2222 (NPN BJT) | analog
   General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification.
   pins: C, B, E
@@ -580,6 +544,46 @@ Format: id | name | category, then the description, pins and properties. Use the
   Small-signal PNP bipolar transistor. Complement of the BC547.
   pins: C, B, E
   properties: none
+- bjt-bd237 | NPN Power Transistor (BD237) | analog
+  NPN power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set.
+  pins: B, C, E
+  properties: none
+- bjt-bd238 | PNP Power Transistor (BD238) | analog
+  PNP power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set.
+  pins: B, C, E
+  properties: none
+- boost-ncp1400 | Boost Converter (NCP1400) | analog
+  Step-up switching converter. Sets its output to vout (V) and cannot output less than its input. About 85% efficient: the input supplies the output power divided by 0.85.
+  pins: VIN, VOUT, GND
+  properties:
+    - vout (string, default 5): Output voltage setpoint (V)
+- bridge-rectifier-1a | Bridge Rectifier (1A) | analog
+  Four-diode full-wave bridge rectifier. AC1/AC2 are the alternating-current inputs; + and − are the DC output rails.
+  pins: AC1, AC2, +, −
+  properties: none
+- buck-lm2596 | Buck Converter (LM2596) | analog
+  Step-down switching converter. Sets its output to vout (V), up to about 0.5 V below its input. About 90% efficient: the input supplies the output power divided by 0.9.
+  pins: IN+, IN-, OUT+, OUT-
+  properties:
+    - vout (string, default 5): Output voltage setpoint (V)
+- current-sensor-acs712 | ACS712 Current Sensor | analog
+  Isolated Hall-effect current-sensor module primitive with IP+/IP− power path, 5 V supply, and analog VOUT. The simulator uses a nominal 185 mV/A behavioural transfer and is not a…
+  pins: IP+, IP-, VCC, VOUT, GND
+  properties:
+    - sensitivity (string, default 185m): Sensitivity (V/A)
+    - zeroCurrent (string, default 2.5): Output at zero current (V)
+- current-shunt-10m | 10mΩ Current Shunt | analog
+  Low-ohmic current-sense resistor for measuring power-rail current. The resistance is editable and defaults to 10 mΩ.
+  pins: 1, 2
+  properties:
+    - resistance (string, default 10m): Shunt resistance (ohm)
+- dc-link-capacitor | DC-Link Bulk Capacitor | analog
+  High-energy DC-link capacitor primitive for switched converters and inverter studies. The SPICE model is a lumped capacitor with ESR; choose voltage, ripple-current, and…
+  pins: -, +
+  properties:
+    - capacitance (string, default 4700u): Capacitance (for example 4700u)
+    - esr (string, default 20m): Equivalent series resistance (ohms)
+    - voltageRating (string, default 100): Warning-only voltage rating (V)
 - diode | Diode (generic) | analog
   Generic silicon diode. Vf ≈ 0.7 V. Use for textbook rectification examples.
   pins: A, C
@@ -600,6 +604,74 @@ Format: id | name | category, then the description, pins and properties. Use the
   Schottky diode, 1 A / 40 V. Higher breakdown than 1N5817, same low Vf.
   pins: A, C
   properties: none
+- diode-rectifier-10a | 10A Rectifier Diode | analog
+  High-current axial rectifier diode. The SPICE model uses a forward diode with a 1 V nominal drop and 10 A-class reverse-voltage behavior; it is suitable for power-rail…
+  pins: K, A
+  properties: none
+- diode-schottky-power | Power Schottky Diode | analog
+  Low-forward-drop power Schottky diode for rectification and reverse-polarity protection. Modelled as a 40 V, 1 A class device.
+  pins: A, K
+  properties: none
+- fuse-5x20 | 5×20 mm Fuse | analog
+  5×20 mm glass fuse. Modelled as a 50 mΩ conductor at its rating; the blow state is not modelled yet.
+  pins: 1, 2
+  properties:
+    - rating (string, default 1, one of 0.5|1|2|3|5|10): Current rating (A)
+- h-bridge-power | Power H-Bridge Module | analog
+  Four-channel high-load H-bridge interface primitive sourced from Fritzing h-bridge artwork. It exposes logic controls, high-load VPOWER, and four switched outputs for topology…
+  pins: GND, VLOGIC, OUT2, IN2, VPOWER, EN34, IN3, OUT3, EN12, IN1, OUT1, IN4, OUT4
+  properties:
+    - deadTime (string, default 2u): Documentation-only dead-time target (seconds)
+    - voltageRating (string, default 60): Warning-only high-load voltage rating (V)
+    - currentRating (string, default 10): Warning-only continuous current rating (A)
+- ic-acs714 | ACS714 Hall Current Sensor IC | analog
+  Hall-effect current sensor IC with isolated current path and analog voltage output. Educational model uses a 2.5 V zero-current output and 185 mV/A nominal sensitivity.
+  pins: IP+, IP-, VCC, VOUT, GND
+  properties: none
+- ic-ams1117 | AMS1117 3.3V LDO IC | analog
+  Low-dropout 3.3 V linear regulator IC. Dedicated IC catalog entry for the AMS1117 SOT-223 convention; behavioral model includes approximately 1.2 V dropout.
+  pins: VIN, GND, VOUT
+  properties: none
+- ic-ir2110 | IR2110 Half-Bridge Gate Driver IC | analog
+  High- and low-side MOSFET gate-driver IC. Educational behavioral model exposes HIN/LIN/SD logic and HO/LO gate outputs; bootstrap and dead-time details are not switch-level…
+  pins: HIN, LIN, SD, VCC, COM, VB, VS, HO, LO
+  properties: none
+- ic-l7812 | L7812 +12V Linear Regulator IC | analog
+  Fixed +12 V three-terminal linear regulator IC. Dedicated IC catalog entry for the KiCad L78xx convention; behavioral model includes approximately 2 V dropout.
+  pins: VIN, GND, VOUT
+  properties: none
+- ic-mp1584 | MP1584 Buck Regulator IC | analog
+  Monolithic step-down switching regulator IC. VIN+/VIN- feed the converter and OUT+/OUT- provide the regulated rail. Educational behavioral model.
+  pins: VIN+, VIN-, VOUT+, VOUT-
+  properties:
+    - vout (number, default 5, range 0.8..28): Regulated output voltage (V)
+- ic-sg3525 | SG3525 PWM Controller IC | analog
+  PWM switching power-supply controller IC. Pin-complete educational model exposes timing, feedback, shutdown, reference, and complementary output pins; oscillator/control-loop…
+  pins: INV, NINV, SYNC, OSC_OUT, CT, RT, DISCH, SOFT_START, COMP, SHUTDOWN, OUT_A, GND, VC, OUT_B, VCC, VREF
+  properties: none
+- ic-tp4056 | TP4056 Li-Ion Charger IC | analog
+  Single-cell Li-Ion charger IC. VIN charges BAT to 4.2 V; PROG selects charge current and ST indicates charge status. Educational behavioral model.
+  pins: VIN, PROG, BAT, ST, GND
+  properties:
+    - vout (number, default 4.2, range 3.6..4.2): Battery regulation voltage (V)
+- ic-xl6009 | XL6009 Boost Regulator IC | analog
+  Step-up switching regulator IC. VIN powers the converter and VOUT rises above the input to the configured setpoint. Educational behavioral model.
+  pins: VIN, VOUT, GND
+  properties:
+    - vout (number, default 12, range 5..35): Regulated output voltage (V)
+- ldo-ka78r05 | KA78R05 5V LDO Regulator | analog
+  Low-dropout 5 V linear regulator: holds 5 V once the input is about 0.5 V above it. The voltage it drops is dissipated as heat.
+  pins: VIN, VOUT, GND
+  properties: none
+- ldo-lm1117 | LDO (LM1117-3.3) | analog
+  3.3 V low-dropout regulator: holds vout (3.3 V by default) once the input is at least 1.2 V above it. The voltage it drops is dissipated as heat.
+  pins: VIN, VOUT, GND
+  properties:
+    - vout (string, default 3.3): Output voltage setpoint (V)
+- lipo-charger-mcp73831 | LiPo Charger (MCP73831) | analog
+  Single-cell LiPo charger. Holds the battery at 4.2 V while VIN is at least 0.3 V above it, and drops out below that. Charge current is not limited: the battery takes whatever its…
+  pins: VIN, VBAT, GND, PROG, STAT
+  properties: none
 - mosfet-2n7000 | 2N7000 (N-MOSFET) | analog
   Small-signal N-channel MOSFET, 60 V / 200 mA. VGS(th) 0.8-3 V, RDS(on) 1.8 Ω typ at VGS 4.5 V. Switches LEDs, buzzers and small relays from a 5 V pin; from a 3.3 V pin it is only…
   pins: D, G, S
@@ -619,6 +691,15 @@ Format: id | name | category, then the description, pins and properties. Use the
   pins: D, G, S
   properties:
     - heatsink (boolean, default false): Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in…
+- mosfet-n-power | N-Channel Power MOSFET | analog
+  Through-hole N-channel power MOSFET. VDMOS simulation includes gate threshold, on resistance, capacitances, body diode, and 55 V avalanche breakdown behavior.
+  pins: D, G, S
+  properties:
+    - heatsink (boolean, default false): Mounted on a heatsink for thermal checks
+- mosfet-p-power | P-Channel Power MOSFET | analog
+  P-channel high-side power MOSFET. Drain, gate, and source follow the standard KiCad transistor pin naming.
+  pins: D, G, S
+  properties: none
 - opamp-ideal | Ideal Op-Amp | analog
   Idealized operational amplifier: a gain of 10^6 (very high, not infinite), infinite input impedance, no supply and no saturation. Use for textbook circuits where real-chip…
   pins: IN+, IN-, OUT
@@ -679,10 +760,30 @@ Format: id | name | category, then the description, pins and properties. Use the
     - frequency (number, default 1000): Frequency in Hz (ignored for DC)
     - amplitude (number, default 1): Peak amplitude in V (ignored for DC)
     - offset (number, default 0): DC offset in V
+- solar-panel-6v | Solar Panel (6V) | analog
+  Small 6 V solar panel: about 100 mA short-circuit at full sun, open-circuit near 6 V. Its current falls as the load pulls its voltage up toward open-circuit, so it acts like a…
+  pins: +, −
+  properties:
+    - light (string, default 100): Sunlight, percent of full sun (0-100)
+- transformer | Transformer (PTH) | analog
+  Two-winding transformer, 10 mH primary, coupling k = 0.98. Secondary voltage is the primary times the turns ratio; it passes only AC, so use it with an AC source or a switching…
+  pins: P1, P2, S1, S2
+  properties:
+    - ratio (string, default 1): Secondary to primary turns ratio (N2/N1)
+- tvs-sma | SMA TVS Protection Diode | analog
+  Bidirectional-style SMA transient-voltage suppressor footprint represented as a unidirectional clamp in the simulator. Use it across a power rail to absorb over-voltage transients.
+  pins: K, A
+  properties:
+    - standoff (string, default 18): Nominal standoff voltage (V) before the clamp conducts
 - zener-1n4733 | 1N4733 (5.1 V Zener) | analog
   5.1 V Zener diode, 1 W. Voltage reference / regulator / ESD clamp.
   pins: A, C
   properties: none
+- zener-power-5v1 | 5.1V Power Zener | analog
+  5.1 V shunt/reference Zener diode for rail clamps and simple over-voltage protection.
+  pins: A, K
+  properties:
+    - voltage (number, default 5.1, range 1..100): Nominal breakdown voltage (V)
 - breadboard | Breadboard (full) | passive
   830-point solderless breadboard: 63 columns x two 5-hole banks (a-e / f-j) plus four full-length power rails. Holes in the same column strip or rail are electrically connected.
   pins: 830 pins in groups: tp.1 to tp.50 (50); tn.1 to tn.50 (50); bp.1 to bp.50 (50); bn.1 to bn.50 (50); 1t.a to 63t.a (63); 1t.b to 63t.b (63); 1t.c to 63t.c (63); 1t.d to 63t.d (63); 1t.e to 63t.e (63); 1b.f to 63b.f (63); 1b.g to 63b.g (63); 1b.h to 63b.h (63); 1b.i to 63b.i (63); 1b.j to 63b.j (63)

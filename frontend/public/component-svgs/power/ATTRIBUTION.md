@@ -55,3 +55,7 @@ The following five SVGs are original lightweight artwork created for PowerX. The
 - zener-power-5v1.svg
 - mosfet-p-power.svg
 - current-shunt-10m.svg
+
+- `ic-tp4056.svg`, `ic-mp1584.svg`, `ic-xl6009.svg`: original KiCad-aligned educational artwork created for PowerX.
+
+The five requested IC artworks are original simple SVG fallback artwork created for PowerX and are not copied from KiCad. Pin naming follows KiCad symbol conventions.

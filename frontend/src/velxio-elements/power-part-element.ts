@@ -165,6 +165,14 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'zener-power-5v1': '5.1V Zener',
   'mosfet-p-power': 'P-channel MOSFET',
   'current-shunt-10m': '10mΩ shunt',
+  'ic-tp4056': 'TP4056 charger IC',
+  'ic-mp1584': 'MP1584 buck IC',
+  'ic-xl6009': 'XL6009 boost IC',
+  'ic-ir2110': 'IR2110 gate driver IC',
+  'ic-l7812': 'L7812 +12V regulator IC',
+  'ic-ams1117': 'AMS1117 3.3V LDO IC',
+  'ic-sg3525': 'SG3525 PWM controller IC',
+  'ic-acs714': 'ACS714 current sensor IC',
 };
 
 /** The tag each power part is registered under. */
@@ -192,6 +200,14 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'zener-power-5v1': 'velxio-zener-power-5v1',
   'mosfet-p-power': 'velxio-mosfet-p-power',
   'current-shunt-10m': 'velxio-current-shunt-10m',
+  'ic-tp4056': 'velxio-ic-tp4056',
+  'ic-mp1584': 'velxio-ic-mp1584',
+  'ic-xl6009': 'velxio-ic-xl6009',
+  'ic-ir2110': 'velxio-ic-ir2110',
+  'ic-l7812': 'velxio-ic-l7812',
+  'ic-ams1117': 'velxio-ic-ams1117',
+  'ic-sg3525': 'velxio-ic-sg3525',
+  'ic-acs714': 'velxio-ic-acs714',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.
