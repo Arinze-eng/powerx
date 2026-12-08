@@ -293,6 +293,7 @@ async def admin_users(
                 "creditChecks": r.get("credit_checks"),
                 "unlimited": r.get("unlimited"),
                 "credits": int(r.get("credits") or 0),
+                "esp32CompileAccess": bool(r.get("esp32_compile_access")),
             }
             for r in rows
         ],

@@ -11,6 +11,8 @@ export function CreditsPage() {
   const [wallet, setWallet] = useState<CreditWallet | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [transactionId, setTransactionId] = useState('');
+  const [requeryBusy, setRequeryBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     setError('');
@@ -53,13 +55,17 @@ export function CreditsPage() {
         <p className="credits-eyebrow">AI CREDITS</p>
         <h1>Choose a credit pack</h1>
         <p className="credits-lead">
-          Free today:{' '}
-          <strong>{wallet === null ? '…' : wallet.freeCredits.toLocaleString()}</strong> of{' '}
-          {wallet === null ? '…' : wallet.dailyFreeCredits.toLocaleString()} credits
+          Free today: <strong>{wallet === null ? '…' : wallet.freeCredits.toLocaleString()}</strong>{' '}
+          of {wallet === null ? '…' : wallet.dailyFreeCredits.toLocaleString()} credits
           {wallet && (
             <span className="credits-reset">
               {' '}
-              · resets {new Date(wallet.freeCreditsResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC
+              · resets{' '}
+              {new Date(wallet.freeCreditsResetAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}{' '}
+              UTC
             </span>
           )}
         </p>
@@ -101,6 +107,76 @@ export function CreditsPage() {
           Other amounts and unrecognized payer emails are not automatically credited. If your
           verified payment is unmatched, contact the administrator.
         </p>
+        <section className="credits-esp32">
+          <p className="credits-eyebrow">ESP32 COMPILE PLAN</p>
+          <h2>Unlock ESP32 compilation · ₦15,000 one time</h2>
+          <p className="credits-copy">
+            This plan unlocks manual and AI-assisted ESP32 compilation. Arduino and Raspberry Pi
+            compilation remains free.
+          </p>
+          {packs?.plans?.[0] && (
+            <a
+              className="credits-pack__button"
+              href={packs.plans[0].paymentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() =>
+                setNotice(
+                  'Pay exactly ₦15,000 with the email on your account, then re-query the transaction below.',
+                )
+              }
+            >
+              Pay ₦15,000 for ESP32 access
+            </a>
+          )}
+          <div className="credits-requery">
+            <label htmlFor="flutterwave-transaction">Flutterwave transaction ID</label>
+            <input
+              id="flutterwave-transaction"
+              value={transactionId}
+              onChange={(e) => setTransactionId(e.target.value)}
+              placeholder="Enter the transaction ID after payment"
+              maxLength={120}
+            />
+            <button
+              className="credits-refresh"
+              type="button"
+              disabled={requeryBusy || !transactionId.trim()}
+              onClick={async () => {
+                setRequeryBusy(true);
+                setError('');
+                setNotice('');
+                try {
+                  const result = await creditsApi.requeryPayment(transactionId.trim());
+                  if (result.entitlement === 'esp32_compile') {
+                    setNotice('Payment verified. ESP32 compilation is now unlocked.');
+                    await refresh();
+                  } else if (result.status === 'pending') {
+                    setNotice(
+                      'Flutterwave still reports this payment as pending. Re-query again after it completes.',
+                    );
+                  } else if (result.status === 'wrong_user') {
+                    setError('That payment was made with a different account email.');
+                  } else if (result.status === 'failed') {
+                    setError('Flutterwave reports that payment failed.');
+                  } else {
+                    setNotice(
+                      result.duplicate
+                        ? 'This payment was already processed.'
+                        : 'The payment did not match this account or an exact plan price.',
+                    );
+                  }
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Could not re-query the payment.');
+                } finally {
+                  setRequeryBusy(false);
+                }
+              }}
+            >
+              {requeryBusy ? 'Checking…' : 'Re-query payment'}
+            </button>
+          </div>
+        </section>
         <button className="credits-refresh" type="button" onClick={() => void refresh()}>
           Refresh balance
         </button>

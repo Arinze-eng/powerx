@@ -109,6 +109,10 @@ async def _user_row(user_id: str):
     return await pool.fetchrow("SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid", user_id)
 
 
+async def _entitled(user_id: str) -> bool:
+    return await service.has_entitlement(user_id)
+
+
 @needs_db
 def test_new_user_spends_free_credits_before_paid(monkeypatch):
     async def scenario():
@@ -232,5 +236,57 @@ def test_admin_can_change_the_daily_allowance(monkeypatch):
             await service.charge_ai_call(user)
         with pytest.raises(ValueError):
             await service.set_daily_free_quota(-1, "admin-1")
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_esp32_payment_and_admin_grant_are_idempotent(monkeypatch):
+    async def scenario():
+        user = await _new_user()
+        pool = await db.get_pool()
+        await pool.execute("UPDATE users SET email = $2 WHERE id = $1", user, "esp32@x.test")
+        tx = {
+            "id": "esp32-tx-1",
+            "tx_ref": "esp32-ref-1",
+            "status": "successful",
+            "currency": "NGN",
+            "amount": 15000,
+            "customer": {"email": "esp32@x.test"},
+        }
+        first = await service.credit_verified_transaction(tx, expected_user_id=user)
+        second = await service.credit_verified_transaction(tx, expected_user_id=user)
+        assert first["entitlement"] == service.ESP32_ENTITLEMENT
+        assert second["duplicate"] is True
+        assert await _entitled(user)
+        assert await pool.fetchval("SELECT count(*) FROM powerx_entitlement_audit WHERE user_id = $1", user) == 1
+
+        admin = await _new_user()
+        assert await service.grant_esp32_access(user, admin, "test grant") is False
+        assert await service.revoke_esp32_access(user, admin, "test revoke") is True
+        assert not await _entitled(user)
+
+    _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_requery_wrong_user_does_not_grant_access(monkeypatch):
+    async def scenario():
+        owner = await _new_user()
+        other = await _new_user()
+        pool = await db.get_pool()
+        await pool.execute("UPDATE users SET email = $2 WHERE id = $1", owner, "owner@x.test")
+        tx = {
+            "id": "esp32-tx-owner",
+            "tx_ref": "esp32-ref-owner",
+            "status": "successful",
+            "currency": "NGN",
+            "amount": 15000,
+            "customer": {"email": "owner@x.test"},
+        }
+        result = await service.credit_verified_transaction(tx, expected_user_id=other)
+        assert result["status"] == "wrong_user"
+        assert not await _entitled(owner)
+        assert not await _entitled(other)
 
     _run(scenario, monkeypatch)

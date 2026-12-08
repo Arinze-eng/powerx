@@ -24,6 +24,16 @@ class DailyFreeBody(BaseModel):
     credits: int = Field(ge=0, le=service.MAX_DAILY_FREE_CREDITS)
 
 
+class PaymentRequeryBody(BaseModel):
+    transaction_id: str = Field(min_length=1, max_length=120, alias="transactionId")
+
+    model_config = {"populate_by_name": True}
+
+
+class EntitlementBody(BaseModel):
+    note: str = Field(default="", max_length=240)
+
+
 @router.get("/credits/packs")
 async def credit_packs() -> dict[str, Any]:
     return {
@@ -33,6 +43,12 @@ async def credit_packs() -> dict[str, Any]:
             {"id": pack_id, **pack}
             for pack_id, pack in service.PACKS.items()
         ],
+        "plans": [{
+            "id": service.ESP32_PLAN_ID,
+            "label": "ESP32 compile access",
+            "amount_ngn": service.ESP32_COMPILE_PRICE_NGN,
+            "paymentUrl": service.PAYMENT_URL,
+        }],
     }
 
 
@@ -74,6 +90,19 @@ async def flutterwave_webhook(
         logger.exception("Could not process verified Flutterwave payment")
         raise HTTPException(status_code=503, detail="Payment processing temporarily unavailable") from exc
     return {"ok": True}
+
+
+@router.post("/payments/flutterwave/requery", dependencies=[Depends(require_auth_enabled)])
+async def requery_flutterwave_payment(
+    body: PaymentRequeryBody,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    """Re-verify a provider transaction and apply it for this account only."""
+    try:
+        verified = await service.verify_flutterwave(body.transaction_id.strip())
+        return await service.credit_verified_transaction(verified, expected_user_id=user["id"])
+    except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail="Payment verification temporarily unavailable") from exc
 
 
 @router.get("/admin/credits/payments", dependencies=[Depends(require_auth_enabled)])
@@ -125,3 +154,28 @@ async def admin_grant_credits(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
     return {"credits": credits}
+
+
+@router.post("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_auth_enabled)])
+async def admin_grant_esp32(
+    user_id: str,
+    body: EntitlementBody,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, bool]:
+    try:
+        await service.grant_esp32_access(user_id, admin["id"], body.note.strip() or "Admin ESP32 access grant")
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="User not found.") from exc
+    return {"esp32CompileAccess": True}
+
+
+@router.delete("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_auth_enabled)])
+async def admin_revoke_esp32(
+    user_id: str,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, bool]:
+    try:
+        await service.revoke_esp32_access(user_id, admin["id"])
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="User not found.") from exc
+    return {"esp32CompileAccess": False}

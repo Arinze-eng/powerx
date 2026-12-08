@@ -7,6 +7,13 @@ export interface CreditPack {
   amount_ngn: number;
 }
 
+export interface Esp32Plan {
+  id: string;
+  label: string;
+  amount_ngn: number;
+  paymentUrl: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -36,6 +43,7 @@ export interface CreditWallet {
   /** Admin-set daily free allowance. */
   dailyFreeCredits: number;
   freeCreditsResetAt: string;
+  esp32CompileAccess: boolean;
 }
 
 export const creditsApi = {
@@ -47,7 +55,14 @@ export const creditsApi = {
       body: JSON.stringify({ credits }),
     }),
   packs: () =>
-    request<{ currency: string; paymentUrl: string; packs: CreditPack[] }>('/credits/packs'),
+    request<{ currency: string; paymentUrl: string; packs: CreditPack[]; plans: Esp32Plan[] }>(
+      '/credits/packs',
+    ),
+  requeryPayment: (transactionId: string) =>
+    request<{ status: string; duplicate?: boolean; entitlement?: string; reason?: string }>(
+      '/payments/flutterwave/requery',
+      { method: 'POST', body: JSON.stringify({ transactionId }) },
+    ),
   adminPayments: () =>
     request<{
       payments: {
@@ -66,4 +81,19 @@ export const creditsApi = {
       method: 'POST',
       body: JSON.stringify({ credits, note }),
     }),
+  adminGrantEsp32: (userId: string, note: string) =>
+    request<{ esp32CompileAccess: boolean }>(
+      `/admin/entitlements/users/${encodeURIComponent(userId)}/esp32`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ note }),
+      },
+    ),
+  adminRevokeEsp32: (userId: string) =>
+    request<{ esp32CompileAccess: boolean }>(
+      `/admin/entitlements/users/${encodeURIComponent(userId)}/esp32`,
+      {
+        method: 'DELETE',
+      },
+    ),
 };

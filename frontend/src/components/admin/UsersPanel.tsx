@@ -22,6 +22,7 @@ type AdminUser = {
   createdAt: string | null;
   recoveryConfirmed: boolean;
   credits: number;
+  esp32CompileAccess: boolean;
 };
 
 type AdminPayment = Awaited<ReturnType<typeof creditsApi.adminPayments>>['payments'][number];
@@ -104,7 +105,9 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
       const r = await creditsApi.adminSetDailyFree(amount);
       setDailyFreeSaved(r.dailyFreeCredits);
       setDailyFree(String(r.dailyFreeCredits));
-      setNotice(`Every user now gets ${r.dailyFreeCredits.toLocaleString()} free credits per day (UTC).`);
+      setNotice(
+        `Every user now gets ${r.dailyFreeCredits.toLocaleString()} free credits per day (UTC).`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the daily free credits.');
     } finally {
@@ -173,6 +176,31 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
       setNotice(`Granted ${amount.toLocaleString()} credits to ${u.email}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not grant credits.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleEsp32Access = async (u: AdminUser) => {
+    setBusyId(u.id);
+    setError('');
+    setNotice('');
+    try {
+      if (u.esp32CompileAccess) {
+        await creditsApi.adminRevokeEsp32(u.id);
+        setUsers((prev) =>
+          prev.map((x) => (x.id === u.id ? { ...x, esp32CompileAccess: false } : x)),
+        );
+        setNotice(`Revoked ESP32 compile access from ${u.email}.`);
+      } else {
+        await creditsApi.adminGrantEsp32(u.id, 'Manual admin ESP32 access grant');
+        setUsers((prev) =>
+          prev.map((x) => (x.id === u.id ? { ...x, esp32CompileAccess: true } : x)),
+        );
+        setNotice(`Granted ESP32 compile access to ${u.email}.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update ESP32 access.');
     } finally {
       setBusyId(null);
     }
@@ -258,6 +286,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
               <th>Last seen</th>
               <th>Recovery</th>
               <th>Credits</th>
+              <th>ESP32</th>
               <th>Grant</th>
               <th></th>
             </tr>
@@ -281,6 +310,17 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                 <td title={u.lastSeen ?? ''}>{timeAgo(u.lastSeen)}</td>
                 <td>{u.recoveryConfirmed ? 'confirmed' : 'pending'}</td>
                 <td>{u.credits.toLocaleString()}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="users-btn"
+                    onClick={() => void toggleEsp32Access(u)}
+                    disabled={busyId === u.id}
+                  >
+                    {u.esp32CompileAccess ? 'Revoke' : 'Grant'}
+                  </button>
+                  <div className="users-muted">{u.esp32CompileAccess ? 'unlocked' : 'locked'}</div>
+                </td>
                 <td className="users-actions">
                   <input
                     className="credits-grant-input"
@@ -324,7 +364,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
             ))}
             {!loading && users.length === 0 && (
               <tr>
-                <td colSpan={9} className="users-empty">
+                <td colSpan={10} className="users-empty">
                   No users match that search.
                 </td>
               </tr>

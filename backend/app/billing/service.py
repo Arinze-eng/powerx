@@ -24,6 +24,9 @@ PACKS: dict[str, dict[str, int]] = {
     "7000": {"credits": 7000, "amount_ngn": 8100},
 }
 PAYMENT_URL = os.environ.get("FLW_PAYMENT_URL", "https://flutterwave.com/pay/b85wn6lbkvbh").strip()
+ESP32_PLAN_ID = "esp32-compile"
+ESP32_COMPILE_PRICE_NGN = 15_000
+ESP32_ENTITLEMENT = "esp32_compile"
 
 # Every signed-in user gets this many AI credits per UTC day, on top of paid
 # credits. The admin can change the amount; it lives in the shared app_settings
@@ -79,6 +82,36 @@ async def ensure_schema() -> None:
                 )
             """)
             await conn.execute("CREATE INDEX IF NOT EXISTS flutterwave_payments_created_idx ON flutterwave_payments(created_at DESC)")
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS powerx_entitlements (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    entitlement TEXT NOT NULL,
+                    source TEXT NOT NULL CHECK (source IN ('payment', 'admin')),
+                    payment_transaction_id TEXT UNIQUE,
+                    granted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+                    active BOOLEAN NOT NULL DEFAULT TRUE,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE(user_id, entitlement)
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS powerx_entitlement_audit (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    entitlement TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK (action IN ('grant', 'revoke')),
+                    source TEXT NOT NULL CHECK (source IN ('payment', 'admin')),
+                    actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+                    payment_transaction_id TEXT,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+            """)
+            await conn.execute("CREATE INDEX IF NOT EXISTS powerx_entitlements_user_idx ON powerx_entitlements(user_id, entitlement, active)")
+            await conn.execute("CREATE INDEX IF NOT EXISTS powerx_entitlement_audit_created_idx ON powerx_entitlement_audit(created_at DESC)")
         _schema_ready = True
 
 
@@ -150,7 +183,13 @@ async def wallet(user_id: str) -> dict[str, Any]:
     today = utc_today()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid", user_id
+            """SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used,
+                      EXISTS(SELECT 1 FROM powerx_entitlements e
+                             WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active)
+                             AS esp32_compile_access
+               FROM users u WHERE u.id = $1::uuid""",
+            user_id,
+            ESP32_ENTITLEMENT,
         )
         if not row:
             raise LookupError("User not found")
@@ -161,7 +200,87 @@ async def wallet(user_id: str) -> dict[str, Any]:
         "freeCredits": free,
         "dailyFreeCredits": quota,
         "freeCreditsResetAt": next_utc_midnight(today).isoformat(),
+        "esp32CompileAccess": bool(row["esp32_compile_access"]),
     }
+
+
+async def has_entitlement(user_id: str, entitlement: str = ESP32_ENTITLEMENT) -> bool:
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    return bool(await pool.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active)",
+        user_id,
+        entitlement,
+    ))
+
+
+async def _grant_entitlement_conn(
+    conn: Any,
+    user_id: str,
+    *,
+    source: str,
+    actor_id: str | None = None,
+    payment_transaction_id: str | None = None,
+    note: str = "",
+) -> bool:
+    existing = await conn.fetchrow(
+        "SELECT active, payment_transaction_id FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 FOR UPDATE",
+        user_id,
+        ESP32_ENTITLEMENT,
+    )
+    if existing and existing["active"] and (
+        not payment_transaction_id or existing["payment_transaction_id"] == payment_transaction_id
+    ):
+        return False
+    await conn.execute(
+        """INSERT INTO powerx_entitlements(user_id, entitlement, source, payment_transaction_id, granted_by, active, note)
+           VALUES($1::uuid, $2, $3, $4, $5::uuid, TRUE, $6)
+           ON CONFLICT (user_id, entitlement) DO UPDATE SET source = EXCLUDED.source,
+             payment_transaction_id = COALESCE(EXCLUDED.payment_transaction_id, powerx_entitlements.payment_transaction_id),
+             granted_by = EXCLUDED.granted_by, active = TRUE, note = EXCLUDED.note, updated_at = now()""",
+        user_id, ESP32_ENTITLEMENT, source, payment_transaction_id, actor_id, note[:240],
+    )
+    await conn.execute(
+        """INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, payment_transaction_id, note)
+           VALUES($1::uuid, $2, 'grant', $3, $4::uuid, $5, $6)""",
+        user_id, ESP32_ENTITLEMENT, source, actor_id, payment_transaction_id, note[:240],
+    )
+    return True
+
+
+async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin grant") -> bool:
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            if not await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id):
+                raise LookupError("User not found")
+            return await _grant_entitlement_conn(conn, user_id, source="admin", actor_id=admin_id, note=note)
+
+
+async def revoke_esp32_access(user_id: str, admin_id: str, note: str = "Admin revoke") -> bool:
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            if not await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id):
+                raise LookupError("User not found")
+            changed = await conn.fetchval(
+                "UPDATE powerx_entitlements SET active = FALSE, updated_at = now() WHERE user_id = $1::uuid AND entitlement = $2 AND active RETURNING 1",
+                user_id, ESP32_ENTITLEMENT,
+            )
+            if changed:
+                await conn.execute(
+                    "INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, note) VALUES($1::uuid, $2, 'revoke', 'admin', $3::uuid, $4)",
+                    user_id, ESP32_ENTITLEMENT, admin_id, note[:240],
+                )
+            return bool(changed)
 
 
 async def charge_ai_call(user_id: str) -> tuple[str, int]:
@@ -310,42 +429,98 @@ def check_webhook_signature(signature: str | None) -> bool:
     return hmac.compare_digest(signature, expected)
 
 
-async def credit_verified_transaction(tx: dict[str, Any]) -> dict[str, Any]:
-    """Match exact pack price and verified payer email; persist once by FLW id."""
+async def credit_verified_transaction(
+    tx: dict[str, Any], expected_user_id: str | None = None
+) -> dict[str, Any]:
+    """Apply one verified transaction exactly once.
+
+    Existing exact credit packs add AI credits. An exact NGN 15,000 payment
+    grants the ESP32 compile entitlement. Both paths are provider-verified and
+    idempotent by transaction id.
+    """
     await ensure_schema()
     tx_id = str(tx.get("id") or "").strip()
     tx_ref = str(tx.get("tx_ref") or "").strip() or None
     email = str((tx.get("customer") or {}).get("email") or "").strip().lower()
-    if not tx_id or tx.get("status") != "successful" or str(tx.get("currency", "")).upper() != "NGN":
-        return {"status": "rejected", "reason": "transaction_status_or_currency"}
+    if not tx_id:
+        return {"status": "rejected", "reason": "transaction_id_required"}
+    provider_status = str(tx.get("status") or "").lower()
+    if provider_status != "successful":
+        return {
+            "status": provider_status if provider_status in {"pending", "failed"} else "rejected",
+            "reason": "transaction_not_successful",
+        }
+    if str(tx.get("currency", "")).upper() != "NGN":
+        return {"status": "rejected", "reason": "currency_must_be_ngn"}
     pack = package_for_amount(tx.get("amount"))
-    if not email or not pack:
-        return {"status": "rejected", "reason": "email_or_exact_pack_price_required"}
+    try:
+        is_esp32_plan = Decimal(str(tx.get("amount"))) == Decimal(ESP32_COMPILE_PRICE_NGN)
+    except (InvalidOperation, ValueError):
+        is_esp32_plan = False
+    if not email or (not pack and not is_esp32_plan):
+        return {"status": "rejected", "reason": "email_or_exact_plan_price_required"}
 
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
-            duplicate = await conn.fetchrow("SELECT status FROM flutterwave_payments WHERE transaction_id = $1 FOR UPDATE", tx_id)
+            if tx_ref:
+                await conn.fetchval("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", tx_ref)
+            duplicate = await conn.fetchrow(
+                "SELECT status, user_id, payer_email FROM flutterwave_payments WHERE transaction_id = $1 FOR UPDATE", tx_id
+            )
             if duplicate:
-                return {"status": duplicate["status"], "duplicate": True}
+                if expected_user_id and str(duplicate["user_id"] or "") != str(expected_user_id):
+                    if not (
+                        duplicate["status"] == "unmatched"
+                        and await conn.fetchval(
+                            "SELECT 1 FROM users WHERE id = $1::uuid AND lower(email) = $2",
+                            expected_user_id,
+                            duplicate["payer_email"],
+                        )
+                    ):
+                        return {"status": "wrong_user", "reason": "payment_belongs_to_another_account"}
+                    await conn.execute("DELETE FROM flutterwave_payments WHERE transaction_id = $1", tx_id)
+                else:
+                    return {"status": duplicate["status"], "duplicate": True}
+            if tx_ref:
+                reference_duplicate = await conn.fetchrow(
+                    "SELECT status, user_id FROM flutterwave_payments WHERE tx_ref = $1 LIMIT 1 FOR UPDATE",
+                    tx_ref,
+                )
+                if reference_duplicate:
+                    if expected_user_id and str(reference_duplicate["user_id"] or "") != str(expected_user_id):
+                        return {"status": "wrong_user", "reason": "payment_reference_belongs_to_another_account"}
+                    return {"status": reference_duplicate["status"], "duplicate": True}
             user = await conn.fetchrow("SELECT id FROM users WHERE lower(email) = $1 LIMIT 1", email)
             user_id = user["id"] if user else None
+            if expected_user_id and (user_id is None or str(user_id) != str(expected_user_id)):
+                return {"status": "wrong_user", "reason": "payment_email_does_not_match_account"}
             if user_id is None:
                 await conn.execute(
                     "INSERT INTO flutterwave_payments(transaction_id, tx_ref, user_id, payer_email, amount_ngn, credits, status) VALUES($1, $2, NULL, $3, $4, 0, 'unmatched')",
-                    tx_id, tx_ref, email, pack["amount_ngn"],
+                    tx_id, tx_ref, email, int(ESP32_COMPILE_PRICE_NGN if is_esp32_plan else pack["amount_ngn"]),
                 )
                 return {"status": "unmatched", "email": email}
+            credits = pack["credits"] if pack else 0
             await conn.execute(
                 "INSERT INTO flutterwave_payments(transaction_id, tx_ref, user_id, payer_email, amount_ngn, credits, status) VALUES($1, $2, $3, $4, $5, $6, 'credited')",
-                tx_id, tx_ref, user_id, email, pack["amount_ngn"], pack["credits"],
+                tx_id, tx_ref, user_id, email, int(ESP32_COMPILE_PRICE_NGN if is_esp32_plan else pack["amount_ngn"]), credits,
             )
-            await conn.execute("UPDATE users SET credits = credits + $2 WHERE id = $1", user_id, pack["credits"])
+            if is_esp32_plan:
+                granted = await _grant_entitlement_conn(
+                    conn,
+                    str(user_id),
+                    source="payment",
+                    payment_transaction_id=tx_id,
+                    note=f"Flutterwave NGN {ESP32_COMPILE_PRICE_NGN} ESP32 compile plan",
+                )
+                return {"status": "credited", "entitlement": ESP32_ENTITLEMENT, "granted": granted, "email": email}
+            await conn.execute("UPDATE users SET credits = credits + $2 WHERE id = $1", user_id, credits)
             await conn.execute(
                 "INSERT INTO credit_ledger(user_id, delta, kind, reference, note) VALUES($1, $2, 'purchase', $3, $4)",
-                user_id, pack["credits"], "flutterwave:" + tx_id, f"Flutterwave NGN {pack['amount_ngn']} pack ({pack['credits']} credits)",
+                user_id, credits, "flutterwave:" + tx_id, f"Flutterwave NGN {pack['amount_ngn']} pack ({credits} credits)",
             )
-            return {"status": "credited", "credits": pack["credits"], "email": email}
+            return {"status": "credited", "credits": credits, "email": email}
 
 
 async def admin_payments(limit: int = 100) -> list[dict[str, Any]]:

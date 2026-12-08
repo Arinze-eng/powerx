@@ -55,7 +55,10 @@ export class AuthError extends Error {
 }
 
 async function call<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as object) };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(init.headers as object),
+  };
   if (auth) {
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -87,11 +90,22 @@ export const authApi = {
     call<AuthResult>('/signin', { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: () => call<{ user: PublicUser | null; recoveryCode: string | null }>('/me', {}, true),
   confirmRecovery: (code: string) =>
-    call<{ user: PublicUser }>('/confirm-recovery', { method: 'POST', body: JSON.stringify({ code }) }, true),
+    call<{ user: PublicUser }>(
+      '/confirm-recovery',
+      { method: 'POST', body: JSON.stringify({ code }) },
+      true,
+    ),
   recover: (email: string, code: string, newPassword: string) =>
-    call<AuthResult>('/recover', { method: 'POST', body: JSON.stringify({ email, code, newPassword }) }),
+    call<AuthResult>('/recover', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, newPassword }),
+    }),
   changePassword: (currentPassword: string, newPassword: string) =>
-    call<{ ok: boolean }>('/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }, true),
+    call<{ ok: boolean }>(
+      '/change-password',
+      { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) },
+      true,
+    ),
   signOut: () => setToken(null),
 
   // ── admin ──
@@ -108,15 +122,20 @@ export const authApi = {
         createdAt: string | null;
         recoveryConfirmed: boolean;
         credits: number;
+        esp32CompileAccess: boolean;
       }[];
       stats: { total: number; blocked: number; active7: number };
       viewer: string;
     }>(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, {}, true),
   adminSetBlocked: (userId: string, blocked: boolean) =>
-    call<{ id: string; blocked: boolean }>(`/admin/users/${userId}/blocked`, {
-      method: 'POST',
-      body: JSON.stringify({ blocked }),
-    }, true),
+    call<{ id: string; blocked: boolean }>(
+      `/admin/users/${userId}/blocked`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ blocked }),
+      },
+      true,
+    ),
   adminRecoveryCode: (userId: string) =>
     call<{ code: string; reveals: { at: string | null; admin: string | null }[] }>(
       `/admin/users/${userId}/recovery`,
@@ -124,5 +143,9 @@ export const authApi = {
       true,
     ),
   adminReveals: () =>
-    call<{ reveals: { at: string | null; admin: string | null; user: string | null }[] }>('/admin/reveals', {}, true),
+    call<{ reveals: { at: string | null; admin: string | null; user: string | null }[] }>(
+      '/admin/reveals',
+      {},
+      true,
+    ),
 };

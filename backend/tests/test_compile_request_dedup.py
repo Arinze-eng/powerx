@@ -7,7 +7,10 @@ different SPIFFS file content — must change the key so a fresh build runs.
 """
 from __future__ import annotations
 
-from app.api.routes.compile import _job_key
+import asyncio
+
+from app.api.routes import compile as compile_routes
+from app.api.routes.compile import CompileRequest, _job_key
 
 
 def _files() -> list[dict[str, str]]:
@@ -77,3 +80,35 @@ def test_no_options_no_spiffs_legacy_key() -> None:
     a = _job_key(_files(), 'esp32:esp32:esp32')
     b = _job_key(_files(), 'esp32:esp32:esp32', board_options=None, spiffs_files=None)
     assert a == b
+
+
+def test_free_boards_bypass_esp32_entitlement_gate(monkeypatch):
+    async def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("free board should not query ESP32 entitlement")
+
+    monkeypatch.setattr(compile_routes.billing_service, "has_entitlement", fail_if_called)
+
+    async def scenario():
+        for fqbn in ("arduino:avr:uno", "rp2040:rp2040:rpipico"):
+            assert await compile_routes._esp32_compile_refusal(
+                CompileRequest(code="void setup(){}", board_fqbn=fqbn), None
+            ) is None
+
+    asyncio.run(scenario())
+
+
+def test_esp32_requires_access_and_accepts_entitled_user(monkeypatch):
+    async def no_access(_user_id):
+        return False
+
+    async def has_access(_user_id):
+        return True
+
+    request = CompileRequest(code="void setup(){}", board_fqbn="esp32:esp32:esp32")
+    monkeypatch.setattr(compile_routes.billing_service, "has_entitlement", no_access)
+    refusal = asyncio.run(compile_routes._esp32_compile_refusal(request, "user-1"))
+    assert refusal is not None
+    assert refusal.status_code == 402
+
+    monkeypatch.setattr(compile_routes.billing_service, "has_entitlement", has_access)
+    assert asyncio.run(compile_routes._esp32_compile_refusal(request, "user-1")) is None

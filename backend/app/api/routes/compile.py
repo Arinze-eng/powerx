@@ -28,6 +28,7 @@ from app.services import build_queue
 from app.services import espidf_compiler as espidf_compiler_module
 from app.services.arduino_cli import ArduinoCLIService
 from app.services.espidf_compiler import espidf_compiler
+from app.billing import service as billing_service
 
 logger = logging.getLogger(__name__)
 
@@ -866,6 +867,35 @@ def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
     )
 
 
+async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -> JSONResponse | None:
+    """Paid gate shared by manual and AI compile callers.
+
+    Non-ESP32 boards return immediately, preserving free Arduino and Raspberry
+    Pi/RP2040 compilation.
+    """
+    if not request.board_fqbn.lower().startswith("esp32:"):
+        return None
+    if user_id:
+        try:
+            if await billing_service.has_entitlement(user_id):
+                return None
+        except RuntimeError:
+            logger.exception("[compile] entitlement lookup failed")
+            return JSONResponse(
+                status_code=503,
+                content={"success": False, "error": "ESP32 access is temporarily unavailable."},
+            )
+    return JSONResponse(
+        status_code=402,
+        content={
+            "success": False,
+            "error": "ESP32 compilation requires the ₦15,000 ESP32 compile plan or an administrator grant.",
+            "code": "esp32_entitlement_required",
+            "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
+        },
+    )
+
+
 def _manifest_specs(names) -> set[str] | None:
     """The manifest as sent, three-state. None (no field) -> no manifest, the
     compilers scan every installed library. [] -> a manifest that declares
@@ -1362,6 +1392,9 @@ async def compile_sketch(
     files = _resolve_files(request)
     request = _with_hardware_decided(request)
     started = time.monotonic()
+    refusal = await _esp32_compile_refusal(request, user_id)
+    if refusal is not None:
+        return refusal
 
     priority, _tier, cpu_nice = await _resolve_queue_priority(user_id, http_request)
     lane = build_queue.lane_for(_is_heavy_compile(request.board_fqbn))
@@ -1513,6 +1546,9 @@ async def compile_start(
     """
     files = _resolve_files(request)
     request = _with_hardware_decided(request)
+    refusal = await _esp32_compile_refusal(request, user_id)
+    if refusal is not None:
+        return refusal
     _purge_expired_jobs()
 
     spiffs_dicts = (
