@@ -86,4 +86,19 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     pins: { 'D': { x: 18.999, y: 72.317 }, 'G': { x: 9.001, y: 72.317 }, 'S': { x: 28.997, y: 72.317 } },
     source: 'breadboard/powertransistor_npn.svg',
   },
+  'dc-link-capacitor': {
+    viewBox: [0, 0, 74.18, 28.82],
+    pins: { '-': { x: 5.332, y: 37.077 }, '+': { x: 69.098, y: 37.077 } },
+    source: 'breadboard/capacitor_pp_22.5mm_leg.svg',
+  },
+  'current-sensor-acs712': {
+    viewBox: [0, 0, 82.8, 43.2],
+    pins: { 'IP+': { x: 7.2, y: 7.2 }, 'IP-': { x: 7.2, y: 36.0 }, 'VCC': { x: 79.2, y: 28.8 }, 'VOUT': { x: 79.2, y: 21.6 }, 'GND': { x: 79.2, y: 14.4 } },
+    source: 'breadboard/ACS712 Low Current Sensor Board v12_breadboard.svg',
+  },
+  'h-bridge-power': {
+    viewBox: [0, 0, 80, 33],
+    pins: { 'GND': { x: 35.0, y: 30.83 }, 'VLOGIC': { x: 5.0, y: 2.17 }, 'OUT2': { x: 55.0, y: 30.83 }, 'IN2': { x: 65.0, y: 30.83 }, 'VPOWER': { x: 75.0, y: 30.83 }, 'EN34': { x: 75.0, y: 2.17 }, 'IN3': { x: 65.0, y: 2.17 }, 'OUT3': { x: 55.0, y: 2.17 }, 'EN12': { x: 5.0, y: 30.83 }, 'IN1': { x: 15.0, y: 30.83 }, 'OUT1': { x: 25.0, y: 30.83 }, 'IN4': { x: 15.0, y: 2.17 }, 'OUT4': { x: 25.0, y: 2.17 } },
+    source: 'breadboard/h-bridge.svg',
+  },
 };

@@ -156,7 +156,10 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'bjt-bd238': 'PNP 2A',
   'diode-rectifier-10a': '10A rectifier',
   'tvs-sma': 'SMA TVS',
-  'mosfet-n-power': 'N-channel MOSFET',
+  'mosfet-n-power': 'N-channel power MOSFET',
+  'dc-link-capacitor': 'DC-link capacitor',
+  'current-sensor-acs712': 'ACS712 current sensor',
+  'h-bridge-power': 'Power H-bridge',
 };
 
 /** The tag each power part is registered under. */
@@ -176,6 +179,9 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'diode-rectifier-10a': 'velxio-diode-rectifier-10a',
   'tvs-sma': 'velxio-tvs-sma',
   'mosfet-n-power': 'velxio-mosfet-n-power',
+  'dc-link-capacitor': 'velxio-dc-link-capacitor',
+  'current-sensor-acs712': 'velxio-current-sensor-acs712',
+  'h-bridge-power': 'velxio-h-bridge-power',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.

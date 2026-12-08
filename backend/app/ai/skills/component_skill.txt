@@ -18,9 +18,12 @@ HOW A BUILD GOES
 5. add_wire {from_component_id, from_pin, to_component_id, to_pin}: connect two pins.
    For a board, component id is the board id from add_board. Wires route around parts.
 6. audit_wiring: after placing and wiring the circuit, inspect every part's wired and
-   unwired pins. If a required part has no wires or a required pin is unwired, add the
-   missing connection and audit again before saying the circuit is complete. Do not
-   connect unused GPIOs, NC pins or deliberately spare pins merely to clear the report.
+   unwired pins plus required/optional/NC classification, invalid endpoints, duplicate
+   wires, and power/ground return-path gaps. Resolve every blocker (especially missing
+   power, ground/return, and required signal connections), then audit again after every
+   hardware mutation. Do not connect unused GPIOs, NC pins or deliberately spare/optional
+   pins merely to clear the report. A clean wiring audit is not proof of safe ratings,
+   isolation, thermal design, protection, or a validated high-power inverter.
 7. write_file {path, content}: write the sketch for the ACTIVE board. The file name
    depends on the board's language (see SKETCH FILES).
 8. compile: returns success and errors. Fix every error before starting.

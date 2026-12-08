@@ -5589,7 +5589,144 @@
         "iMax": 30,
         "pMax": 75,
         "pMaxHeatsink": 150,
-        "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
+      "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
+      }
+    },
+  {
+      "id": "dc-link-capacitor",
+      "tagName": "velxio-dc-link-capacitor",
+      "name": "DC-Link Bulk Capacitor",
+      "category": "analog",
+      "description": "High-energy DC-link capacitor primitive for switched converters and inverter studies. The SPICE model is a lumped capacitor with ESR; choose voltage, ripple-current, and temperature ratings separately. This is not a safety-certified 4 kW design.",
+      "properties": [
+        {
+          "name": "capacitance",
+          "type": "string",
+          "defaultValue": "4700u",
+          "control": "text",
+          "description": "Capacitance (for example 4700u)"
+        },
+        {
+          "name": "esr",
+          "type": "string",
+          "defaultValue": "20m",
+          "control": "text",
+          "description": "Equivalent series resistance (ohms)"
+        },
+        {
+          "name": "voltageRating",
+          "type": "string",
+          "defaultValue": "100",
+          "control": "text",
+          "description": "Warning-only voltage rating (V)"
+        }
+      ],
+      "defaultValues": {
+        "capacitance": "4700u",
+        "esr": "20m",
+        "voltageRating": "100"
+      },
+      "pinCount": 2,
+      "tags": [
+        "capacitor",
+        "dc link",
+        "bulk",
+        "inverter",
+        "power",
+        "energy storage"
+      ],
+      "ratings": {
+        "kind": "capacitor",
+        "vMax": 100,
+        "source": "Fritzing 22.5 mm polypropylene capacitor artwork; rating is a conservative simulation default and must be replaced for a real part."
+      }
+    },
+  {
+      "id": "current-sensor-acs712",
+      "tagName": "velxio-current-sensor-acs712",
+      "name": "ACS712 Current Sensor",
+      "category": "analog",
+      "description": "Isolated Hall-effect current-sensor module primitive with IP+/IP− power path, 5 V supply, and analog VOUT. The simulator uses a nominal 185 mV/A behavioural transfer and is not a substitute for isolation, bandwidth, or protection validation.",
+      "properties": [
+        {
+          "name": "sensitivity",
+          "type": "string",
+          "defaultValue": "185m",
+          "control": "text",
+          "description": "Sensitivity (V/A)"
+        },
+        {
+          "name": "zeroCurrent",
+          "type": "string",
+          "defaultValue": "2.5",
+          "control": "text",
+          "description": "Output at zero current (V)"
+        }
+      ],
+      "defaultValues": {
+        "sensitivity": "185m",
+        "zeroCurrent": "2.5"
+      },
+      "pinCount": 5,
+      "tags": [
+        "current sensor",
+        "acs712",
+        "hall",
+        "feedback",
+        "protection",
+        "inverter",
+        "power"
+      ]
+    },
+  {
+      "id": "h-bridge-power",
+      "tagName": "velxio-h-bridge-power",
+      "name": "Power H-Bridge Module",
+      "category": "analog",
+      "description": "Four-channel high-load H-bridge interface primitive sourced from Fritzing h-bridge artwork. It exposes logic controls, high-load VPOWER, and four switched outputs for topology studies; the behavioural model is not a validated MOSFET/IGBT bridge, gate driver, dead-time, thermal, EMI, or 4 kW inverter model.",
+      "properties": [
+        {
+          "name": "deadTime",
+          "type": "string",
+          "defaultValue": "2u",
+          "control": "text",
+          "description": "Documentation-only dead-time target (seconds)"
+        },
+        {
+          "name": "voltageRating",
+          "type": "string",
+          "defaultValue": "60",
+          "control": "text",
+          "description": "Warning-only high-load voltage rating (V)"
+        },
+        {
+          "name": "currentRating",
+          "type": "string",
+          "defaultValue": "10",
+          "control": "text",
+          "description": "Warning-only continuous current rating (A)"
+        }
+      ],
+      "defaultValues": {
+        "deadTime": "2u",
+        "voltageRating": "60",
+        "currentRating": "10"
+      },
+      "pinCount": 13,
+      "tags": [
+        "h-bridge",
+        "bridge",
+        "inverter",
+        "motor",
+        "power",
+        "switching",
+        "dc-ac"
+      ],
+      "ratings": {
+        "kind": "h-bridge",
+        "vMax": 60,
+        "iMax": 10,
+        "source": "Fritzing h-bridge module artwork; ratings are conservative simulation defaults, not a validated 4 kW assembly."
       }
     }
   ]

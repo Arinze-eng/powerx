@@ -12,18 +12,101 @@ export interface WiringPart {
   id: string;
   type: string;
   pins: readonly string[];
+  /** Explicit electrical contract supplied by the component registry when available. */
+  requiredPins?: readonly string[];
+  optionalPins?: readonly string[];
+  ncPins?: readonly string[];
+  powerPins?: readonly string[];
+  groundPins?: readonly string[];
 }
 
 export interface WiringBoard {
   id: string;
   type: string;
+  /** Boards may omit this in older callers; omitted metadata is not treated as invalid. */
+  pins?: readonly string[];
+}
+
+export interface WiringPinReport {
+  id: string;
+  type: string;
+  pin_metadata_available: boolean;
+  connected: boolean;
+  wired_pins: string[];
+  unwired_pins: string[];
+  required_pins: string[];
+  missing_required_pins: string[];
+  optional_pins: string[];
+  nc_pins: string[];
+  power_pins: string[];
+  ground_pins: string[];
+}
+
+const NC_RE = /^(?:NC|N\.C\.?)(?:[._-]\d+)?$/i;
+const POWER_RE = /^(?:VCC|VDD|VSS|VIN|VOUT|VM|VBAT|VBUS|3V3|5V|12V|24V|48V|V\+|V-?|\+?BATT(?:ERY)?[+-]?|\+|-)$/i;
+const GROUND_RE = /^(?:GND|GROUND|0V|VSS|COM|B-|BAT-|V-)(?:[._-]\d+)?$/i;
+
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+function endpointKey(endpoint: WiringEndpoint): string {
+  return `${endpoint.componentId}\u0000${endpoint.pinName}`;
+}
+
+function wireKey(wire: WiringLike): string {
+  const a = endpointKey(wire.start);
+  const b = endpointKey(wire.end);
+  return a < b ? `${a}\u0001${b}` : `${b}\u0001${a}`;
 }
 
 /**
- * Compare the live pin inventory with wire endpoints. This is a diagnostic,
- * not a rule that every pin must be connected: unused GPIOs, NC pins and spare
- * IC inputs are normal. The assistant uses the report to identify missing
- * circuit connections in context.
+ * Conservative defaults for live component metadata. The executor can override these
+ * with registry-specific contracts. We require every pin on small passives and explicit
+ * power/return pins on larger modules, while leaving GPIOs and optional signal pins as
+ * review items rather than false blocking errors.
+ */
+export function inferPinContract(type: string, pins: readonly string[]) {
+  const normalizedType = type.toLowerCase();
+  const ncPins = pins.filter((pin) => NC_RE.test(pin));
+  const powerPins = pins.filter((pin) => POWER_RE.test(pin) && !GROUND_RE.test(pin));
+  const groundPins = pins.filter((pin) => GROUND_RE.test(pin));
+  const optionalPins = pins.filter(
+    (pin) =>
+      NC_RE.test(pin) ||
+      /^(?:INT|IRQ|STAT|PROG|AREF|RESET|EN|ENABLE|SENSE|FAULT)(?:[._-]\d+)?$/i.test(pin),
+  );
+  const nonNcPins = pins.filter((pin) => !ncPins.includes(pin));
+  const passiveLike =
+    pins.length <= 4 ||
+    /(?:resistor|capacitor|inductor|diode|led|fuse|battery|solar|transformer|motor|switch|button|relay|shunt|thermistor)/i.test(
+      normalizedType,
+    );
+
+  let requiredPins: string[];
+  if (passiveLike) {
+    requiredPins = nonNcPins.filter((pin) => !optionalPins.includes(pin));
+  } else {
+    // Power and return pins are never optional. For common sensor/module buses,
+    // require the actual data pins too; interrupt/status pins remain optional.
+    const signalPins = pins.filter((pin) =>
+      /^(?:SDA|SCL|SCK|MOSI|MISO|CS|RX|TX|OUT|AO|DO|SIG|IN|GATE|D|S|SOURCE|DRAIN|A|K|ANODE|CATHODE|HIN|LIN|HO|LO|COM|NO|NC)$/i.test(
+        pin,
+      ),
+    );
+    requiredPins = unique([...powerPins, ...groundPins, ...signalPins]).filter(
+      (pin) => !optionalPins.includes(pin) && !ncPins.includes(pin),
+    );
+  }
+
+  return { requiredPins, optionalPins, ncPins, powerPins, groundPins };
+}
+
+/**
+ * Compare the live pin inventory with wire endpoints. This is intentionally stricter
+ * than a simple "has any wire" check: invalid endpoints, duplicate wires, missing
+ * required pins, and incomplete power/return paths are explicit blockers. Unused GPIOs,
+ * NC pins, and documented optional/spare pins remain non-blocking review items.
  */
 export function auditWiring(
   parts: readonly WiringPart[],
@@ -31,19 +114,64 @@ export function auditWiring(
   wires: readonly WiringLike[],
 ) {
   const connected = new Map<string, Set<string>>();
+  const endpointCounts = new Map<string, number>();
+  const knownPins = new Map<string, Set<string> | undefined>();
+  for (const part of parts) knownPins.set(part.id, new Set(part.pins));
+  for (const board of boards) knownPins.set(board.id, board.pins ? new Set(board.pins) : undefined);
+
   const ensure = (id: string) => {
     let pins = connected.get(id);
     if (!pins) connected.set(id, (pins = new Set()));
     return pins;
   };
 
+  const invalid_endpoints: Array<Record<string, unknown>> = [];
   for (const wire of wires) {
-    ensure(wire.start.componentId).add(wire.start.pinName);
-    ensure(wire.end.componentId).add(wire.end.pinName);
+    for (const endpoint of [wire.start, wire.end]) {
+      ensure(endpoint.componentId).add(endpoint.pinName);
+      const key = endpointKey(endpoint);
+      endpointCounts.set(key, (endpointCounts.get(key) ?? 0) + 1);
+      const pinSet = knownPins.get(endpoint.componentId);
+      const reason = !knownPins.has(endpoint.componentId)
+        ? 'unknown_component'
+        : pinSet && !pinSet.has(endpoint.pinName)
+          ? 'unknown_pin'
+          : undefined;
+      if (reason) invalid_endpoints.push({ ...endpoint, reason });
+    }
   }
 
-  const auditedParts = parts.map((part) => {
+  const duplicate_wires: Array<Record<string, unknown>> = [];
+  const seenWires = new Set<string>();
+  for (const wire of wires) {
+    const key = wireKey(wire);
+    if (seenWires.has(key)) duplicate_wires.push({ ...wire, reason: 'duplicate_wire' });
+    else seenWires.add(key);
+  }
+
+  const multi_wired_pins = [...endpointCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([key, count]) => {
+      const [componentId, pinName] = key.split('\u0000');
+      return { component_id: componentId, pin: pinName, wire_count: count };
+    });
+
+  const auditedParts: WiringPinReport[] = parts.map((part) => {
     const used = connected.get(part.id) ?? new Set<string>();
+    const inferred = inferPinContract(part.type, part.pins);
+    const requiredPins = unique(part.requiredPins ?? inferred.requiredPins).filter((pin) =>
+      part.pins.includes(pin),
+    );
+    const optionalPins = unique(part.optionalPins ?? inferred.optionalPins).filter((pin) =>
+      part.pins.includes(pin),
+    );
+    const ncPins = unique(part.ncPins ?? inferred.ncPins).filter((pin) => part.pins.includes(pin));
+    const powerPins = unique(part.powerPins ?? inferred.powerPins).filter((pin) =>
+      part.pins.includes(pin),
+    );
+    const groundPins = unique(part.groundPins ?? inferred.groundPins).filter((pin) =>
+      part.pins.includes(pin),
+    );
     const wiredPins = part.pins.filter((pin) => used.has(pin));
     const unwiredPins = part.pins.filter((pin) => !used.has(pin));
     return {
@@ -53,8 +181,51 @@ export function auditWiring(
       connected: used.size > 0,
       wired_pins: wiredPins,
       unwired_pins: unwiredPins,
+      required_pins: requiredPins,
+      missing_required_pins: requiredPins.filter((pin) => !used.has(pin)),
+      optional_pins: optionalPins,
+      nc_pins: ncPins,
+      power_pins: powerPins,
+      ground_pins: groundPins,
     };
   });
+
+  const auditedBoards = boards.map((board) => ({
+    id: board.id,
+    type: board.type,
+    pin_metadata_available: Boolean(board.pins?.length),
+    wired_pins: [...(connected.get(board.id) ?? new Set<string>())].filter((pin) =>
+      !board.pins || board.pins.includes(pin),
+    ),
+    unwired_pins: board.pins?.filter((pin) => !(connected.get(board.id) ?? new Set()).has(pin)) ?? [],
+  }));
+  const missingRequired = auditedParts.filter((part) => part.missing_required_pins.length > 0);
+  const powerPathGaps = auditedParts
+    .filter((part) => part.power_pins.length > 0 && part.ground_pins.length > 0)
+    .filter((part) =>
+      part.power_pins.some((pin) => !part.wired_pins.includes(pin)) ||
+      part.ground_pins.some((pin) => !part.wired_pins.includes(pin)),
+    )
+    .map((part) => ({
+      component_id: part.id,
+      type: part.type,
+      missing_power_pins: part.missing_required_pins.filter((pin) => part.power_pins.includes(pin)),
+      missing_ground_pins: part.missing_required_pins.filter((pin) => part.ground_pins.includes(pin)),
+      message: 'Power and return/ground connections must both be present for this component.',
+    }));
+
+  const blockers = [
+    ...invalid_endpoints.map((item) => ({ kind: 'invalid_endpoint', ...item })),
+    ...duplicate_wires.map((item) => ({ kind: 'duplicate_wire', ...item })),
+    ...missingRequired.flatMap((part) =>
+      part.missing_required_pins.map((pin) => ({
+        kind: 'missing_required_pin',
+        component_id: part.id,
+        type: part.type,
+        pin,
+      })),
+    ),
+  ];
 
   return {
     summary: {
@@ -62,22 +233,41 @@ export function auditWiring(
       boards: boards.length,
       wires: wires.length,
       parts_with_no_wires: auditedParts.filter((part) => !part.connected).length,
+      missing_required_connections: blockers.filter((item) => item.kind === 'missing_required_pin').length,
+      invalid_endpoints: invalid_endpoints.length,
+      duplicate_wires: duplicate_wires.length,
+      blocking_issues: blockers.length,
     },
+    complete: blockers.length === 0,
+    blockers,
+    warnings: [
+      ...multi_wired_pins.map((item) => ({
+        kind: 'multiple_wires_on_pin',
+        ...item,
+        message: 'Multiple wires on a pin can be intentional for shared rails; verify the net is intended.',
+      })),
+      ...auditedParts.flatMap((part) =>
+        part.unwired_pins
+          .filter((pin) => !part.missing_required_pins.includes(pin) && !part.nc_pins.includes(pin))
+          .map((pin) => ({
+            kind: 'unwired_optional_or_signal_pin',
+            component_id: part.id,
+            type: part.type,
+            pin,
+            message: 'Review this unwired pin against the circuit intent; do not connect it merely to silence the audit.',
+          })),
+      ),
+    ],
+    power_path_gaps: powerPathGaps,
+    invalid_endpoints,
+    duplicate_wires,
+    multi_wired_pins,
     unconnected_parts: auditedParts.filter((part) => !part.connected),
     parts: auditedParts,
-    boards: boards.map((board) => ({
-      id: board.id,
-      type: board.type,
-      wired_pins: [...(connected.get(board.id) ?? new Set<string>())],
-    })),
+    boards: auditedBoards,
   };
 }
 
-/**
- * Identify newly-placed wireable parts that have no wire at all. Used as a
- * bounded final guard: if the model tries to finish with one of these still
- * isolated, the assistant gets another opportunity to connect it.
- */
 export function newlyUnwiredPartIds(
   initialPartIds: ReadonlySet<string>,
   currentPartIds: readonly string[],

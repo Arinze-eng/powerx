@@ -21,7 +21,7 @@ import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 import { assistantSkill } from '../../lib/aiApi';
-import { auditWiring as buildWiringAudit } from './assistantWiring';
+import { auditWiring as buildWiringAudit, inferPinContract } from './assistantWiring';
 import {
   LOCKED_MESSAGE,
   isDesignLocked,
@@ -406,8 +406,13 @@ async function auditCircuitWiring(): Promise<ToolOutcome> {
       id: part.id,
       type: part.metadataId,
       pins: pinNamesOf(part.id),
+      ...inferPinContract(part.metadataId, pinNamesOf(part.id)),
     })),
-    sim.boards.map((board) => ({ id: board.id, type: board.boardKind })),
+    sim.boards.map((board) => ({
+      id: board.id,
+      type: board.boardKind,
+      pins: pinNamesOf(board.id),
+    })),
     sim.wires,
   );
   return ok(audit);

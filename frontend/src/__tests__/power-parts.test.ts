@@ -112,6 +112,12 @@ describe('power parts: layout', () => {
       'diode-rectifier-10a': ['K', 'A'],
       'tvs-sma': ['K', 'A'],
       'mosfet-n-power': ['D', 'G', 'S'],
+      'dc-link-capacitor': ['-', '+'],
+      'current-sensor-acs712': ['IP+', 'IP-', 'VCC', 'VOUT', 'GND'],
+      'h-bridge-power': [
+        'GND', 'VLOGIC', 'OUT2', 'IN2', 'VPOWER', 'EN34', 'IN3',
+        'OUT3', 'EN12', 'IN1', 'OUT1', 'IN4', 'OUT4',
+      ],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -142,6 +148,32 @@ describe('power parts: SPICE', () => {
   it('fuse is a 50 milliohm conductor', () => {
     const e = emit('fuse-5x20', { '1': 'a', '2': 'b' }, { rating: '1' });
     expect(e?.cards).toEqual(['R_p1 a b 0.05']);
+  });
+
+  it('DC-link capacitor emits capacitance with ESR', () => {
+    const e = emit('dc-link-capacitor', { '+': 'dc+', '-': 'dc-' }, { capacitance: '4700u', esr: '20m' });
+    expect(e?.cards).toEqual(['R_p1_esr dc+ p1_cap_internal 0.02', 'C_p1 p1_cap_internal dc- 0.0047']);
+  });
+
+  it('ACS712 emits an isolated current path and scaled feedback output', () => {
+    const e = emit('current-sensor-acs712', {
+      'IP+': 'ip+', 'IP-': 'ip-', VCC: '5v', VOUT: 'sense', GND: '0',
+    });
+    expect(e?.cards[0]).toBe('V_p1_path ip+ ip- DC 0');
+    expect(e?.cards[1]).toContain('2.5 + 0.185*i(V_p1_path)');
+    expect(e?.drives).toEqual(['sense']);
+  });
+
+  it('power H-bridge exposes bounded behavioural outputs and drives all four channels', () => {
+    const pins = Object.fromEntries([
+      ['VPOWER', 'bus'], ['GND', '0'], ['VLOGIC', '5v'], ['EN12', 'en12'], ['EN34', 'en34'],
+      ['IN1', 'i1'], ['IN2', 'i2'], ['IN3', 'i3'], ['IN4', 'i4'],
+      ['OUT1', 'o1'], ['OUT2', 'o2'], ['OUT3', 'o3'], ['OUT4', 'o4'],
+    ]);
+    const e = emit('h-bridge-power', pins);
+    expect(e?.cards).toHaveLength(5);
+    expect(e?.cards[0]).toContain('V(bus)');
+    expect(e?.drives).toEqual(['o1', 'o2', 'o3', 'o4']);
   });
 
   it('transformer couples two inductors with the turns ratio squared', () => {

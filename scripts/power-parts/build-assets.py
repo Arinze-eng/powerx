@@ -55,6 +55,16 @@ PARTS = {
     'tvs-sma': ('sparkfun-discretesemi-tvs-.fzp', {'K': 'connector0', 'A': 'connector1'}),
     'mosfet-n-power': ('sparkfun-discretesemi-mosfet-nchannel-pth2.fzp',
                        {'D': 'connector1', 'G': 'connector0', 'S': 'connector2'}),
+    'dc-link-capacitor': ('capacitor_pp_22.5mm.fzp', {'-': 'connector0', '+': 'connector1'}),
+    'current-sensor-acs712': ('ACS712 Low Current Sensor Board v12.fzp',
+                              {'IP+': 'connector10', 'IP-': 'connector11', 'VCC': 'connector12',
+                               'VOUT': 'connector13', 'GND': 'connector14'}),
+    'h-bridge-power': ('h-bridge.fzp',
+                       {'GND': 'connector3', 'VLOGIC': 'connector15', 'OUT2': 'connector5',
+                        'IN2': 'connector6', 'VPOWER': 'connector7', 'EN34': 'connector8',
+                        'IN3': 'connector9', 'OUT3': 'connector10', 'EN12': 'connector0',
+                        'IN1': 'connector1', 'OUT1': 'connector2', 'IN4': 'connector14',
+                        'OUT4': 'connector13'}),
 }
 
 SVG_NS = '{http://www.w3.org/2000/svg}'

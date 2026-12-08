@@ -25,6 +25,12 @@ describe('assistant wiring audit', () => {
         connected: false,
         wired_pins: [],
         unwired_pins: ['1', '2'],
+        required_pins: ['1', '2'],
+        missing_required_pins: ['1', '2'],
+        optional_pins: [],
+        nc_pins: [],
+        power_pins: [],
+        ground_pins: [],
       },
     ]);
     expect(report.parts[0].wired_pins).toEqual(['A']);
@@ -53,5 +59,77 @@ describe('assistant wiring audit', () => {
     );
 
     expect(ids).toEqual(['new-isolated']);
+  });
+
+  it('flags invalid endpoints and duplicate wires as blockers', () => {
+    const report = auditWiring(
+      [{ id: 'r1', type: 'resistor', pins: ['1', '2'] }],
+      [{ id: 'uno', type: 'arduino-uno', pins: ['5V', 'GND.1', '13'] }],
+      [
+        wire('uno', '13', 'r1', '1'),
+        wire('r1', '1', 'uno', '13'),
+        wire('r1', '2', 'uno', 'MISSING'),
+        wire('ghost', 'A', 'r1', '2'),
+      ],
+    );
+
+    expect(report.summary.duplicate_wires).toBe(1);
+    expect(report.invalid_endpoints).toEqual([
+      { componentId: 'uno', pinName: 'MISSING', reason: 'unknown_pin' },
+      { componentId: 'ghost', pinName: 'A', reason: 'unknown_component' },
+    ]);
+    expect(report.complete).toBe(false);
+    expect(report.blockers.map((item) => item.kind)).toEqual([
+      'invalid_endpoint',
+      'invalid_endpoint',
+      'duplicate_wire',
+    ]);
+  });
+
+  it('reports missing explicit required power and return pins but leaves NC pins non-blocking', () => {
+    const report = auditWiring(
+      [
+        {
+          id: 'driver1',
+          type: 'gate-driver-half-bridge',
+          pins: ['VCC', 'GND', 'HIN', 'LIN', 'NC'],
+          requiredPins: ['VCC', 'GND', 'HIN', 'LIN'],
+          optionalPins: ['NC'],
+          ncPins: ['NC'],
+          powerPins: ['VCC'],
+          groundPins: ['GND'],
+        },
+        { id: 'supply', type: 'power-supply', pins: ['+'] },
+      ],
+      [],
+      [wire('driver1', 'VCC', 'supply', '+')],
+    );
+
+    expect(report.parts[0].missing_required_pins).toEqual(['GND', 'HIN', 'LIN']);
+    expect(report.parts[0].nc_pins).toEqual(['NC']);
+    expect(report.power_path_gaps[0]).toMatchObject({
+      component_id: 'driver1',
+      missing_ground_pins: ['GND'],
+    });
+    expect(report.blockers).toHaveLength(3);
+  });
+
+  it('validates known board pins and reports shared-pin fanout as a warning', () => {
+    const report = auditWiring(
+      [{ id: 'led1', type: 'led', pins: ['A', 'C'] }],
+      [{ id: 'uno', type: 'arduino-uno', pins: ['13', 'GND.1'] }],
+      [
+        wire('uno', '13', 'led1', 'A'),
+        wire('uno', '13', 'led1', 'A'),
+        wire('uno', 'BAD', 'led1', 'C'),
+      ],
+    );
+
+    expect(report.invalid_endpoints).toHaveLength(1);
+    expect(report.multi_wired_pins).toEqual([
+      { component_id: 'uno', pin: '13', wire_count: 2 },
+      { component_id: 'led1', pin: 'A', wire_count: 2 },
+    ]);
+    expect(report.warnings.some((item) => item.kind === 'multiple_wires_on_pin')).toBe(true);
   });
 });

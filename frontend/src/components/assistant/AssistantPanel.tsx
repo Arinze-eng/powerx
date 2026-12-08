@@ -374,6 +374,40 @@ export function AssistantPanel() {
                 text: `Wiring check: component(s) ${unconnectedIds.join(', ')} still have no wires. The circuit may be incomplete; review the connections.`,
               });
             }
+
+            const wiringAudit = await executeAssistantTool('audit_wiring', '{}');
+            const blockers = Array.isArray(wiringAudit.data.blockers)
+              ? wiringAudit.data.blockers
+              : [];
+            if (blockers.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
+              history.current.push({ role: 'assistant', content: msg.content ?? null });
+              const blockerText = blockers
+                .slice(0, 12)
+                .map((blocker) => {
+                  if (!blocker || typeof blocker !== 'object') return String(blocker);
+                  const item = blocker as Record<string, unknown>;
+                  return `${String(item.kind ?? 'wiring_blocker')}: ${
+                    item.component_id ? `${String(item.component_id)}.` : ''
+                  }${String(item.pin ?? item.reason ?? '')}`;
+                })
+                .join('; ');
+              const feedback =
+                `Wiring audit found ${blockers.length} blocking issue(s): ${blockerText}. ` +
+                `Do not finish yet. Inspect the live parts and pins, resolve every invalid endpoint, ` +
+                `duplicate wire, missing required pin, and power/ground return-path gap with add_wire ` +
+                `or remove_wire as appropriate, then call audit_wiring again. Leave unused GPIOs, NC ` +
+                `pins, and documented optional/spare pins unconnected when the circuit does not use them.`;
+              history.current.push({ role: 'user', content: feedback });
+              unwiredCorrectionRounds++;
+              push({ kind: 'notice', text: `Resolving ${blockers.length} wiring blocker(s)…` });
+              continue;
+            }
+            if (blockers.length) {
+              push({
+                kind: 'notice',
+                text: `Wiring audit still reports ${blockers.length} blocker(s); review the circuit before relying on it.`,
+              });
+            }
           }
 
           if (!calls.length && turnMode === 'act' && (changed || getSpec().length > 0)) {

@@ -720,6 +720,20 @@ const MAPPERS: Record<string, Mapper> = {
     const farads = parseValueWithUnits(comp.properties.value, 1e-6);
     return emitCapacitor(comp, pins, farads);
   },
+  'dc-link-capacitor': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '+', '-');
+    if (!pins) return null;
+    const farads = parseValueWithUnits(comp.properties.capacitance, 4700e-6);
+    const esr = parseValueWithUnits(comp.properties.esr, 20e-3);
+    const internal = `${comp.id}_cap_internal`;
+    return {
+      cards: [
+        `R_${comp.id}_esr ${pins[0]} ${internal} ${Math.max(esr, 1e-9)}`,
+        `C_${comp.id} ${internal} ${pins[1]} ${Math.max(farads, 1e-12)}`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
   // Polarized aluminum-can cap. Pin names match the visual SVG ('+' / '−');
   // SPICE itself is bidirectional so the order doesn't matter for the solve,
   // but the names let us validate user wiring later.
@@ -1030,6 +1044,54 @@ const MAPPERS: Record<string, Mapper> = {
       model:
         '.model MNPOWER VDMOS(Rg=3 Vto=2.5 Rd=25m Rs=15m Rb=20m Kp=12 lambda=.01 mtriode=1 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n Is=10p BV=55 Vds=55 Ron=45m Qg=35n)',
     }),
+  'current-sensor-acs712': (comp, netLookup) => {
+    const ip = twoPin(comp, netLookup, 'IP+', 'IP-');
+    const vcc = netLookup('VCC');
+    const gnd = netLookup('GND');
+    const out = netLookup('VOUT');
+    if (!ip || !vcc || !gnd || !out) return null;
+    const sensitivity = parseValueWithUnits(comp.properties.sensitivity, 0.185);
+    const zero = parseValueWithUnits(comp.properties.zeroCurrent, 2.5);
+    return {
+      cards: [
+        `V_${comp.id}_path ${ip[0]} ${ip[1]} DC 0`,
+        `B_${comp.id}_out ${out} ${gnd} V = ${spiceNumber(zero)} + ${spiceNumber(sensitivity)}*i(V_${comp.id}_path)`,
+        `R_${comp.id}_out ${out} ${gnd} 10Meg`,
+        `R_${comp.id}_supply ${vcc} ${gnd} 100k`,
+      ],
+      modelsUsed: new Set(),
+      drives: [out],
+    };
+  },
+  'h-bridge-power': (comp, netLookup) => {
+    const power = netLookup('VPOWER');
+    const gnd = netLookup('GND');
+    const logic = netLookup('VLOGIC');
+    const en12 = netLookup('EN12');
+    const en34 = netLookup('EN34');
+    const in1 = netLookup('IN1');
+    const in2 = netLookup('IN2');
+    const in3 = netLookup('IN3');
+    const in4 = netLookup('IN4');
+    const out1 = netLookup('OUT1');
+    const out2 = netLookup('OUT2');
+    const out3 = netLookup('OUT3');
+    const out4 = netLookup('OUT4');
+    if (!power || !gnd || !logic || !en12 || !en34 || !in1 || !in2 || !in3 || !in4 || !out1 || !out2 || !out3 || !out4)
+      return null;
+    const high = (enable: string, input: string) => `V(${power})*${logicStep(enable, 2.5)}*${logicStep(input, 2.5)}`;
+    return {
+      cards: [
+        `B_${comp.id}_out1 ${out1} ${gnd} V = ${high(en12, in1)}`,
+        `B_${comp.id}_out2 ${out2} ${gnd} V = ${high(en12, in2)}`,
+        `B_${comp.id}_out3 ${out3} ${gnd} V = ${high(en34, in3)}`,
+        `B_${comp.id}_out4 ${out4} ${gnd} V = ${high(en34, in4)}`,
+        `R_${comp.id}_logic ${logic} ${gnd} 100k`,
+      ],
+      modelsUsed: new Set(),
+      drives: [out1, out2, out3, out4],
+    };
+  },
 
   // The ideal op-amp: a VCVS of gain 10^6 (very high, not infinite: in a
   // closed loop it makes no difference you can read), no input current, no

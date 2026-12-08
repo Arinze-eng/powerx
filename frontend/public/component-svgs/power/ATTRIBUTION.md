@@ -40,5 +40,8 @@ The following breadboard SVGs are copied from the Fritzing Parts Library
 - `diode-rectifier-10a.svg` from `Rectifier Diode 10A.fzp` / `breadboard/P1000K_diode.svg`
 - `tvs-sma.svg` from `sparkfun-discretesemi-tvs-.fzp` / `breadboard/sparkfun-discretesemi_sma-diode_breadboard.svg`
 - `mosfet-n-power.svg` from `sparkfun-discretesemi-mosfet-nchannel-pth2.fzp` / `breadboard/powertransistor_npn.svg`
+- `dc-link-capacitor.svg` from `capacitor_pp_22.5mm.fzp` / `breadboard/capacitor_pp_22.5mm_leg.svg`
+- `current-sensor-acs712.svg` from `ACS712 Low Current Sensor Board v12.fzp` / `breadboard/ACS712 Low Current Sensor Board v12_breadboard.svg`
+- `h-bridge-power.svg` from `h-bridge.fzp` / `breadboard/h-bridge.svg`
 
 Source repository snapshot used: Fritzing Parts Library, retrieved for this integration.
