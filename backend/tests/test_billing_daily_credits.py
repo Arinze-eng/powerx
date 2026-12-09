@@ -353,3 +353,10 @@ def test_admin_users_reports_account_eligibility_not_entitlement(monkeypatch):
     assert [u["serverTaskAccess"] for u in users] == [True, False]
     assert [u["serverTaskExpiresAt"] for u in users] == [None, None]
     assert not any(u["esp32CompileAccess"] for u in users)
+
+
+def test_public_esp32_plan_does_not_sell_free_server_tasks():
+    from app.billing.routes import credit_packs
+    plan = asyncio.run(credit_packs())["plans"][0]
+    assert plan["entitlements"] == [service.ESP32_ENTITLEMENT]
+    assert "server" not in plan["label"].lower()

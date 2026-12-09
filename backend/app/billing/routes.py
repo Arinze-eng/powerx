@@ -45,10 +45,10 @@ async def credit_packs() -> dict[str, Any]:
         ],
         "plans": [{
             "id": service.ESP32_PLAN_ID,
-            "label": "ESP32 compile + server-side tasks (30 days)",
+            "label": "ESP32 compilation (30 days)",
             "amount_ngn": service.ESP32_COMPILE_PRICE_NGN,
             "paymentUrl": service.PAYMENT_URL,
-            "entitlements": list(service.ESP32_PLAN_ENTITLEMENTS),
+            "entitlements": [service.ESP32_ENTITLEMENT],
         }],
     }
 
