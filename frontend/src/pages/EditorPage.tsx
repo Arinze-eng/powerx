@@ -136,6 +136,12 @@ export const EditorPage: React.FC = () => {
   }, []);
 
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
+  const restoredAssistantJob = useRef(false);
+  useEffect(() => {
+    const restored = () => { restoredAssistantJob.current = true; setShowNewProjectDialog(false); };
+    window.addEventListener('powerx-assistant-workspace-restored', restored);
+    return () => window.removeEventListener('powerx-assistant-workspace-restored', restored);
+  }, []);
 
   // Pristine-visit starter dialog: a bare /editor landing still holds the
   // hardcoded Uno + LED starter (see useSimulatorStore INITIAL_BOARD /
@@ -171,7 +177,7 @@ export const EditorPage: React.FC = () => {
     clearWorkspaceForStarter();
     let cancelled = false;
     void whenNewsClear(2500).then(() => {
-      if (!cancelled) setShowNewProjectDialog(true);
+      if (!cancelled && !restoredAssistantJob.current) setShowNewProjectDialog(true);
     });
     return () => {
       cancelled = true;

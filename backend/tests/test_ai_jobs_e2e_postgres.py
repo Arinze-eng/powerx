@@ -2,7 +2,8 @@
 import asyncio, copy, json, os, types, uuid
 import httpx, pytest
 from fastapi import FastAPI
-from app.ai import jobs
+from app.ai import jobs, server_compile
+from app.api.routes.compile import CompileResponse
 from app.auth.routes import require_auth_enabled, require_user
 
 URL=os.environ.get('TEST_AI_JOBS_DATABASE_URL')
@@ -52,12 +53,19 @@ def test_real_postgres_worker_api(monkeypatch):
    service=types.SimpleNamespace(store=types.SimpleNamespace(get_settings=lambda:{'execution_location':'server'}),check_routes=lambda **kw:[route],pool=types.SimpleNamespace(pick=lambda candidates:route,report_ok=lambda key:None,cooldown=lambda *a:None),http=None)
    monkeypatch.setattr(jobs,'get_service',lambda:service)
    started=asyncio.Event(); release=asyncio.Event(); calls=[]; mode={'value':'build'}
+   compiling=asyncio.Event(); finish_compile=asyncio.Event(); builds=[]
+   async def compile_on_server(request, user_id):
+    builds.append((request, user_id))
+    compiling.set(); await finish_compile.wait()
+    return CompileResponse(success=True, stdout='Sketch uses 444 bytes', stderr='')
+   monkeypatch.setattr(server_compile, 'compile_for_user', compile_on_server)
    async def provider(key, model, messages, tools, **kwargs):
     calls.append((mode['value'],copy.deepcopy(messages)))
     if mode['value'] in ('build', 'crash_after_tool'):
      n=sum(1 for tag,_ in calls if tag==mode['value'])
      if n==1: msg={'tool_calls':[tool('read_component_skill','skill',{})]}
      elif n==2: msg={'tool_calls':[tool('write_file','file',{'path':'sketch.ino','content':'void setup() {}'})]}
+     elif n==3 and mode['value']=='build': msg={'tool_calls':[tool('compile','compile',{})]}
      else:
       started.set(); await release.wait(); msg={'content':'Done'}
     else:
@@ -73,20 +81,36 @@ def test_real_postgres_worker_api(monkeypatch):
    async with httpx.AsyncClient(transport=transport,base_url='http://test') as c:
     r=await c.post('/jobs',json=body); assert r.status_code==200,r.text
     job_id=r.json()['job_id']; assert r.json()['status']=='queued'
+    recovered=await c.get('/jobs/by-request/'+body['request_id'])
+    assert recovered.status_code==200 and recovered.json()['job_id']==job_id
+    current['id']=other; assert (await c.get('/jobs/by-request/'+body['request_id'])).status_code==404
+    current['id']=owner
     retry=await c.post('/jobs',json=body); assert retry.status_code==200 and retry.json()['job_id']==job_id
     changed=copy.deepcopy(body); changed['messages'][0]['content']='different'
     assert (await c.post('/jobs',json=changed)).status_code==409
-   # Client disconnected; worker continues independently to the third model call.
-   await asyncio.wait_for(started.wait(),10)
+   # The submit client has closed; the detached worker still writes and compiles.
+   await asyncio.wait_for(compiling.wait(),10)
    async with httpx.AsyncClient(transport=transport,base_url='http://test') as c:
     running=(await c.get('/jobs/'+job_id)).json()
     assert running['status']=='running'
     assert running['workspace']['code']=='void setup() {}',running
     assert any(x.get('type')=='tool_result' and x.get('name')=='write_file' and x.get('ok') for x in running['events']),running['events']
     assert any(x.get('tool_call_id')=='file' for x in running['messages'])
-    current['id']=other; assert (await c.get('/jobs/'+job_id)).status_code==404
+    progress=(await c.get('/jobs/'+job_id+'?progress_only=true')).json()
+    assert progress['workspace'] is None and progress['messages']==[]
+    checkpoint=(await c.get('/jobs/'+job_id+'?checkpoint=true')).json()
+    assert checkpoint['workspace_revision']==progress['workspace_revision']
+    assert checkpoint['workspace']['code']=='void setup() {}'
+    assert checkpoint['status']=='running'
+    assert progress['events'][-1]=={'type':'tool_started','name':'compile'}
+    await jobs.execution_settings.set_execution_location('browser')
+    latest=(await c.get('/jobs/latest?progress_only=true')).json()['job']
+    assert latest['job_id']==job_id and latest['status']=='running'
+    await jobs.execution_settings.set_execution_location('server')
+    current['id']=other; assert (await c.get('/jobs/'+job_id+'?progress_only=true')).status_code==404
     assert (await c.post('/jobs/'+job_id+'/cancel')).status_code==404
     current['id']=owner
+    finish_compile.set(); await asyncio.wait_for(started.wait(), 10)
     release.set()
     async def status(jid, wanted):
      for _ in range(500):
@@ -96,10 +120,17 @@ def test_real_postgres_worker_api(monkeypatch):
      raise AssertionError(r.json())
     done=await status(job_id,'completed'); assert done['workspace']['code']=='void setup() {}'
     assert done['messages'][-1]['content']=='Done'
-    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==17
-    assert await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE kind='ai_use' AND user_id=$1::uuid",owner)==3
+    done_poll=(await c.get('/jobs/'+job_id+'?progress_only=true')).json()
+    assert {k:v for k,v in done_poll.items() if k != 'workspace_revision'}==done
+    assert len(progress['workspace_revision'])==32
+    assert done_poll['workspace_revision']==progress['workspace_revision']
+    assert len(builds)==1 and builds[0][1]==owner
+    assert builds[0][0].files[0].content=='void setup() {}'
+    assert any(m.get('tool_call_id')=='compile' and '444 bytes' in m['content'] for m in done['messages'])
+    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==16
+    assert await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE kind='ai_use' AND user_id=$1::uuid",owner)==4
     again=await c.post('/jobs',json=body); assert again.json()=={'job_id':job_id,'status':'completed'}
-    print('PASS: disconnected client, durable progress, real snapshot write, 3 paid charges, completion, retry and owner isolation')
+    print('PASS: disconnected client, durable progress, real snapshot write and compile dispatch, 4 paid charges, completion, retry and owner isolation')
     # in-flight cancellation returns a refund after cancelling local stub call
     mode['value']='cancel'; started.clear(); release.clear()
     cancel_body=copy.deepcopy(body); cancel_body['request_id']=str(uuid.uuid4())
@@ -107,7 +138,7 @@ def test_real_postgres_worker_api(monkeypatch):
     await asyncio.wait_for(started.wait(),10)
     assert (await c.post('/jobs/'+cancel_id+'/cancel')).status_code==200
     result=await status(cancel_id,'cancelled')
-    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==17
+    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==16
     assert await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE kind='refund' AND user_id=$1::uuid",owner)==1
     print('PASS: in-flight cancellation, provider task cancellation, refund')
     # Force a process/worker stop during model phase then expire lease and restart.
@@ -126,7 +157,7 @@ def test_real_postgres_worker_api(monkeypatch):
     assert row['lease_token']!=old_token and len(calls)==prior and 'uncertain' in failed['error']
     assert failed['workspace']['code']=='void setup() {}'
     assert any(x.get('tool_call_id')=='file' for x in failed['messages'])
-    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==14
+    assert await pool.fetchval('SELECT credits FROM users WHERE id=$1::uuid',owner)==13
     with pytest.raises(jobs.LostLease):
      await jobs._save(pool, {'id':crash_id,'lease_token':old_token}, phase='ready')
     print('PASS: worker restart after persisted tool, expired lease reclaim, stale worker fenced, ambiguous model failure without replay, partial snapshot preserved; charge retained')
