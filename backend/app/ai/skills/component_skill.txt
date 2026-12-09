@@ -531,6 +531,18 @@ Format: id | name | category, then the description, pins and properties. Use the
   Four AAA cells in series: about 6 V with 0.6 Ω of internal resistance. Wire + to the positive side of the load.
   pins: +, −
   properties: none
+- battery-12v-sla | 12 V lead-acid battery (SLA) | analog
+  Sealed lead-acid, 12 V: 6 cells, about 0.05 Ω of internal resistance. Wire + to the positive side of the load.
+  pins: +, −
+  properties: none
+- battery-24v-sla | 24 V lead-acid battery (SLA) | analog
+  Sealed lead-acid, 24 V: 12 cells, about 0.1 Ω of internal resistance. Wire + to the positive side of the load.
+  pins: +, −
+  properties: none
+- battery-48v-sla | 48 V lead-acid battery (SLA) | analog
+  Sealed lead-acid, 48 V: 24 cells, about 0.2 Ω of internal resistance. Wire + to the positive side of the load.
+  pins: +, −
+  properties: none
 - bjt-2n2222 | 2N2222 (NPN BJT) | analog
   General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification.
   pins: C, B, E

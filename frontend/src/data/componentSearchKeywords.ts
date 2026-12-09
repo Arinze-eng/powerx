@@ -163,6 +163,9 @@ const KEYWORDS: Record<string, string> = {
   'flip-flop-d': 'flip flop latch register memory',
   'flip-flop-jk': 'flip flop latch memory',
   'flip-flop-t': 'flip flop toggle latch memory',
+  'battery-12v-sla': '12 volt 12v lead acid sla sealed battery',
+  'battery-24v-sla': '24 volt 24v lead acid sla sealed battery',
+  'battery-48v-sla': '48 volt 48v lead acid sla sealed battery',
 };
 
 /** Keys use the registry's bare id ("led"), not the element tag ("wokwi-led"). */

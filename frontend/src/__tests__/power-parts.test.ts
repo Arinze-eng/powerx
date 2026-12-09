@@ -97,6 +97,9 @@ describe('power parts: layout', () => {
   it('gives the element the pin names the simulator wires to', () => {
     const expected: Record<string, string[]> = {
       'battery-pack-4aaa': ['+', '−'],
+      'battery-12v-sla': ['+', '−'],
+      'battery-24v-sla': ['+', '−'],
+      'battery-48v-sla': ['+', '−'],
       'solar-panel-6v': ['+', '−'],
       'fuse-5x20': ['1', '2'],
       transformer: ['P1', 'P2', 'S1', 'S2'],
@@ -225,6 +228,18 @@ describe('power parts: SPICE', () => {
     const e = emit('battery-pack-4aaa', { '+': 'vbat', '−': '0' });
     expect(e?.cards).toEqual(['V_p1 vbat p1_int DC 6', 'R_p1_esr p1_int 0 0.6']);
     expect(e?.supplies).toEqual(['vbat']);
+  });
+
+  it('lead-acid packs are 12, 24 and 48 V behind 0.05, 0.10 and 0.20 ohm, supplying their + net', () => {
+    const v12 = emit('battery-12v-sla', { '+': 'vbat', '−': '0' });
+    expect(v12?.cards).toEqual(['V_p1 vbat p1_int DC 12', 'R_p1_esr p1_int 0 0.05']);
+    expect(v12?.supplies).toEqual(['vbat']);
+    const v24 = emit('battery-24v-sla', { '+': 'vbat', '−': '0' });
+    expect(v24?.cards).toEqual(['V_p1 vbat p1_int DC 24', 'R_p1_esr p1_int 0 0.1']);
+    expect(v24?.supplies).toEqual(['vbat']);
+    const v48 = emit('battery-48v-sla', { '+': 'vbat', '−': '0' });
+    expect(v48?.cards).toEqual(['V_p1 vbat p1_int DC 48', 'R_p1_esr p1_int 0 0.2']);
+    expect(v48?.supplies).toEqual(['vbat']);
   });
 
   it('solar panel is a photocurrent source with a diode, scaled by light', () => {

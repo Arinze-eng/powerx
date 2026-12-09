@@ -4098,6 +4098,60 @@
         "dc",
         "converter"
       ]
+    },
+    {
+      "id": "battery-12v-sla",
+      "tagName": "velxio-battery-12v-sla",
+      "name": "12 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "12 V sealed lead-acid battery, 6 cells at 2 V. Holds 12 V on its + terminal behind 0.05 ohm of internal resistance; a plateau model, not a charge or discharge curve.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "12v"
+      ]
+    },
+    {
+      "id": "battery-24v-sla",
+      "tagName": "velxio-battery-24v-sla",
+      "name": "24 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "24 V sealed lead-acid battery, 12 cells at 2 V. Holds 24 V on its + terminal behind 0.10 ohm of internal resistance; a plateau model, not a charge or discharge curve.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "24v"
+      ]
+    },
+    {
+      "id": "battery-48v-sla",
+      "tagName": "velxio-battery-48v-sla",
+      "name": "48 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "48 V sealed lead-acid battery, 24 cells at 2 V. Holds 48 V on its + terminal behind 0.20 ohm of internal resistance; a plateau model, not a charge or discharge curve.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "48v"
+      ]
     }
 ],
   "led": {

@@ -335,4 +335,19 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     },
     source: 'Original KiCad-aligned SVG artwork (Diode_Bridge convention)',
   },
+  'battery-12v-sla': {
+    viewBox: [0, 0, 120, 80],
+    pins: { '+': { x: 120, y: 24 }, '−': { x: 120, y: 56 } },
+    source: 'Original KiCad-aligned SVG artwork (Device:Battery convention)',
+  },
+  'battery-24v-sla': {
+    viewBox: [0, 0, 120, 80],
+    pins: { '+': { x: 120, y: 24 }, '−': { x: 120, y: 56 } },
+    source: 'Original KiCad-aligned SVG artwork (Device:Battery convention)',
+  },
+  'battery-48v-sla': {
+    viewBox: [0, 0, 120, 80],
+    pins: { '+': { x: 120, y: 24 }, '−': { x: 120, y: 56 } },
+    source: 'Original KiCad-aligned SVG artwork (Device:Battery convention)',
+  },
 };

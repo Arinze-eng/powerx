@@ -143,6 +143,9 @@ export class PowerPartElement extends HTMLElementBase {
 /** Short labels for the fallback box, and for screen readers. */
 export const POWER_PART_LABEL: Record<string, string> = {
   'battery-pack-4aaa': '6V pack',
+  'battery-12v-sla': '12 V lead-acid',
+  'battery-24v-sla': '24 V lead-acid',
+  'battery-48v-sla': '48 V lead-acid',
   'solar-panel-6v': 'Solar 6V',
   'fuse-5x20': 'Fuse',
   transformer: 'Transformer',
@@ -189,6 +192,9 @@ export const POWER_PART_LABEL: Record<string, string> = {
 /** The tag each power part is registered under. */
 export const POWER_PART_TAGS: Record<string, string> = {
   'battery-pack-4aaa': 'velxio-battery-pack-4aaa',
+  'battery-12v-sla': 'velxio-battery-12v-sla',
+  'battery-24v-sla': 'velxio-battery-24v-sla',
+  'battery-48v-sla': 'velxio-battery-48v-sla',
   'solar-panel-6v': 'velxio-solar-panel-6v',
   'fuse-5x20': 'velxio-fuse-5x20',
   transformer: 'velxio-transformer',

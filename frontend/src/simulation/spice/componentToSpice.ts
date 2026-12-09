@@ -683,6 +683,26 @@ function chipBackedMapper(metadataId: string): Mapper | undefined {
   return (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => chipPinPad(spec, pin));
 }
 
+/** A lead-acid pack: a DC source of `volts` behind `ohms` of internal resistance. */
+function leadAcidPack(
+  comp: ComponentForSpice,
+  netLookup: NetLookup,
+  volts: number,
+  ohms: number,
+): SpiceEmission | null {
+  const pos = netLookup('+') ?? netLookup('VCC');
+  const neg = netLookup('−') ?? netLookup('-') ?? netLookup('GND');
+  if (!pos || !neg) return null;
+  return {
+    cards: [
+      `V_${comp.id} ${pos} ${comp.id}_int DC ${volts}`,
+      `R_${comp.id}_esr ${comp.id}_int ${neg} ${ohms}`,
+    ],
+    modelsUsed: new Set(),
+    supplies: [pos],
+  };
+}
+
 const MAPPERS: Record<string, Mapper> = {
   // High-voltage switches use generic voltage-controlled-switch models. No
   // switching tail, latching, thermal, surge, or SOA behavior is implied.
@@ -1360,6 +1380,12 @@ const MAPPERS: Record<string, Mapper> = {
       supplies: [pos],
     };
   },
+  // Sealed lead-acid packs: a DC source behind the pack's internal resistance
+  // (the plateau voltage, 2.0 V a cell; 6 cells in 12 V). Not a charge or
+  // discharge curve.
+  'battery-12v-sla': (comp, netLookup) => leadAcidPack(comp, netLookup, 12, 0.05),
+  'battery-24v-sla': (comp, netLookup) => leadAcidPack(comp, netLookup, 24, 0.1),
+  'battery-48v-sla': (comp, netLookup) => leadAcidPack(comp, netLookup, 48, 0.2),
   // 6 V solar panel: a photocurrent source (Isc 0.1 A at full sun, scaled by
   // the light property) in parallel with a diode whose ideality (N=9.15) puts
   // open-circuit near 6 V. Under load the diode clamps the terminal voltage,

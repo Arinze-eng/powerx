@@ -71,3 +71,4 @@ The following artwork was drawn for PowerX and is not copied from KiCad or Fritz
 - ptc-ruef090.svg and mov-v10e275p.svg
 - diode-ultrafast-stth8r06.svg, diode-sic-idh10g65c5.svg, and diode-dual-schottky-mbr20100ct.svg
 - bridge-rectifier-12a.svg
+- battery-12v-sla.svg, battery-24v-sla.svg, and battery-48v-sla.svg

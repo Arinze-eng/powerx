@@ -6322,6 +6322,63 @@
       "name": "GBPC12 12 A Bridge Rectifier",
       "category": "analog",
       "description": "Four-terminal full-wave bridge rectifier (AC1, AC2, +, −), 12 A class. Voltage grade varies across GBPC12 variants; this catalog entry is a generic 12 A family approximation, not a specific voltage suffix."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "12v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-12v-sla",
+      "tagName": "velxio-battery-12v-sla",
+      "name": "12 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "12 V sealed lead-acid battery, 6 cells at 2 V. Holds 12 V on its + terminal behind 0.05 ohm of internal resistance; a plateau model, not a charge or discharge curve."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "24v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-24v-sla",
+      "tagName": "velxio-battery-24v-sla",
+      "name": "24 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "24 V sealed lead-acid battery, 12 cells at 2 V. Holds 24 V on its + terminal behind 0.10 ohm of internal resistance; a plateau model, not a charge or discharge curve."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "48v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-48v-sla",
+      "tagName": "velxio-battery-48v-sla",
+      "name": "48 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "48 V sealed lead-acid battery, 24 cells at 2 V. Holds 48 V on its + terminal behind 0.20 ohm of internal resistance; a plateau model, not a charge or discharge curve."
     }
-]
+  ]
 }

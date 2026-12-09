@@ -42,6 +42,9 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'dc-fan': { pins: ['VCC', 'GND'] },
   // Power parts (see power-parts.test.ts for their behaviour).
   'battery-pack-4aaa': { pins: ['+', '−'], properties: { cells: '4' } },
+  'battery-12v-sla': { pins: ['+', '−'] },
+  'battery-24v-sla': { pins: ['+', '−'] },
+  'battery-48v-sla': { pins: ['+', '−'] },
   // The six parts added after this guard last covered them. Each pin list is
   // what the mapper in componentToSpice actually looks up — a fixture that only
   // satisfies the count but misses a required pin returns null and fails the
