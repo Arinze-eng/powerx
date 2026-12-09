@@ -91,6 +91,17 @@ type Segment = { kind: 'text'; text: string } | { kind: 'code'; text: string; fi
 
 const FILE_LINE = /^\s*`?File:\s*([^\s`]+)`?\s*$/i;
 
+function formatJobProgress(event: unknown): string {
+  if (event && typeof event === 'object') {
+    const { type, name, ok } = event as { type?: unknown; name?: unknown; ok?: unknown };
+    if (type === 'tool_started' && name === 'compile') return 'Compiling the active sketch…';
+    if (type === 'tool_result' && name === 'compile') return ok ? 'Compilation passed.' : 'Compilation did not pass.';
+    if (type === 'tool_result' && typeof name === 'string') return `${name.replaceAll('_', ' ')}: ${ok ? 'done' : 'not completed'}`;
+    if (type === 'assistant') return 'Assistant response received.';
+  }
+  return JSON.stringify(event) ?? 'Working…';
+}
+
 function parseSegments(text: string): Segment[] {
   const out: Segment[] = [];
   const re = /```[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -433,7 +444,7 @@ export function AssistantPanel() {
   // A timer and observation are local to this mount; stopping them does not
   // cancel the server job. Poll errors retain the job and offer retry.
   useEffect(() => {
-    if (!job || isTerminalAssistantJob(job.status) || reconnectNeeded) return;
+    if (!open || !job || isTerminalAssistantJob(job.status) || reconnectNeeded) return;
     let alive = true;
     let timer: number | undefined;
     const id = job.job_id;
@@ -468,7 +479,7 @@ export function AssistantPanel() {
     };
     void poll();
     return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer); };
-  }, [job?.job_id, job?.status, reconnectNeeded]);
+  }, [open, job?.job_id, job?.status, reconnectNeeded]);
 
   const loadJob = useCallback(() => {
     if (!job || !isTerminalAssistantJob(job.status) || checkingJobs || reconnectNeeded || getToken() !== jobOwner.current) return;
@@ -1028,7 +1039,7 @@ export function AssistantPanel() {
                 type="button"
                 className={mode === 'act' ? 'is-on' : ''}
                 onClick={() => setMode('act')}
-                title={executionLocation === 'server' ? 'Offline snapshot edits; live simulation and compile are unavailable' : 'Tools can edit the project and run the simulator'}
+                title={executionLocation === 'server' ? 'Offline snapshot edits and Uno, Nano, or Mega compile checks' : 'Tools can edit the project and run the simulator'}
               >
                 Act
               </button>
@@ -1065,13 +1076,13 @@ export function AssistantPanel() {
               <div className="ai-empty">
                 {mode === 'act'
                   ? executionLocation === 'server'
-                    ? 'Act mode: I can edit an offline workspace snapshot. Live simulation, compile, and some editor tools are unavailable.'
+                    ? 'Act mode: I can edit an offline workspace snapshot. I can check compilation for Arduino Uno, Nano, and Mega. Live simulation and some editor tools are unavailable.'
                     : 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
                   : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
-            {executionLocation === 'server' && <div className="ai-note">Server jobs use a snapshot and can continue after you close this panel. One job can run per account; loading a result replaces your current workspace.</div>}
+            {executionLocation === 'server' && <div className="ai-note">Server jobs use a snapshot and keep running when you close the browser. One job can run per account; loading a result replaces your current workspace.</div>}
             {checkingJobs && <div className="ai-note">Checking assistant jobs…</div>}
             {job && (
               <div className="ai-note" role="status">
@@ -1079,7 +1090,7 @@ export function AssistantPanel() {
                 {Array.isArray(job.events) && job.events.length > 0 && (
                   <div>Latest progress: {typeof job.events[job.events.length - 1] === 'string'
                     ? job.events[job.events.length - 1] as string
-                    : JSON.stringify(job.events[job.events.length - 1])}</div>
+                    : formatJobProgress(job.events[job.events.length - 1])}</div>
                 )}
                 {job.error != null && <div className="ai-note ai-note--error">{typeof job.error === 'string' ? job.error : JSON.stringify(job.error)}</div>}
                 {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={loadJob}>{job.status === 'completed' ? 'Load result' : 'Load partial result'}</button>}

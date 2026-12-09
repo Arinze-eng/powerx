@@ -36,6 +36,25 @@ describe('assistant job API', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('/api/assistant/jobs/a%2Fb/cancel');
   });
 
+  it('polls lightweight status and accepts the saved workspace once terminal', async () => {
+    const running = { job_id: 'a/b', status: 'running', workspace: null, messages: [],
+      events: [{ type: 'tool_started', name: 'compile' }], error: null };
+    const finished = { ...running, status: 'completed', workspace };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ job: running })))
+      .mockResolvedValueOnce(new Response(JSON.stringify(running)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(finished)));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await assistantJobsApi.latest()).toEqual({ job: running });
+    expect(await assistantJobsApi.get('a/b')).toEqual(running);
+    expect(await assistantJobsApi.get('a/b')).toEqual(finished);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/assistant/jobs/latest?progress_only=true',
+      '/api/assistant/jobs/a%2Fb?progress_only=true',
+      '/api/assistant/jobs/a%2Fb?progress_only=true',
+    ]);
+  });
+
   it('rejects malformed success responses instead of treating them as no job', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('{}', { status: 200 })));
     await expect(assistantJobsApi.latest()).rejects.toThrow('Invalid latest job response');

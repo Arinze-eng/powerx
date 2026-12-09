@@ -1449,6 +1449,13 @@ async def compile_sketch(
     Accepts either `files` (multi-file) or legacy `code` (single file).
     Auto-installs the required board core if not present.
     """
+    return await compile_for_user(request, user_id, http_request)
+
+
+async def compile_for_user(
+    request: CompileRequest, user_id: str | None, http_request: Request | None = None,
+) -> CompileResponse | JSONResponse:
+    """Shared synchronous compile policy. Internal callers supply a verified owner."""
     files = _resolve_files(request)
     request = _with_hardware_decided(request)
     started = time.monotonic()

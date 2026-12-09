@@ -552,7 +552,8 @@ def test_server_prompt_reports_offline_limitations(monkeypatch):
     run(jobs._execute(None, job(mode="suggest")))
     system = svc.calls[0][0][0]["content"]
     assert "offline workspace snapshot" in system
-    assert "simulation, compile, audit" in system
+    assert "compile verifies Arduino Uno" in system
+    assert "simulation, audit" in system
     assert "Do not claim these operations were performed" in system
 
 

@@ -316,12 +316,19 @@ async def submit(request: Request, user: dict = Depends(require_user)):
     return {"job_id": job_id, "status": "queued"}
 
 
+# Avoid reading/decompressing large JSONB snapshots on every progress poll.
+# A terminal status and its result are selected atomically in the same row.
+_PROGRESS_FIELDS = """id, status, error, events,
+    CASE WHEN status NOT IN ('queued','running') THEN workspace END AS workspace,
+    CASE WHEN status NOT IN ('queued','running') THEN messages ELSE '[]'::jsonb END AS messages"""
+
+
 @router.get("/latest")
-async def latest(user: dict = Depends(require_user)):
+async def latest(user: dict = Depends(require_user), progress_only: bool = False):
     try:
         await ensure_schema()
         row = await (await _pool()).fetchrow(
-            "SELECT * FROM powerx_ai_jobs WHERE owner_id=$1::uuid ORDER BY (status IN ('queued','running')) DESC, created_at DESC, id DESC LIMIT 1", str(user["id"]))
+            f"SELECT {_PROGRESS_FIELDS if progress_only else '*'} FROM powerx_ai_jobs WHERE owner_id=$1::uuid ORDER BY (status IN ('queued','running')) DESC, created_at DESC, id DESC LIMIT 1", str(user["id"]))
     except Exception as exc:
         log.exception("Could not read AI job")
         raise HTTPException(503, "Job database is unavailable.") from exc
@@ -329,10 +336,13 @@ async def latest(user: dict = Depends(require_user)):
 
 
 @router.get("/{job_id}")
-async def get_job(job_id: str, user: dict = Depends(require_user)):
+async def get_job(job_id: str, user: dict = Depends(require_user), progress_only: bool = False):
     try:
         await ensure_schema()
-        row = await (await _pool()).fetchrow('SELECT * FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid', job_id, str(user["id"]))
+        row = await (await _pool()).fetchrow(
+            f"SELECT {_PROGRESS_FIELDS if progress_only else '*'} FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid",
+            job_id, str(user["id"]),
+        )
     except Exception as exc:
         log.exception("Could not read AI job")
         raise HTTPException(503, "Job database is unavailable.") from exc
@@ -650,12 +660,19 @@ async def _execute(pool, job):
             name, arguments = fn.get("name"), fn.get("arguments", "{}")
             if not isinstance(name, str) or not isinstance(arguments, str) or len(arguments) > 100_000 or not isinstance(call.get("id"), str):
                 raise ValueError("Invalid model tool call")
-            await _save(pool, job, phase="tool_running")
+            if name == "compile":
+                await _save(pool, job, phase="tool_running", events=_event(job, "tool_started", name=name))
+            else:
+                await _save(pool, job, phase="tool_running")
             if job["cancel_requested"]:
                 await _save(pool, job, status="cancelled", phase="done")
                 return
-            workspace = copy.deepcopy(job["workspace"])
-            if name in _MUTATING_TOOLS and job.get("design_locked", False):
+            # Compilation reads the committed snapshot; it cannot change the workspace.
+            workspace = job["workspace"] if name == "compile" else copy.deepcopy(job["workspace"])
+            if name == "compile":
+                from app.ai.server_compile import compile_snapshot
+                result = await compile_snapshot(workspace, arguments, str(job["owner_id"]))
+            elif name in _MUTATING_TOOLS and job.get("design_locked", False):
                 result = {"ok": False, "error": _LOCKED_MESSAGE}
             elif name == SKILL_TOOL_NAME:
                 text = _skill_text()
@@ -685,7 +702,9 @@ async def _execute(pool, job):
         gate = _skill_loaded(job["messages"])
         system = {"role": "system", "content": _build_system(service.store.get_settings(), job["mode"], _current_context(job["context"], job["workspace"])) +
                   "\n\nServer jobs operate on an offline workspace snapshot, not the live editor. "
-                  "Browser, simulation, compile, audit, and design-loop tools require a live editor and are unavailable here. "
+                  "In Act mode compile verifies Arduino Uno, Nano (ATmega328), and Mega sketches only. "
+                  "Compile returns diagnostics, not a running simulation or downloadable firmware. "
+                  "Browser, simulation, audit, and design-loop tools require a live editor and are unavailable here. "
                   "Rating-filtered catalogue search and some geometry or breadboard operations are also unavailable offline. "
                   "Do not claim these operations were performed; explain the limitation and ask the user to use the live editor when needed."}
         try:

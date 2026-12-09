@@ -1110,6 +1110,9 @@ class ArduinoCLIService:
                     cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]
+                jobs = os.environ.get("VELXIO_ARDUINO_JOBS", "").strip()
+                if jobs.isascii() and jobs.isdecimal() and len(jobs) <= 2 and 1 <= int(jobs) <= 64:
+                    cmd[2:2] = ["--jobs", jobs]
                 print(f"Running command: {' '.join(cmd)}")
 
                 # Use subprocess.run in a thread for Windows compatibility
