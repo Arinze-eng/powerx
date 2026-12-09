@@ -112,6 +112,7 @@ def test_setting_init_caches_after_commit_not_caller_rollback(monkeypatch):
 
 
 def test_preprovisioned_tables_allow_runtime_without_schema_create(monkeypatch):
+    from app.simulation_history import service as history
     if not URL:
         pytest.skip('TEST_AI_JOBS_DATABASE_URL is not configured')
     asyncpg = pytest.importorskip('asyncpg')
@@ -142,16 +143,21 @@ def test_preprovisioned_tables_allow_runtime_without_schema_create(monkeypatch):
             monkeypatch.setattr(jobs, '_schema_lock', asyncio.Lock())
             monkeypatch.setattr(execution_settings, '_schema_ready', False)
             monkeypatch.setattr(execution_settings, '_schema_lock', asyncio.Lock())
+            monkeypatch.setattr(history, '_schema_ready', False)
+            monkeypatch.setattr(history, '_schema_lock', asyncio.Lock())
             await jobs.ensure_schema()
             await execution_settings.ensure_schema()
+            await history.ensure_schema()
             await conn.execute(f'GRANT USAGE ON SCHEMA "{name}" TO "{role}"')
             await conn.execute(f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{name}" TO "{role}"')
             await conn.execute(f'SET ROLE "{role}"')
             monkeypatch.setattr(jobs, '_schema_ready', False)
             monkeypatch.setattr(execution_settings, '_schema_ready', False)
+            monkeypatch.setattr(history, '_schema_ready', False)
             assert not await conn.fetchval('SELECT has_schema_privilege(current_user, current_schema(), \'CREATE\')')
             await jobs.ensure_schema()
             await execution_settings.ensure_schema()
+            await history.ensure_schema()
             await execution_settings.set_execution_location('server')
             assert await execution_settings.get_execution_location() == 'server'
         finally:

@@ -35,6 +35,7 @@ import { getToken } from '../../lib/authApi';
 import { buildSavePayload } from '../../utils/projectPayload';
 import { readLiveDraft, writeLiveDraft, clearLiveDraft, type AssistantLiveDraft } from '../../lib/assistantLiveDraft';
 import { mayApplyLiveCheckpoint } from '../../lib/assistantLiveDecision';
+import { observeWireGeometryNormalization, isGeometrySyncContextSafe, canRebaseGeometry, type GeometrySyncContext } from '../../lib/wireGeometryNormalization';
 import { applyFileOnlyCheckpoint } from '../../lib/assistantLiveFiles';
 import { AUTH_CHANGED, OPEN_ASSISTANT_TASK, clearAssistantTaskSnapshot, setAssistantTaskSnapshot } from './assistantTaskStatus';
 import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
@@ -107,6 +108,8 @@ function formatJobProgress(event: unknown): string {
     if (type === 'tool_started' && name === 'compile') return 'Compiling the active sketch…';
     if (type === 'tool_result' && name === 'compile') return ok ? 'Compilation passed.' : 'Compilation did not pass.';
     if (type === 'tool_result' && typeof name === 'string') return `${name.replaceAll('_', ' ')}: ${ok ? 'done' : 'not completed'}`;
+    if (type === 'wiring_check') return 'Checking missing component connections…';
+    if (type === 'wiring_incomplete') return 'Some component connections need review.';
     if (type === 'assistant') return 'Assistant response received.';
   }
   return JSON.stringify(event) ?? 'Working…';
@@ -344,6 +347,8 @@ export function AssistantPanel() {
   const liveRevision = useRef<string | null>(null);
   const liveHistory = useRef<string | null>(null);
   const recoveringLive = useRef(false);
+  // Only an applied checkpoint can authorize render-settle rebases.
+  const geometryLoad = useRef<{ draft: AssistantLiveDraft; version: number; exampleId: string | null } | null>(null);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [liveApplied, setLiveApplied] = useState(false);
 
@@ -355,6 +360,42 @@ export function AssistantPanel() {
   const nextId = useRef(1);
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => observeWireGeometryNormalization(() => {
+    const loaded = geometryLoad.current;
+    const draft = liveDraft.current;
+    // Avoid serializing the workspace when no assistant load can be rebased.
+    if (!loaded || !draft || loaded.draft !== draft) return;
+    const snapshot = (): GeometrySyncContext => {
+      const project = useProjectStore.getState();
+      const sim = useSimulatorStore.getState();
+      return {
+        draft: liveDraft.current, loaded: geometryLoad.current,
+        owner: jobOwner.current, token: getToken(), version: project.workspaceVersion,
+        liveVersion: liveVersion.current, projectId: project.currentProject?.id ?? null,
+        originProjectId: draft.projectId, exampleId: project.currentExampleId,
+        recovering: recoveringLive.current,
+        running: sim.running || sim.boards.some((board) => board.running),
+        expected: draft.expectedHash, fingerprint: liveWorkspaceFingerprint(),
+      };
+    };
+    const before = snapshot();
+    if (!isGeometrySyncContextSafe(before) || before.expected !== before.fingerprint) return;
+    return (writtenWiresJson) => {
+      const after = snapshot();
+      // The actual store value must also equal the normalizer's exact output:
+      // a synchronous store subscriber may have made another edit in between.
+      if (canRebaseGeometry(before, after, JSON.stringify(useSimulatorStore.getState().wires), writtenWiresJson)) {
+        draft.expectedHash = after.fingerprint;
+        const owner = jobOwner.current;
+        if (owner) void writeLiveDraft(owner, { ...draft }).catch(() => {
+          if (liveDraft.current === draft && jobOwner.current === owner) {
+            setLiveNotice('Live edits are visible, but browser storage is unavailable for automatic reconnection.');
+          }
+        });
+      }
+    };
+  }), []);
 
   const syncHistory = useCallback(() => {
     setSharedHistory(history.current);
@@ -574,7 +615,9 @@ export function AssistantPanel() {
               if (!applyFileOnlyCheckpoint(checkpoint.workspace)) {
                 sim.loadProjectState({ ...payload, components: payload.components });
               }
-              liveVersion.current = useProjectStore.getState().workspaceVersion;
+              const loadedProject = useProjectStore.getState();
+              geometryLoad.current = { draft, version: loadedProject.workspaceVersion, exampleId: loadedProject.currentExampleId };
+              liveVersion.current = loadedProject.workspaceVersion;
             }
             draft.expectedHash = liveWorkspaceFingerprint();
             liveRevision.current = revision;

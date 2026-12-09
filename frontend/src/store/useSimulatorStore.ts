@@ -1,3 +1,4 @@
+import { beginWireGeometryNormalization } from '../lib/wireGeometryNormalization';
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import { create } from 'zustand';
 import { decideEngine, getInstantEngine } from '../lib/instantEngine';
@@ -1996,7 +1997,7 @@ interface SimulatorState {
   finishWireCreation: (endpoint: WireEndpoint) => void;
   cancelWireCreation: () => void;
   updateWirePositions: (componentId: string) => void;
-  recalculateAllWirePositions: () => void;
+  recalculateAllWirePositions: (origin?: 'render-settle') => void;
 
   // ── Drag-to-front stacking ───────────────────────────────────────────────
   /**
@@ -3927,7 +3928,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // Wires need a frame for the wokwi-elements to mount in the DOM before
       // pinPositionCalculator can resolve their pinInfo.
       requestAnimationFrame(() => {
-        recalculateAllWirePositions();
+        recalculateAllWirePositions('render-settle');
         icUpdateWires(get().wires);
       });
     },
@@ -5811,7 +5812,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       set({ zTop: top, zOrders });
     },
 
-    recalculateAllWirePositions: () => {
+    recalculateAllWirePositions: (origin) => {
       const state = get();
       // Wires whose two ends sit on a pin that is actually in the DOM. A
       // part that has not mounted yet resolves to its corner, and routing
@@ -5958,7 +5959,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         lastRouted = { wires: updatedWires, key };
       }
 
+      // Observers see the exact proposed output, not an arbitrary store update.
+      const finishNormalization = origin === 'render-settle' ? beginWireGeometryNormalization() : null;
+      const writtenWiresJson = finishNormalization ? JSON.stringify(updatedWires) : '';
       set({ wires: updatedWires });
+      finishNormalization?.(writtenWiresJson);
     },
 
     // ── Undo/redo ──────────────────────────────────────────────────────────

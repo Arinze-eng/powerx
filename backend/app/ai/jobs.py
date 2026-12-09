@@ -30,12 +30,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from app.ai import client as ai_client, execution_settings, limits
-from app.ai.routes import (AssistantBody, _allowed_tool_names, _assistant_limiter,
+from app.ai.routes import (AssistantBody, _assistant_limiter,
                            _build_system, _clean_message, _sanitise_messages,
                            _skill_text)
 from app.ai.ratelimit import client_ip
 from app.ai.service import AIUnavailable, get_service, has_images
-from app.ai.tools import SKILL_TOOL_NAME, tools_for_mode
+from app.ai.tools import SKILL_TOOL_NAME
+from app.ai.server_tools import server_allowed_tool_names, server_tools_for_mode
+from app.ai.wiring_completion import incomplete_new_parts
 from app.auth import db
 from app.auth.routes import require_auth_enabled, require_user
 from app.billing import service as billing
@@ -45,6 +47,8 @@ router = APIRouter(dependencies=[Depends(require_auth_enabled)])
 MAX_INPUT = 2_000_000
 MAX_STATE = 3_000_000
 MAX_TURNS = 40
+MAX_WIRING_CORRECTIONS = 2
+_WIRING_FEEDBACK_PREFIX = '[Server wiring completeness check]'
 MAX_EVENTS = 256
 MAX_QUEUE = 100
 MAX_OWNER_QUEUE = 1
@@ -111,7 +115,32 @@ async def ensure_schema() -> None:
                         owner_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                         locked boolean NOT NULL DEFAULT false
                     )''')
-                for table in ("powerx_ai_jobs", "powerx_ai_design_locks"):
+                # The outbox is deliberately separate from shared history and job tables.
+                # A processed row remains as a tombstone even if history is deleted.
+                if await conn.fetchval("SELECT to_regclass('powerx_ai_history_outbox') IS NULL"):
+                    await conn.execute("""CREATE TABLE powerx_ai_history_outbox (
+                        job_id text PRIMARY KEY REFERENCES powerx_ai_jobs(id) ON DELETE CASCADE,
+                        owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        history_id uuid NOT NULL UNIQUE,
+                        processed_at timestamptz,
+                        retry_after timestamptz,
+                        created_at timestamptz NOT NULL DEFAULT now()
+                    )""")
+                    await conn.execute("""CREATE INDEX powerx_ai_history_outbox_pending_idx
+                        ON powerx_ai_history_outbox (created_at, job_id) WHERE processed_at IS NULL""")
+                job_cascade = await conn.fetchval("""SELECT EXISTS (
+                    SELECT 1 FROM pg_constraint c
+                    JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='job_id'
+                    JOIN pg_attribute j ON j.attrelid=c.confrelid AND j.attname='id'
+                    WHERE c.conrelid=to_regclass('powerx_ai_history_outbox')
+                      AND c.confrelid=to_regclass('powerx_ai_jobs') AND c.contype='f'
+                      AND c.confdeltype='c' AND c.convalidated
+                      AND c.conkey=ARRAY[a.attnum]::smallint[]
+                      AND c.confkey=ARRAY[j.attnum]::smallint[]
+                )""")
+                if not job_cascade:
+                    raise RuntimeError("powerx_ai_history_outbox lacks a validated job deletion cascade")
+                for table in ("powerx_ai_jobs", "powerx_ai_design_locks", "powerx_ai_history_outbox"):
                     cascade = await conn.fetchval("""SELECT EXISTS (
                         SELECT 1 FROM pg_constraint c
                         JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='owner_id'
@@ -408,9 +437,21 @@ async def _save(pool, job: dict, **fields):
             assignments.append(f"status=CASE WHEN cancel_requested THEN 'cancelled' ELSE ${len(args)} END")
         else:
             assignments.append(f'{key}=${len(args)}' + ('::jsonb' if key in {"workspace", "messages", "events"} else ''))
-    row = await pool.fetchrow(f'''UPDATE powerx_ai_jobs SET {','.join(assignments)}, updated_at=now()
+    update = f'''UPDATE powerx_ai_jobs SET {','.join(assignments)}, updated_at=now()
         WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>clock_timestamp()
-        RETURNING cancel_requested, status''', *args)
+        RETURNING id, owner_id, cancel_requested, status'''
+    if fields.get("status") == "completed":
+        # One statement commits the fenced terminal checkpoint and its obligation.
+        # Cancellation and completion serialize on the job row; only an actual
+        # completed result gets an obligation. No history-table dependency here.
+        args.append(uuid.uuid4())
+        row = await pool.fetchrow(f'''WITH completed AS ({update}), obligation AS (
+            INSERT INTO powerx_ai_history_outbox(job_id, owner_id, history_id)
+            SELECT id, owner_id, ${len(args)}::uuid FROM completed WHERE status='completed'
+            ON CONFLICT(job_id) DO NOTHING RETURNING job_id
+        ) SELECT cancel_requested, status FROM completed''', *args)
+    else:
+        row = await pool.fetchrow(update, *args)
     if not row:
         raise LostLease()
     job.update(fields)
@@ -659,6 +700,31 @@ async def _compile_cancellable(pool, job, workspace, arguments):
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def _finish_wiring_fallback(pool, job) -> bool:
+    """Keep the already-paid answer if an optional correction cannot start."""
+    messages = job.get('messages', [])
+    if len(messages) < 2 or messages[-1].get('role') != 'user' or not isinstance(messages[-1].get('content'), str) or not messages[-1]['content'].startswith(_WIRING_FEEDBACK_PREFIX):
+        return False
+    previous = messages[-2]
+    if previous.get('role') != 'assistant' or previous.get('tool_calls'):
+        return False
+    incomplete = incomplete_new_parts(job['context'], job['workspace'])
+    details = '; '.join(f"{item['id']} ({item['type']}): {', '.join(item['missing_pins'])}" for item in incomplete[:20])
+    final = copy.deepcopy(previous)
+    notice = f"\n\nWiring notice: automatic follow-up could not continue. Unconnected pins: {details}. Inspect the circuit before use."
+    content = final.get('content')
+    if isinstance(content, list):
+        final['content'] = [*content, {'type': 'text', 'text': notice}]
+    else:
+        final['content'] = (content if isinstance(content, str) else '') + notice
+    kept = [*messages[:-2], final]
+    if len(_encode(kept).encode('utf-8')) + len(_encode(job['workspace']).encode('utf-8')) > MAX_STATE:
+        final['content'] = content
+    await _save(pool, job, status='completed', phase='done', messages=kept, charge_reference=None,
+                events=_event(job, 'wiring_incomplete', details=details))
+    return True
+
+
 async def _execute(pool, job):
     for k in ("context", "workspace", "messages", "events"):
         job[k] = _decode(job[k])
@@ -673,6 +739,14 @@ async def _execute(pool, job):
     while True:
         if job["phase"] == "refund":
             await _refund_for_job(pool, str(job["owner_id"]), job["charge_reference"])
+            if not job["cancel_requested"] and job.get("error") == "Assistant request failed.":
+                try:
+                    await _check_job_access(pool, job)
+                except Exception:
+                    pass  # Do not publish a fallback when account access cannot be verified.
+                else:
+                    if await _finish_wiring_fallback(pool, job):
+                        return
             await _save(pool, job, status="cancelled" if job["cancel_requested"] else "failed",
                         phase="done", charge_reference=None)
             return
@@ -717,7 +791,11 @@ async def _execute(pool, job):
                 result = {"ok": False, "error": _LOCKED_MESSAGE}
             elif name == SKILL_TOOL_NAME:
                 text = _skill_text()
-                result = {"ok": bool(text), "data": text} if text else {"ok": False, "error": "Component skill is unavailable."}
+                result = {"ok": True, "data": text, "snapshot_limits": (
+                    "Offline wiring supports exact pin names on selected boards and components. "
+                    "Known obstacles are routed around; unknown obstacle geometry, rotated or "
+                    "labelled LEDs, and unsupported pins may require the live editor. "
+                    "The server cannot run the simulator or perform electrical audits.")} if text else {"ok": False, "error": "Component skill is unavailable."}
             else:
                 # Lazy import lets the app start before the optional executor is installed.
                 from app.ai.snapshot_tools import execute_tool
@@ -737,9 +815,19 @@ async def _execute(pool, job):
         if job["turns"] >= MAX_TURNS:
             await _save(pool, job, status="failed", error="Job reached the model turn limit.", phase="done")
             return
-        _check_conversation(job["messages"])
+        try:
+            _check_conversation(job["messages"])
+        except ValueError:
+            if await _finish_wiring_fallback(pool, job):
+                return
+            raise
         service = get_service()
-        service.check_routes(needs_vision=has_images(job["messages"]))
+        try:
+            service.check_routes(needs_vision=has_images(job["messages"]))
+        except AIUnavailable:
+            if await _finish_wiring_fallback(pool, job):
+                return
+            raise
         gate = _skill_loaded(job["messages"])
         system = {"role": "system", "content": _build_system(service.store.get_settings(), job["mode"], _current_context(job["context"], job["workspace"])) +
                   "\n\nServer jobs operate on an offline workspace snapshot, not the live editor. "
@@ -751,6 +839,8 @@ async def _execute(pool, job):
         try:
             await _charge_for_job(pool, job)
         except (ValueError, JobAccessDenied) as exc:
+            if isinstance(exc, ValueError) and await _finish_wiring_fallback(pool, job):
+                return
             await _save(pool, job, status="failed", error=str(exc), phase="done")
             return
         if job["cancel_requested"] and job["phase"] != "charged":
@@ -775,13 +865,13 @@ async def _execute(pool, job):
         try:
             # Reasoning is display-only, not part of the OpenAI chat message schema.
             wire_messages = [{k: v for k, v in m.items() if k != "reasoning"} for m in job["messages"]]
-            data = await _complete_cancellable(pool, job, service, [system, *wire_messages], tools_for_mode(job["mode"], gate))
+            data = await _complete_cancellable(pool, job, service, [system, *wire_messages], server_tools_for_mode(job["mode"], gate))
             if data is not None:
                 # A provider response is not usable until it has been parsed and
                 # fits the durable state limit. These local failures are refundable
                 # just like a failed request; no result has been published yet.
                 choice = data["choices"][0]
-                message = _clean_message(choice.get("message") or {}, _allowed_tool_names(job["mode"], gate))
+                message = _clean_message(choice.get("message") or {}, server_allowed_tool_names(job["mode"], gate))
                 messages = [*job["messages"], message]
                 if len(_encode(messages).encode("utf-8")) + len(_encode(job["workspace"]).encode("utf-8")) > MAX_STATE:
                     raise ValueError("Job state exceeds the size limit")
@@ -794,11 +884,48 @@ async def _execute(pool, job):
         if data is None:
             await _save(pool, job, phase="refund", error=None)
             continue
+        # As in browser mode, give Act a bounded chance to finish wiring newly
+        # placed parts before reporting completion. This detects missing saved
+        # endpoints only; it is not a circuit audit or a simulation.
+        if job["mode"] == "act" and not calls:
+            incomplete = incomplete_new_parts(job["context"], job["workspace"])
+            details = '; '.join(f"{item['id']} ({item['type']}): {', '.join(item['missing_pins'])}"
+                                for item in incomplete[:20])
+            prior_checks = sum(1 for m in job["messages"] if m.get("role") == "user"
+                               and isinstance(m.get("content"), str)
+                               and m["content"].startswith(_WIRING_FEEDBACK_PREFIX))
+            if incomplete and not job.get("design_locked", False) and prior_checks < MAX_WIRING_CORRECTIONS and job["turns"] + 1 < MAX_TURNS:
+                feedback = {"role": "user", "content": (
+                    f"{_WIRING_FEEDBACK_PREFIX} Newly placed components have missing wire endpoints: {details}. "
+                    "Check the request and connect the required pins with supported tools. If a part is "
+                    "intentionally left unconnected or a connection cannot be made, explain that clearly. "
+                    "Do not claim that offline work ran a simulation or verified electrical safety.")}
+                corrected = [*messages, feedback]
+                if len(_encode(corrected).encode("utf-8")) + len(_encode(job["workspace"]).encode("utf-8")) <= MAX_STATE:
+                    await _save(pool, job, messages=corrected, turns=job["turns"] + 1,
+                                phase="ready", tool_index=0, charge_reference=None,
+                                events=_event(job, "wiring_check", incomplete=len(incomplete)))
+                    continue
+            if incomplete:
+                # Keep the warning factual even if the model ignores the checks,
+                # cannot safely wire the part, or the user has locked the design.
+                notice = (f"\n\nWiring notice: newly placed component pins without saved connections: {details}. "
+                          "These may be intentional or incomplete; inspect the circuit before use.")
+                previous_content = message.get("content")
+                if isinstance(previous_content, list):
+                    message["content"] = [*previous_content, {"type": "text", "text": notice}]
+                else:
+                    message["content"] = (previous_content if isinstance(previous_content, str) else "") + notice
+                # Never lose a valid paid response due to a warning exceeding the
+                # durable-state limit; the progress event still records the issue.
+                if len(_encode(messages).encode("utf-8")) + len(_encode(job["workspace"]).encode("utf-8")) > MAX_STATE:
+                    message["content"] = previous_content
         # Do not refund on a failed/uncertain checkpoint: it may have committed
         # the response (or tool calls). Recovery must inspect the durable phase.
         await _save(pool, job, messages=messages, turns=job["turns"] + 1,
                     phase="tools" if calls else "done", tool_index=0, charge_reference=None,
-                    events=_event(job, "assistant", tool_calls=len(calls)),
+                    events=(_event(job, "wiring_incomplete", details=details) if job["mode"] == "act" and not calls and incomplete
+                            else _event(job, "assistant", tool_calls=len(calls))),
                     **({"status": "completed"} if not calls else {}))
         if not calls:
             return
@@ -835,6 +962,14 @@ async def _worker_loop():
         try:
             await ensure_schema()
             pool = await _pool()
+            # Export failures never replay a model call or block unrelated jobs.
+            try:
+                from app.ai.history_outbox import export_one
+                await asyncio.wait_for(export_one(pool), timeout=2.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("AI job history export unavailable; will retry")
             job = await _claim(pool)
             if job:
                 await _run_job(pool, job)

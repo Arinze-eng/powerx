@@ -2,6 +2,7 @@
  * The workspace itself remains on the authenticated server; no token is stored.
  */
 import { get, set, del } from 'idb-keyval';
+import { orderDraftWrite, waitForDraftWrites } from './orderedDraftWrites';
 
 export interface AssistantLiveDraft {
   requestId: string;
@@ -17,6 +18,7 @@ async function key(token: string): Promise<string> {
 }
 
 export async function readLiveDraft(token: string): Promise<AssistantLiveDraft | null> {
+  await waitForDraftWrites(token);
   const draft: unknown = await get(await key(token));
   if (!draft || typeof draft !== 'object') return null;
   const d = draft as Partial<AssistantLiveDraft>;
@@ -26,8 +28,11 @@ export async function readLiveDraft(token: string): Promise<AssistantLiveDraft |
   return d as AssistantLiveDraft;
 }
 export async function writeLiveDraft(token: string, draft: AssistantLiveDraft): Promise<void> {
-  await set(await key(token), draft);
+  // Capture immediately: the live object can advance while a previous write
+  // is still pending. Queue clears too, so an older write cannot resurrect it.
+  const snapshot = { ...draft };
+  await orderDraftWrite(token, async () => set(await key(token), snapshot));
 }
 export async function clearLiveDraft(token: string): Promise<void> {
-  await del(await key(token));
+  await orderDraftWrite(token, async () => del(await key(token)));
 }

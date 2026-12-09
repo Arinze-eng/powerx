@@ -6,6 +6,7 @@
  * re-shaped.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import { observeWireGeometryNormalization } from '../lib/wireGeometryNormalization';
 import { useSimulatorStore, keepWireShapes } from '../store/useSimulatorStore';
 import { expandOrthogonalPoints } from '../utils/wireUtils';
 import { WIRE_SEPARATION } from '../utils/wireAutoRoute';
@@ -88,6 +89,27 @@ describe('recalculateAllWirePositions — auto-route pass', () => {
     ] as never);
     for (const id of ['a1', 'a2', 'b1', 'b2']) mountComponent(id);
     s.setWires([]);
+  });
+
+  it('emits a transaction only for a tagged render-settle pass, with its exact write', () => {
+    const s = useSimulatorStore.getState();
+    s.setWires([wireBetween('w1', 'a1', 'a2', { autoRouted: true })] as never);
+    const before: string[] = [];
+    const after: Array<[string, string]> = [];
+    const unsubscribe = observeWireGeometryNormalization(() => {
+      before.push(JSON.stringify(useSimulatorStore.getState().wires));
+      return (written) => after.push([written, JSON.stringify(useSimulatorStore.getState().wires)]);
+    });
+    try {
+      s.recalculateAllWirePositions();
+      expect(before).toHaveLength(0);
+      s.setWires([wireBetween('w1', 'a1', 'a2', { autoRouted: true })] as never);
+      s.recalculateAllWirePositions('render-settle');
+      expect(before).toHaveLength(1);
+      expect(after).toHaveLength(1);
+      expect(after[0][0]).toBe(after[0][1]);
+      expect(after[0][0]).not.toBe(before[0]);
+    } finally { unsubscribe(); }
   });
 
   it('separates two parallel autoRouted wires into side-by-side lanes', () => {
