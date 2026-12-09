@@ -226,7 +226,7 @@ async def admin_grant_entitlement(
 ) -> dict[str, Any]:
     """Grant an entitlement for free — no payment, no credits.
 
-    This is the admin "give this user ESP32 / server tasks anyway" switch. It
+    This is the admin entitlement grant switch (ESP32, or a legacy server-task grant). It
     stacks a fresh 30-day window onto any remaining time, and writes an audit
     row naming the admin who did it.
     """

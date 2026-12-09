@@ -359,7 +359,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
               <th>Last seen</th>
               <th>Recovery</th>
               <th>Credits</th>
-              <th>ESP32 · 30 days</th>
+              <th>Access</th>
               <th>Grant</th>
               <th></th>
             </tr>
@@ -408,28 +408,8 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                           : 'locked';
                       })()}
                     </div>
-                    <button
-                      type="button"
-                      className="users-btn"
-                      title="Server-side task processing — free admin grant, no payment"
-                      onClick={() => void toggleEntitlement(u, 'server_task')}
-                      disabled={busyId === u.id}
-                    >
-                      Server ·{' '}
-                      {(entitlements[u.id]?.server_task.active ?? Boolean(u.serverTaskAccess))
-                        ? 'Revoke'
-                        : 'Grant'}
-                    </button>
-                    <div className="users-muted">
-                      {(() => {
-                        const exp =
-                          entitlements[u.id]?.server_task.expiresAt ?? u.serverTaskExpiresAt;
-                        const active =
-                          entitlements[u.id]?.server_task.active ?? Boolean(u.serverTaskAccess);
-                        return active && exp
-                          ? `until ${new Date(exp).toLocaleDateString()}`
-                          : 'locked';
-                      })()}
+                    <div className="users-muted" title="Server mode is available to all signed-in, unblocked users; AI usage may still use credits.">
+                      Server · {u.blocked ? 'Unavailable (blocked)' : 'Included for all'}
                     </div>
                   </div>
                 </td>

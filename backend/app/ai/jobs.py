@@ -144,19 +144,13 @@ class JobAccessDenied(Exception):
 
 
 async def _require_job_access(conn, owner_id: str, *, lock: bool = False):
-    # Do not call billing.has_entitlement(): it invokes unrelated schema/backfill
-    # migrations. Use the same active, unexpired entitlement contract directly.
-    # Lock both rows for admission/debit so a concurrent block or revocation cannot
-    # commit between this check and the associated database transaction.
+    # Lock the account for admission/debit so blocking or deletion cannot commit
+    # between this check and the associated transaction. Entitlements are not
+    # required for server jobs and must not be read or migrated here.
     suffix = " FOR SHARE" if lock else ""
     owner = await conn.fetchrow("SELECT blocked FROM users WHERE id=$1::uuid" + suffix, owner_id)
     if not owner or owner["blocked"]:
         raise JobAccessDenied("Account is blocked or no longer exists.")
-    entitlement = await conn.fetchrow("""SELECT 1 FROM powerx_entitlements
-        WHERE user_id=$1::uuid AND entitlement=$2 AND active AND expires_at>clock_timestamp()""" + suffix,
-        owner_id, billing.SERVER_TASK_ENTITLEMENT)
-    if not entitlement:
-        raise JobAccessDenied("An active server task entitlement is required.")
 
 
 async def _check_job_access(pool, job):
@@ -765,7 +759,7 @@ async def _execute(pool, job):
         if job["cancel_requested"]:
             await _save(pool, job, phase="refund", error=None)
             continue
-        # A block/revocation may have committed after the debit. Do not start a
+        # A block or deletion may have committed after the debit. Do not start a
         # provider request when access is denied or cannot be verified; refund
         # the durable charge through the normal recoverable refund checkpoint.
         try:

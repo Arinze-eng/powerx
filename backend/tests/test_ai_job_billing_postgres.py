@@ -28,15 +28,12 @@ def test_completion_refund_and_recovery_postgres(monkeypatch):
                 credits bigint NOT NULL DEFAULT 0, powerx_daily_day date, powerx_daily_used integer NOT NULL DEFAULT 0)""")
             await pool.execute("CREATE TABLE app_settings(key text PRIMARY KEY, value text)")
             await pool.execute("INSERT INTO app_settings VALUES('powerx_free_daily_credits', '0')")
-            await pool.execute("""CREATE TABLE powerx_entitlements(user_id uuid, entitlement text,
-                active boolean, expires_at timestamptz)""")
             await pool.execute("""CREATE TABLE credit_ledger(id bigserial PRIMARY KEY, user_id uuid NOT NULL
                 REFERENCES users(id) ON DELETE CASCADE, delta bigint NOT NULL, kind text NOT NULL,
                 reference text NOT NULL UNIQUE, note text NOT NULL DEFAULT '', source text NOT NULL DEFAULT 'paid',
                 created_at timestamptz NOT NULL DEFAULT now())""")
             owner = str(uuid.uuid4())
             await pool.execute("INSERT INTO users(id,credits) VALUES($1::uuid,10)", owner)
-            await pool.execute("INSERT INTO powerx_entitlements VALUES($1::uuid,'server_task',true,now()+interval '1 day')", owner)
             async def get_pool(): return pool
             monkeypatch.setattr(jobs, "_pool", get_pool)
             monkeypatch.setattr(billing.db, "get_pool", get_pool)
@@ -89,7 +86,8 @@ def test_completion_refund_and_recovery_postgres(monkeypatch):
             assert await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE reference=$1", "refund:" + reference) == 1
             assert await pool.fetchval("SELECT credits FROM users WHERE id=$1::uuid", owner) == 10
 
-            # Usable output is charged, and no refund record is created for it.
+            # Usable output is charged without any entitlement table, and no
+            # refund record is created for it.
             response["value"] = {"choices": [{"message": {"content": "ok"}}]}
             job = await new_job()
             await jobs._execute(pool, job)

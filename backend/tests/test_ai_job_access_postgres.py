@@ -1,4 +1,4 @@
-"""Account and server-task contract against an isolated disposable Postgres schema."""
+"""Account eligibility and refund contract against an isolated disposable Postgres schema."""
 import asyncio
 import copy
 import os
@@ -56,7 +56,7 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
             calls = []
             async def provider(*args):
                 calls.append(1)
-                await pool.execute("UPDATE powerx_entitlements SET active=false WHERE user_id=$1::uuid AND entitlement='server_task'", owner)
+                await pool.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", owner)
                 return {"choices": [{"message": {"tool_calls": [{"id":"skill", "type":"function", "function":{"name":"read_component_skill", "arguments":"{}"}}]}}]}
             monkeypatch.setattr(jobs, "_complete_cancellable", provider)
             app = FastAPI(); app.include_router(jobs.router, prefix="/jobs")
@@ -71,27 +71,21 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 await pool.execute(f"""INSERT INTO powerx_entitlements VALUES($1::uuid,'server_task',$2,{expiry})
                     ON CONFLICT(user_id,entitlement) DO UPDATE SET active=excluded.active,expires_at=excluded.expires_at""", owner, active)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                assert (await submit(client)).status_code == 403  # no entitlement
-                await grant(expiry="NULL")
-                assert (await submit(client)).status_code == 403
-                await grant(expiry="now()-interval '1 second'")
-                assert (await submit(client)).status_code == 403
-                await grant(active=False)
-                assert (await submit(client)).status_code == 403
-                await grant()
+                # No, inactive, expired and null-expiry legacy entitlements all
+                # admit work. Mark each done to leave room in the owner queue.
+                for grant_kwargs in (None, {"active": False},
+                                     {"expiry": "now()-interval '1 second'"},
+                                     {"expiry": "NULL"}):
+                    if grant_kwargs is not None:
+                        await grant(**grant_kwargs)
+                    response = await submit(client)
+                    assert response.status_code == 200, response.text
+                    await pool.execute("UPDATE powerx_ai_jobs SET status='completed' WHERE id=$1",
+                                       response.json()["job_id"])
                 await pool.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", owner)
                 assert (await submit(client)).status_code == 403
                 await pool.execute("UPDATE users SET blocked=false WHERE id=$1::uuid", owner)
-                # Queue first, revoke before claim: no debit, no provider, snapshot retained.
-                response = await submit(client); assert response.status_code == 200, response.text
-                jid = response.json()["job_id"]
-                await pool.execute("UPDATE powerx_entitlements SET active=false WHERE entitlement='server_task'")
-                await jobs._run_job(pool, await jobs._claim(pool))
-                row = await pool.fetchrow("SELECT * FROM powerx_ai_jobs WHERE id=$1", jid)
-                assert row["status"] == "failed" and jobs._decode(row["workspace"])["saved"] == "checkpoint"
-                assert not calls and await pool.fetchval("SELECT credits FROM users WHERE id=$1::uuid", owner) == 10
                 # A blocked queued owner also stops before any billable operation.
-                await grant()
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 await pool.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", owner)
@@ -100,8 +94,7 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 assert row["status"] == "failed" and jobs._decode(row["workspace"])["saved"] == "checkpoint"
                 assert not calls and await pool.fetchval("SELECT credits FROM users WHERE id=$1::uuid", owner) == 10
                 await pool.execute("UPDATE users SET blocked=false WHERE id=$1::uuid", owner)
-                # Revocation between model turns prevents its pending tool and another charge.
-                await grant()
+                # Blocking between model turns prevents its pending tool and another charge.
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 await jobs._run_job(pool, await jobs._claim(pool))
@@ -109,15 +102,15 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 assert row["status"] == "failed" and jobs._decode(row["workspace"])["saved"] == "checkpoint"
                 assert len(calls) == 1 and len(jobs._decode(row["messages"])) == 2
                 assert await pool.fetchval("SELECT credits FROM users WHERE id=$1::uuid", owner) == 9
-                # Revocation immediately after debit refunds without a provider call.
-                await grant()
+                # Blocking immediately after debit refunds without a provider call.
+                await pool.execute("UPDATE users SET blocked=false WHERE id=$1::uuid", owner)
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 real_charge = jobs._charge_for_job
-                async def charge_then_revoke(p, state):
+                async def charge_then_block(p, state):
                     await real_charge(p, state)
-                    await p.execute("UPDATE powerx_entitlements SET active=false WHERE entitlement='server_task'")
-                monkeypatch.setattr(jobs, "_charge_for_job", charge_then_revoke)
+                    await p.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", owner)
+                monkeypatch.setattr(jobs, "_charge_for_job", charge_then_block)
                 await jobs._run_job(pool, await jobs._claim(pool))
                 row = await pool.fetchrow("SELECT * FROM powerx_ai_jobs WHERE id=$1", jid)
                 assert row["status"] == "failed" and row["phase"] == "done" and len(calls) == 1
@@ -125,7 +118,7 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 assert await pool.fetchval("SELECT count(*) FROM credit_ledger WHERE kind='refund'") == 1
                 monkeypatch.setattr(jobs, "_charge_for_job", real_charge)
                 # A verification error after charging must also refund without calling the model.
-                await grant()
+                await pool.execute("UPDATE users SET blocked=false WHERE id=$1::uuid", owner)
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 real_check = jobs._check_job_access
@@ -145,7 +138,6 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 monkeypatch.setattr(jobs, "_check_job_access", real_check)
                 # If the owner is deleted after a committed debit, its balance and
                 # cascading ledger are gone; recovery still terminates safely.
-                await grant()
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 async def charge_then_delete(p, state):
@@ -159,17 +151,16 @@ def test_job_access_admission_worker_and_refund(monkeypatch):
                 monkeypatch.setattr(jobs, "_charge_for_job", real_charge)
                 await pool.execute("INSERT INTO users(id) VALUES($1::uuid)", owner)
                 # Deleted owner is rejected, even if caller's authentication is stale.
-                await grant()
                 response = await submit(client); assert response.status_code == 200
                 jid = response.json()["job_id"]
                 await pool.execute("DELETE FROM users WHERE id=$1::uuid", owner)
                 assert await jobs._claim(pool) is None
                 assert await pool.fetchval("SELECT status FROM powerx_ai_jobs WHERE id=$1", jid) is None
                 assert (await submit(client)).status_code == 403
-                # An unavailable entitlement table fails closed as 503, not an implicit grant.
+                # Job admission does not depend on the legacy entitlement table.
                 await pool.execute("INSERT INTO users(id) VALUES($1::uuid)", owner)
                 await pool.execute("ALTER TABLE powerx_entitlements RENAME TO unavailable_entitlements")
-                assert (await submit(client)).status_code == 503
+                assert (await submit(client)).status_code == 200
                 assert len(calls) == 1
                 assert await pool.fetchval("SELECT expires_at IS NULL FROM unavailable_entitlements WHERE entitlement='legacy'")
         finally:
