@@ -242,6 +242,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr(ai_routes, "_assistant_limiter", type(ai_routes._assistant_limiter)())
     monkeypatch.setattr(ai_routes, "_login_limiter", type(ai_routes._login_limiter)())
+    async def browser_location(conn=None): return "browser"
+    monkeypatch.setattr(ai_routes.execution_settings, "get_execution_location", browser_location)
     upstream_seen: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:

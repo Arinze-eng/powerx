@@ -37,15 +37,12 @@ function serialisableBoard(b: BoardInstance) {
     y: b.y,
     // Only a turned board carries it, so unrotated projects save unchanged.
     ...(b.rotation ? { rotation: b.rotation } : {}),
-    // Only a board plugged into a breadboard carries these (its seat wires
-    // ride in wires_json), so every other project saves byte-identical and
-    // its autosave hash does not move. A scale without a seat (a drag
-    // preview caught mid-gesture) is never persisted.
-    ...(b.seatedOn
-      ? {
-          seatedOn: b.seatedOn,
-          ...(b.scale !== undefined && b.scale !== 1 ? { scale: b.scale } : {}),
-        }
+    // The seat's wires ride in wires_json. Scale is independent of seating:
+    // preserve meaningful values on any board, while keeping identity and
+    // invalid values out of both the saved snapshot and its autosave hash.
+    ...(b.seatedOn ? { seatedOn: b.seatedOn } : {}),
+    ...(typeof b.scale === 'number' && Number.isFinite(b.scale) && b.scale > 0 && b.scale !== 1
+      ? { scale: b.scale }
       : {}),
     activeFileGroupId: b.activeFileGroupId,
     languageMode: b.languageMode,

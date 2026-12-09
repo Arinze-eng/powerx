@@ -30,6 +30,11 @@ import {
   type ContentPart,
 } from '../../lib/aiApi';
 import { copyText } from '../../lib/clipboard';
+import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace, type AssistantJobView } from '../../lib/assistantJobsApi';
+import { getToken } from '../../lib/authApi';
+import { buildSavePayload } from '../../utils/projectPayload';
+import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
+import { useProjectStore } from '../../store/useProjectStore';
 import { buildProjectContext } from './assistantContext';
 import { applyProjectFile, executeAssistantTool } from './assistantTools';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
@@ -40,6 +45,7 @@ import {
   designFeedback,
   getSpec,
   isMutatingTool,
+  isDesignLocked,
   lockIntentFromText,
   resetDesignLoop,
   setDesignLocked,
@@ -214,9 +220,9 @@ function errorMessage(err: unknown): string {
       const wait = err.retryAfter
         ? ` Try again in about ${err.retryAfter}s.`
         : ' Try again shortly.';
-      return `Too many requests.${wait}`;
+      return `${err.message || 'Too many requests.'}${wait}`;
     }
-    if (err.status === 413) return 'This conversation is too long. Clear the chat to start over.';
+    if (err.status === 413) return err.message || 'This request is too large.';
     if (err.status === 503) return err.message || 'The assistant is unavailable right now.';
     return err.message;
   }
@@ -240,7 +246,7 @@ function summarize(data: Record<string, unknown>): string {
 }
 
 function itemsFromHistory(history: ChatMessage[]): UiItem[] {
-  return history.flatMap((message, index) => {
+  return history.flatMap<UiItem>((message, index) => {
     const text = messageText(message.content);
     if (message.role === 'user') {
       const images = Array.isArray(message.content)
@@ -255,14 +261,32 @@ function itemsFromHistory(history: ChatMessage[]): UiItem[] {
         ? [{ id: index + 1, kind: 'assistant' as const, text, reasoning: '' }]
         : [];
     }
+    let ok = true;
+    try {
+      const data = JSON.parse(text) as { error?: unknown; ok?: boolean };
+      ok = !data?.error && data?.ok !== false;
+    } catch { /* Plain tool results are not necessarily JSON. */ }
     return [{
       id: index + 1,
       kind: 'tool' as const,
       name: 'tool result',
-      ok: true,
+      ok,
       summary: text.slice(0, SUMMARY_STRING_MAX) || 'done',
     }];
   });
+}
+
+// The history converter currently declares an older component shape. Validate
+// its JSON-derived values against the simulator store before replacing state.
+type SimulatorComponents = Parameters<ReturnType<typeof useSimulatorStore.getState>['loadProjectState']>[0]['components'];
+function isSimulatorComponents(value: unknown): value is SimulatorComponents {
+  return Array.isArray(value) && value.every((component) =>
+    component && typeof component === 'object' &&
+    typeof component.id === 'string' && typeof component.metadataId === 'string' &&
+    typeof component.x === 'number' && Number.isFinite(component.x) &&
+    typeof component.y === 'number' && Number.isFinite(component.y) &&
+    component.properties && typeof component.properties === 'object' && !Array.isArray(component.properties),
+  );
 }
 
 // Use the broad image wildcard: mobile photo pickers may report HEIC or an
@@ -283,6 +307,16 @@ export function AssistantPanel() {
   /** Images attached to the message being composed, as JPEG data URLs. */
   const [pending, setPending] = useState<string[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [executionLocation, setExecutionLocation] = useState<'browser' | 'server'>('browser');
+  const [checkingJobs, setCheckingJobs] = useState(false);
+  const [job, setJob] = useState<AssistantJobView | null>(null);
+  const [jobError, setJobError] = useState<string | null>(null);
+  const [reconnectNeeded, setReconnectNeeded] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [reconnectVersion, setReconnectVersion] = useState(0);
+  const jobOwner = useRef<string | null>(null);
+  const handledJob = useRef<string | null>(null);
+  const submitLock = useRef(false);
 
   const history = useRef<ChatMessage[]>([]);
   const sharedHistory = useAssistantHistoryStore((state) => state.history);
@@ -301,12 +335,14 @@ export function AssistantPanel() {
     if (!historyHydrated.current) {
       history.current = sharedHistory.map((message) => ({ ...message }));
       if (sharedHistory.length) setItems(itemsFromHistory(sharedHistory));
+      nextId.current = sharedHistory.length + 1;
       historyHydrated.current = true;
       return;
     }
     if (JSON.stringify(history.current) !== JSON.stringify(sharedHistory)) {
       history.current = sharedHistory.map((message) => ({ ...message }));
       setItems(itemsFromHistory(sharedHistory));
+      nextId.current = Math.max(nextId.current, sharedHistory.length + 1);
     }
   }, [sharedHistory]);
 
@@ -324,17 +360,162 @@ export function AssistantPanel() {
   // Abort any in-flight request when the panel unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  // Ask the server whether images can be sent. Checked each time the drawer opens.
+  // Recheck on every open: latest is scoped by the authenticated server owner,
+  // not a job id retained in browser storage. Never start a job during recovery.
   useEffect(() => {
     if (!open) return;
     const ctrl = new AbortController();
-    assistantCapabilities(ctrl.signal)
-      .then((c) => setVision(c.vision))
-      .catch(() => {
-        if (!ctrl.signal.aborted) setVision(false);
-      });
-    return () => ctrl.abort();
-  }, [open]);
+    const owner = getToken();
+    if (jobOwner.current !== owner) {
+      handledJob.current = null;
+      setJob(null);
+    }
+    let alive = true;
+    setCheckingJobs(true);
+    setJobError(null);
+    void (async () => {
+      try {
+        const c = await assistantCapabilities(ctrl.signal);
+        if (!alive) return;
+        if (getToken() !== owner) throw new Error('Account changed.');
+        setVision(c.vision);
+        const location = (c as { execution_location?: string }).execution_location === 'server' ? 'server' : 'browser';
+        setExecutionLocation(location);
+        if (location === 'server') {
+          const result = await assistantJobsApi.latest();
+          if (!alive) return;
+          if (getToken() !== owner) throw new Error('Account changed.');
+          jobOwner.current = owner;
+          setJob((previous) => {
+            if (previous && !isTerminalAssistantJob(previous.status) && previous.job_id !== result.job?.job_id) return previous;
+            return result.job && result.job.job_id !== handledJob.current ? result.job : null;
+          });
+          setReconnectNeeded(false);
+        } else {
+          // A job can outlive the admin switching back to browser execution.
+          // Older installations may not have jobs at all, so this lookup is
+          // optional in browser mode and never breaks the legacy assistant.
+          let previous: AssistantJobView | null = null;
+          if (owner) {
+            try { previous = (await assistantJobsApi.latest()).job; } catch (err) {
+              if (!(err instanceof ApiError && err.status === 404)) throw err;
+            }
+          }
+          if (!alive) return;
+          if (getToken() !== owner) throw new Error('Account changed.');
+          jobOwner.current = owner;
+          setJob((current) => {
+            if (current && !isTerminalAssistantJob(current.status) && current.job_id !== previous?.job_id) return current;
+            return previous && previous.job_id !== handledJob.current ? previous : null;
+          });
+          setReconnectNeeded(false);
+        }
+      } catch (err) {
+        if (!alive || ctrl.signal.aborted) return;
+        // On an unreachable capability or job endpoint, fail closed: the
+        // account may already have an active server job. Retry before sending.
+        if (getToken() !== owner) {
+          setJob(null);
+          setJobError('Your account changed. Reconnect to check your assistant jobs.');
+          setReconnectNeeded(true);
+        } else {
+          setVision(false);
+          setJobError(`Could not check assistant jobs: ${errorMessage(err)}`);
+          setReconnectNeeded(true);
+        }
+      } finally {
+        if (alive) setCheckingJobs(false);
+      }
+    })();
+    return () => { alive = false; ctrl.abort(); };
+  }, [open, reconnectVersion]);
+
+  // A timer and observation are local to this mount; stopping them does not
+  // cancel the server job. Poll errors retain the job and offer retry.
+  useEffect(() => {
+    if (!job || isTerminalAssistantJob(job.status) || reconnectNeeded) return;
+    let alive = true;
+    let timer: number | undefined;
+    const id = job.job_id;
+    const poll = async () => {
+      if (getToken() !== jobOwner.current) {
+        if (alive) {
+          setJob(null);
+          setJobError('Your account changed. Reconnect to check your assistant jobs.');
+          setReconnectNeeded(true);
+        }
+        return;
+      }
+      try {
+        const current = await assistantJobsApi.get(id);
+        if (!alive) return;
+        if (getToken() !== jobOwner.current) {
+          setJob(null);
+          setJobError('Your account changed. Reconnect to check your assistant jobs.');
+          setReconnectNeeded(true);
+          return;
+        }
+        setJob((previous) => !previous || previous.job_id !== id || isTerminalAssistantJob(previous.status) ? previous : current);
+        setJobError(null);
+        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, 1500);
+        else window.dispatchEvent(new Event('credits-balance-update'));
+      } catch (err) {
+        if (alive) {
+          setJobError(`Could not check job status: ${errorMessage(err)}`);
+          setReconnectNeeded(true);
+        }
+      }
+    };
+    void poll();
+    return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [job?.job_id, job?.status, reconnectNeeded]);
+
+  const loadJob = useCallback(() => {
+    if (!job || !isTerminalAssistantJob(job.status) || checkingJobs || reconnectNeeded || getToken() !== jobOwner.current) return;
+    if (!validAssistantJobWorkspace(job.workspace) || !Array.isArray(job.messages) ||
+        !job.messages.every((message) => message && ['user', 'assistant', 'tool'].includes(message.role) &&
+          (message.content == null || typeof message.content === 'string' || (Array.isArray(message.content) && message.content.every((part) => part && (part.type === 'text' ? typeof part.text === 'string' : part.type === 'image_url' && part.image_url && typeof part.image_url.url === 'string')))) &&
+          (message.tool_calls == null || (Array.isArray(message.tool_calls) && message.tool_calls.every((call) => call && typeof call.id === 'string' && call.function && typeof call.function.name === 'string' && typeof call.function.arguments === 'string'))))) {
+      setJobError('The job returned an invalid workspace or conversation. Nothing was loaded.');
+      return;
+    }
+    const partial = job.status !== 'completed';
+    if (!window.confirm(`${partial ? 'Load the last committed partial result? The job did not complete and an interrupted operation may have an uncertain outcome.' : 'Load the completed assistant result?'} This replaces the current workspace and conversation, including any newer or unsaved edits.`)) return;
+    try {
+      const payload = snapshotToWorkspacePayload(job.workspace);
+      if (!isSimulatorComponents(payload.components)) {
+        throw new Error('The job returned invalid components. Nothing was loaded.');
+      }
+      useProjectStore.getState().clearCurrentProject();
+      useSimulatorStore.getState().loadProjectState({ ...payload, components: payload.components });
+      history.current = job.messages.map((message) => ({ ...message }));
+      if (partial) closeDanglingToolCalls(history.current, 'Job did not finish; this tool call was not completed.');
+      setSharedHistory(history.current);
+      setItems(itemsFromHistory(history.current));
+      nextId.current = history.current.length + 1;
+      handledJob.current = job.job_id;
+      setJob(null);
+      setJobError(null);
+    } catch (err) {
+      setJobError(`Could not load assistant result: ${errorMessage(err)}`);
+    }
+  }, [job, setSharedHistory, checkingJobs, reconnectNeeded]);
+
+  const cancelJob = useCallback(async () => {
+    if (!job || canceling || checkingJobs || reconnectNeeded || isTerminalAssistantJob(job.status) || getToken() !== jobOwner.current) return;
+    const owner = jobOwner.current;
+    const id = job.job_id;
+    setCanceling(true);
+    try {
+      await assistantJobsApi.cancel(id);
+      const updated = await assistantJobsApi.get(id);
+      if (getToken() === owner && jobOwner.current === owner) {
+        setJob((previous) => !previous || previous.job_id !== id || isTerminalAssistantJob(previous.status) ? previous : updated);
+      }
+    } catch (err) {
+      setJobError(`Could not cancel job: ${errorMessage(err)}`);
+    } finally { setCanceling(false); }
+  }, [job, canceling, checkingJobs, reconnectNeeded]);
 
   const runTurn = useCallback(
     async (text: string, images: string[]) => {
@@ -372,6 +553,40 @@ export function AssistantPanel() {
       syncHistory();
       push({ kind: 'user', text, images });
       setBusy(true);
+      if (executionLocation === 'server') {
+        // Use the owner verified by the latest-job check, not a newly read
+        // token that may belong to an account switched during submission.
+        const owner = jobOwner.current;
+        try {
+          const workspace = { ...buildSavePayload(), active_board_id: useSimulatorStore.getState().activeBoardId };
+          const result = await assistantJobsApi.start({
+            request_id: crypto.randomUUID(),
+            mode: turnMode,
+            design_locked: isDesignLocked(),
+            messages: payloadFor(turnMode, trimHistory(history.current)),
+            context: buildProjectContext() as unknown as Record<string, unknown>,
+            workspace,
+          }, owner);
+          if (!result.job_id || getToken() !== owner) throw new Error('Job submission could not be verified.');
+          setJob({ job_id: result.job_id, status: result.status, workspace: null, messages: [], events: [], error: null });
+          // Even a terminal start response needs the full view before loading.
+          if (isTerminalAssistantJob(result.status)) {
+            const full = await assistantJobsApi.get(result.job_id);
+            if (getToken() !== owner) throw new Error('Account changed.');
+            setJob(full);
+          }
+          setJobError(null);
+        } catch (err) {
+          // The POST may have reached the server even if its response was lost.
+          // Require a fresh latest check before any further submission.
+          setJobError(`Could not confirm job submission: ${errorMessage(err)}. Reconnect before sending again.`);
+          setReconnectNeeded(true);
+        } finally {
+          submitLock.current = false;
+          setBusy(false);
+        }
+        return;
+      }
       const ctrl = new AbortController();
       abortRef.current = ctrl;
 
@@ -569,21 +784,28 @@ export function AssistantPanel() {
         }
       } finally {
         abortRef.current = null;
+        submitLock.current = false;
         setBusy(false);
       }
     },
-    [mode, push, syncHistory],
+    [mode, push, syncHistory, executionLocation],
   );
 
   const send = useCallback(() => {
     const text = input.trim();
-    if ((!text && pending.length === 0) || busy) return;
+    if ((!text && pending.length === 0) || busy || checkingJobs || reconnectNeeded || job || submitLock.current) return;
+    if (executionLocation === 'server' && getToken() !== jobOwner.current) {
+      setJobError('Your account changed. Reconnect to check your assistant jobs.');
+      setReconnectNeeded(true);
+      return;
+    }
+    submitLock.current = true;
     const images = pending;
     setInput('');
     setPending([]);
     setAttachError(null);
     void runTurn(text, images);
-  }, [input, pending, busy, runTurn]);
+  }, [input, pending, busy, checkingJobs, reconnectNeeded, job, runTurn, executionLocation]);
 
   const clearChat = useCallback(() => {
     abortRef.current?.abort();
@@ -673,7 +895,8 @@ export function AssistantPanel() {
     window.setTimeout(() => setCopied((prev) => (prev?.key === key ? null : prev)), 1600);
   };
 
-  const canAttach = vision === true && !busy && pending.length < MAX_IMAGES_PER_REQUEST;
+  const blocked = busy || checkingJobs || reconnectNeeded || !!job;
+  const canAttach = vision === true && !blocked && pending.length < MAX_IMAGES_PER_REQUEST;
   const attachTitle =
     vision === null
       ? 'Checking image support…'
@@ -733,7 +956,7 @@ export function AssistantPanel() {
                           <button
                             type="button"
                             className="ai-btn ai-btn--small"
-                            disabled={busy || applied[`${item.id}-${i}`] === 'applied'}
+                            disabled={blocked || applied[`${item.id}-${i}`] === 'applied'}
                             onClick={() =>
                               applyBlock(seg.file as string, seg.text, `${item.id}-${i}`)
                             }
@@ -777,7 +1000,7 @@ export function AssistantPanel() {
           </div>
         );
       }),
-    [items, busy, applied, copied],
+    [items, blocked, applied, copied],
   );
 
   return (
@@ -790,7 +1013,7 @@ export function AssistantPanel() {
         <button
           type="button"
           className="ai-fab"
-          onClick={() => setOpen(true)}
+          onClick={() => { setCheckingJobs(true); setOpen(true); }}
           aria-label="Open assistant"
         >
           AI
@@ -805,7 +1028,7 @@ export function AssistantPanel() {
                 type="button"
                 className={mode === 'act' ? 'is-on' : ''}
                 onClick={() => setMode('act')}
-                title="Tools can edit the project and run the simulator"
+                title={executionLocation === 'server' ? 'Offline snapshot edits; live simulation and compile are unavailable' : 'Tools can edit the project and run the simulator'}
               >
                 Act
               </button>
@@ -822,7 +1045,7 @@ export function AssistantPanel() {
               type="button"
               className="ai-icon"
               onClick={clearChat}
-              disabled={busy}
+              disabled={blocked}
               title="Clear chat"
             >
               Clear
@@ -841,11 +1064,31 @@ export function AssistantPanel() {
             {items.length === 0 && (
               <div className="ai-empty">
                 {mode === 'act'
-                  ? 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
+                  ? executionLocation === 'server'
+                    ? 'Act mode: I can edit an offline workspace snapshot. Live simulation, compile, and some editor tools are unavailable.'
+                    : 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
                   : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
+            {executionLocation === 'server' && <div className="ai-note">Server jobs use a snapshot and can continue after you close this panel. One job can run per account; loading a result replaces your current workspace.</div>}
+            {checkingJobs && <div className="ai-note">Checking assistant jobs…</div>}
+            {job && (
+              <div className="ai-note" role="status">
+                Server job: {job.status}
+                {Array.isArray(job.events) && job.events.length > 0 && (
+                  <div>Latest progress: {typeof job.events[job.events.length - 1] === 'string'
+                    ? job.events[job.events.length - 1] as string
+                    : JSON.stringify(job.events[job.events.length - 1])}</div>
+                )}
+                {job.error != null && <div className="ai-note ai-note--error">{typeof job.error === 'string' ? job.error : JSON.stringify(job.error)}</div>}
+                {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={loadJob}>{job.status === 'completed' ? 'Load result' : 'Load partial result'}</button>}
+                {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={() => { handledJob.current = job.job_id; setJob(null); }}>Dismiss result</button>}
+                {!isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={canceling || checkingJobs || reconnectNeeded} onClick={() => void cancelJob()}>{canceling ? 'Canceling…' : 'Cancel job'}</button>}
+              </div>
+            )}
+            {jobError && <div className="ai-note ai-note--error" role="alert">{jobError}</div>}
+            {reconnectNeeded && <button type="button" className="ai-btn" onClick={() => { setCheckingJobs(true); setReconnectVersion((n) => n + 1); }}>Reconnect</button>}
             {busy && <div className="ai-note">Working…</div>}
           </div>
 
@@ -906,15 +1149,19 @@ export function AssistantPanel() {
                 maxLength={4000}
               />
               {busy ? (
-                <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>
-                  Stop
-                </button>
+                executionLocation === 'server' ? (
+                  <button type="button" className="ai-btn" disabled>Submitting…</button>
+                ) : (
+                  <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>
+                    Stop
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
                   className="ai-btn ai-btn--primary"
                   onClick={send}
-                  disabled={!input.trim() && pending.length === 0}
+                  disabled={blocked || (!input.trim() && pending.length === 0)}
                 >
                   Send
                 </button>

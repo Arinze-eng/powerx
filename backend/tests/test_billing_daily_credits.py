@@ -1,20 +1,23 @@
 """Daily free AI credits: pure rules plus a Postgres integration pass.
 
-The integration tests need a throwaway database. Point POWERX_TEST_DATABASE_URL
-at one (never the shared account DB). Without it those tests are skipped.
+The integration tests use a temporary schema in a throwaway database. Point
+POWERX_TEST_DATABASE_URL or TEST_AI_JOBS_DATABASE_URL at one. Without either,
+the database tests are skipped.
 """
 
 import asyncio
 import os
+import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from app.ai import jobs
 from app.auth import db
 from app.billing import service
 
-TEST_URL = os.environ.get("POWERX_TEST_DATABASE_URL", "").strip()
-needs_db = pytest.mark.skipif(not TEST_URL, reason="POWERX_TEST_DATABASE_URL not set")
+TEST_URL = (os.environ.get("POWERX_TEST_DATABASE_URL") or os.environ.get("TEST_AI_JOBS_DATABASE_URL") or "").strip()
+needs_db = pytest.mark.skipif(not TEST_URL, reason="No disposable PostgreSQL test URL configured")
 
 
 # ---- pure rules -----------------------------------------------------------
@@ -57,15 +60,13 @@ def test_next_reset_is_utc_midnight():
 
 async def _reset_database():
     pool = await db.get_pool()
-    await pool.execute(
-        "DROP TABLE IF EXISTS credit_ledger, flutterwave_payments, app_settings, users CASCADE"
-    )
     await pool.execute("""
         CREATE TABLE users (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             email TEXT NOT NULL DEFAULT '',
             name TEXT NOT NULL DEFAULT '',
             phone TEXT NOT NULL DEFAULT '',
+            blocked BOOLEAN NOT NULL DEFAULT false,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
     """)
@@ -80,17 +81,31 @@ async def _reset_database():
 
 
 def _run(scenario, monkeypatch):
-    """Each scenario gets its own event loop and a fresh pool against the test DB."""
-    monkeypatch.setenv("AUTH_DATABASE_URL", TEST_URL)
-    db.reset_pool_for_tests()
+    """Isolate each scenario in its own schema, never dropping shared tables."""
+    asyncpg = pytest.importorskip("asyncpg")
 
     async def wrapper():
+        schema = "test_billing_" + uuid.uuid4().hex
+        admin = await asyncpg.connect(TEST_URL)
+        pool = None
         try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            pool = await asyncpg.create_pool(TEST_URL, min_size=1, max_size=5,
+                                             server_settings={"search_path": schema})
+
+            async def get_pool():
+                return pool
+
+            monkeypatch.setattr(db, "get_pool", get_pool)
+            monkeypatch.setattr(service, "_schema_ready", False)
+            monkeypatch.setattr(service, "_schema_lock", asyncio.Lock())
             await _reset_database()
             return await scenario()
         finally:
-            await db.close_pool()
-            db.reset_pool_for_tests()
+            if pool is not None:
+                await pool.close()
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
 
     return asyncio.run(wrapper())
 
@@ -128,6 +143,10 @@ def test_new_user_spends_free_credits_before_paid(monkeypatch):
             "freeCredits": 299,
             "dailyFreeCredits": 300,
             "freeCreditsResetAt": wallet["freeCreditsResetAt"],
+            "esp32CompileAccess": False,
+            "esp32CompileExpiresAt": None,
+            "serverTaskAccess": False,
+            "serverTaskExpiresAt": None,
         }
         assert ref.startswith("ai:")
 
@@ -259,12 +278,31 @@ def test_esp32_payment_and_admin_grant_are_idempotent(monkeypatch):
         assert first["entitlement"] == service.ESP32_ENTITLEMENT
         assert second["duplicate"] is True
         assert await _entitled(user)
-        assert await pool.fetchval("SELECT count(*) FROM powerx_entitlement_audit WHERE user_id = $1", user) == 1
+        audit = await pool.fetch("SELECT entitlement, action FROM powerx_entitlement_audit WHERE user_id = $1", user)
+        assert {(row["entitlement"], row["action"]) for row in audit} == {
+            (service.ESP32_ENTITLEMENT, "grant"),
+            (service.SERVER_TASK_ENTITLEMENT, "grant"),
+        }
+        assert len(audit) == 2  # duplicate payment created no extra grants
+        assert await service.has_entitlement(user, service.SERVER_TASK_ENTITLEMENT)
+        wallet = await service.wallet(user)
+        assert wallet["esp32CompileAccess"] and wallet["serverTaskAccess"]
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await jobs._require_job_access(conn, user, lock=True)
 
         admin = await _new_user()
         assert await service.grant_esp32_access(user, admin, "test grant") is False
         assert await service.revoke_esp32_access(user, admin, "test revoke") is True
         assert not await _entitled(user)
+        assert await service.has_entitlement(user, service.SERVER_TASK_ENTITLEMENT)
+        assert await service.revoke_entitlement(user, service.SERVER_TASK_ENTITLEMENT, admin)
+        wallet = await service.wallet(user)
+        assert not wallet["esp32CompileAccess"] and not wallet["serverTaskAccess"]
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                with pytest.raises(jobs.JobAccessDenied):
+                    await jobs._require_job_access(conn, user, lock=True)
 
     _run(scenario, monkeypatch)
 

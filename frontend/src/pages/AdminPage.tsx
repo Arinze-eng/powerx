@@ -17,6 +17,7 @@ import {
   type AdminEndpoint,
   type AdminKey,
   type AdminModel,
+  type ExecutionLocation,
   type KeyTestResult,
 } from '../lib/aiApi';
 import { authApi, type PublicUser } from '../lib/authApi';
@@ -247,6 +248,9 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
   const [model, setModel] = useState(config.settings.model);
   const [prompt, setPrompt] = useState(config.settings.system_prompt);
   const [rate, setRate] = useState(String(config.settings.rate_limit_per_minute));
+  const [executionLocation, setExecutionLocation] = useState<ExecutionLocation>(
+    config.settings.execution_location,
+  );
   const [testPrompt, setTestPrompt] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<KeyTestResult | null>(null);
@@ -255,6 +259,7 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
     setModel(config.settings.model);
     setPrompt(config.settings.system_prompt);
     setRate(String(config.settings.rate_limit_per_minute));
+    setExecutionLocation(config.settings.execution_location);
   }, [config.settings]);
 
   const save = (e: FormEvent) => {
@@ -266,6 +271,7 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
           model: model.trim(),
           system_prompt: prompt,
           rate_limit_per_minute: limit,
+          execution_location: executionLocation,
         }),
       'Settings saved.',
     );
@@ -329,6 +335,20 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
           style={{ maxWidth: 160 }}
         />
       </label>
+      <label className="admin-field">
+        <span>PowerX task execution</span>
+        <select
+          value={executionLocation}
+          onChange={(e) => setExecutionLocation(e.target.value as ExecutionLocation)}
+        >
+          <option value="browser">Browser</option>
+          <option value="server">Server</option>
+        </select>
+      </label>
+      <p className="admin-muted">
+        Choose where PowerX tasks run. Changes apply to new tasks; tasks already running keep their
+        current mode. Model requests still go through the server in either mode.
+      </p>
       <div className="admin-row">
         <button type="submit" className="admin-btn admin-btn--primary" disabled={busy}>
           Save settings

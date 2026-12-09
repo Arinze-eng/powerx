@@ -3850,14 +3850,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (b.languageMode && b.languageMode !== 'arduino') patch.languageMode = b.languageMode;
         if (b.name && b.name.trim()) patch.name = b.name;
         if (b.rotation) patch.rotation = normalizeRotation(b.rotation);
-        // A board plugged into a breadboard: its seat wires ride in `wires`,
-        // these two say it IS seated and at what scale. Restored as saved,
-        // never re-derived (BoardOnCanvas only repairs a seat whose wires
-        // are missing; see repairBoardSeat).
-        if (b.seatedOn) {
-          patch.seatedOn = b.seatedOn;
-          if (b.scale !== undefined && normalizeScale(b.scale) !== 1) patch.scale = normalizeScale(b.scale);
+        // Old saves may omit the group id; addBoard's group-${id} is their
+        // fallback. Newer saves can use a different id, which must continue
+        // to point at the matching restored editor group.
+        if (typeof b.activeFileGroupId === 'string' && b.activeFileGroupId) {
+          patch.activeFileGroupId = b.activeFileGroupId;
         }
+        // Restore scale independently of seating: older or externally made
+        // saves can carry a scale on an unseated board. Invalid values use the
+        // normal default. A missing breadboard is still cleared below by
+        // setComponents, including its seat scale.
+        if (b.scale !== undefined && normalizeScale(b.scale) !== 1) {
+          patch.scale = normalizeScale(b.scale);
+        }
+        if (b.seatedOn) patch.seatedOn = b.seatedOn;
         // P2.4 — restore per-board persisted fields that ride in boards_json.
         if (b.boardOptions) patch.boardOptions = b.boardOptions;
         if (b.spiffsFiles) patch.spiffsFiles = b.spiffsFiles;

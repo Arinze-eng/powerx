@@ -73,6 +73,7 @@ async def chat_completion(
     http: httpx.AsyncClient | None = None,
     max_tokens: int | None = None,
     reasoning: bool = False,
+    max_response_bytes: int | None = None,
 ) -> dict[str, Any]:
     """POST one completion using `ref`. Raises UpstreamError or UpstreamRequestError.
 
@@ -80,7 +81,13 @@ async def chat_completion(
     the admin flagged as reasoning-capable. An endpoint that rejects the field
     answers 400, which surfaces as UpstreamRequestError: it is not retried with
     the field dropped, so the admin sees the real fault.
+
+    When max_response_bytes is set, raw response streaming is bounded and
+    compressed responses are refused to prevent decompression bombs. The
+    default retains existing browser-mode request and response behavior.
     """
+    if max_response_bytes is not None and max_response_bytes <= 0:
+        raise ValueError("max_response_bytes must be positive")
     url = ref.base_url.rstrip("/") + "/chat/completions"
     body: dict[str, Any] = {"model": model, "messages": messages}
     if tools:
@@ -92,7 +99,14 @@ async def chat_completion(
         body["reasoning_effort"] = "high"
     headers = {"Authorization": f"Bearer {ref.api_key}", "Content-Type": "application/json"}
     try:
-        if http is None:
+        if max_response_bytes is not None:
+            headers["Accept-Encoding"] = "identity"
+            if http is None:
+                async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
+                    resp = await _bounded_post(client, url, body, headers, max_response_bytes)
+            else:
+                resp = await _bounded_post(http, url, body, headers, max_response_bytes)
+        elif http is None:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
                 resp = await client.post(url, json=body, headers=headers)
         else:
@@ -109,6 +123,56 @@ async def chat_completion(
     if not isinstance(data, dict) or not data.get("choices"):
         raise UpstreamError("response has no choices", pool_mod.COOLDOWN_SERVER_S)
     return data
+
+
+async def _bounded_post(
+    client: httpx.AsyncClient, url: str, body: dict[str, Any], headers: dict[str, str], limit: int,
+) -> httpx.Response:
+    """Read no more than limit bytes, closing the stream on failure/cancellation.
+
+    Error status classification is retained even for a huge error body, which
+    is discarded. A lying/missing Content-Length is not trusted.
+    """
+    async with client.stream("POST", url, json=body, headers=headers, timeout=REQUEST_TIMEOUT_S) as response:
+        def oversized() -> None:
+            if response.status_code >= 400:
+                # Keep request-fault and key cooldown semantics without reading
+                # an unbounded error body.
+                raise classify_status(httpx.Response(
+                    response.status_code, headers={"retry-after": response.headers.get("retry-after", "")},
+                    content=b"response body too large"
+                ))
+            raise UpstreamError("response body too large", pool_mod.COOLDOWN_SERVER_S)
+
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            if response.status_code >= 400:
+                raise classify_status(httpx.Response(
+                    response.status_code, headers={"retry-after": response.headers.get("retry-after", "")},
+                    content=b"unsupported content encoding"
+                ))
+            raise UpstreamError("unsupported response content encoding", pool_mod.COOLDOWN_SERVER_S)
+        try:
+            length = int(response.headers.get("content-length", ""))
+        except ValueError:
+            length = -1
+        if length > limit:
+            oversized()
+
+        # MockTransport's Response(content=.../json=...) is already consumed;
+        # real network responses arrive as streams. Continue supporting both.
+        if response.is_stream_consumed:
+            content = response.content
+            if len(content) > limit:
+                oversized()
+        else:
+            chunks = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(chunk) > limit - len(chunks):
+                    oversized()
+                chunks.extend(chunk)
+            content = bytes(chunks)
+        return httpx.Response(response.status_code, headers=response.headers, content=content)
 
 
 async def list_models(

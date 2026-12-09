@@ -51,10 +51,13 @@ export interface AdminEndpoint {
   keys: AdminKey[];
 }
 
+export type ExecutionLocation = 'browser' | 'server';
+
 export interface AdminSettings {
   model: string;
   system_prompt: string;
   rate_limit_per_minute: number;
+  execution_location: ExecutionLocation;
 }
 
 /** One row of the admin model list. endpoint_id null means every endpoint. */
@@ -222,6 +225,8 @@ export interface AssistantReply {
 export interface AssistantCapabilities {
   /** True when an enabled model can take image input. */
   vision: boolean;
+  /** Effective execution location for new PowerX tasks. */
+  execution_location: ExecutionLocation;
 }
 
 function authHeaders(): Record<string, string> {

@@ -1,0 +1,219 @@
+/** @vitest-environment jsdom */
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  latest: vi.fn(), get: vi.fn(), start: vi.fn(), cancel: vi.fn(),
+  capabilities: vi.fn(), complete: vi.fn(), load: vi.fn(), clearProject: vi.fn(),
+  setHistory: vi.fn(), clearHistory: vi.fn(), confirm: vi.fn(),
+}));
+vi.mock('../lib/aiApi', () => ({
+  ApiError: class ApiError extends Error { status = 0; retryAfter = null; },
+  assistantCapabilities: mocks.capabilities, assistantComplete: mocks.complete,
+}));
+vi.mock('../lib/assistantJobsApi', () => ({
+  assistantJobsApi: { latest: mocks.latest, get: mocks.get, start: mocks.start, cancel: mocks.cancel },
+  isTerminalAssistantJob: (s: string) => ['completed', 'failed', 'cancelled', 'canceled'].includes(s),
+  validAssistantJobWorkspace: (v: unknown) => !!v,
+}));
+vi.mock('../lib/authApi', () => ({ getToken: () => 'owner-token' }));
+vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [] }) }));
+vi.mock('../store/useProjectStore', () => ({ useProjectStore: { getState: () => ({ clearCurrentProject: mocks.clearProject }) } }));
+vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ components: [], wires: [], activeBoardId: 'board-1', loadProjectState: mocks.load }) } }));
+vi.mock('../store/useAssistantHistoryStore', () => {
+  const state = { history: [], setHistory: mocks.setHistory, clearHistory: mocks.clearHistory };
+  return { useAssistantHistoryStore: Object.assign((selector: (v: typeof state) => unknown) => selector(state), { getState: () => state }) };
+});
+vi.mock('../components/assistant/assistantContext', () => ({ buildProjectContext: () => ({}) }));
+vi.mock('../components/assistant/assistantTools', () => ({ applyProjectFile: vi.fn(), executeAssistantTool: vi.fn() }));
+vi.mock('../components/assistant/electricalCheck', () => ({ runElectricalCheck: vi.fn() }));
+vi.mock('../services/ComponentRegistry', () => ({ ComponentRegistry: { getInstance: () => ({}) } }));
+
+import { AssistantPanel } from '../components/assistant/AssistantPanel';
+import { isDesignLocked, resetDesignLoop, setDesignLocked } from '../components/assistant/designLoop';
+
+const workspace = { boards_json: '[]', components_json: '[]', wires_json: '[]', file_groups: [] };
+const view = (status: string) => ({ job_id: 'job-1', status, workspace, messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'done' }], events: [{ type: 'tool_result', name: 'wire' }], error: null });
+let root: Root;
+let container: HTMLDivElement;
+
+function button(label: string): HTMLButtonElement {
+  const element = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label);
+  if (!element) throw new Error(`Missing button ${label}`);
+  return element;
+}
+async function click(label: string) { await act(async () => { button(label).click(); await Promise.resolve(); }); }
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  resetDesignLoop();
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  mocks.capabilities.mockResolvedValue({ vision: false, execution_location: 'server' });
+  mocks.latest.mockResolvedValue({ job: null });
+  mocks.confirm.mockReturnValue(false);
+  vi.stubGlobal('confirm', mocks.confirm);
+  container = document.createElement('div'); document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root.render(createElement(AssistantPanel)); });
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+
+describe('server assistant panel', () => {
+  it('reconnects without submitting and requires confirmation before replacing workspace', async () => {
+    mocks.latest.mockResolvedValue({ job: view('completed') });
+    await click('Open assistant');
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Server job: completed');
+    await click('Load result');
+    expect(mocks.confirm).toHaveBeenCalledOnce();
+    expect(mocks.load).not.toHaveBeenCalled();
+    mocks.confirm.mockReturnValue(true);
+    await click('Load result');
+    expect(mocks.load).toHaveBeenCalledWith({ boards: [], fileGroups: {}, components: [], wires: [], activeBoardId: null, aiHistory: [] });
+    expect(mocks.setHistory).toHaveBeenCalledWith(view('completed').messages);
+  });
+
+  it('loads validated simulator components and preserves their properties', async () => {
+    const component = { id: 'led-1', metadataId: 'led', x: 10, y: 20, properties: { color: 'red' } };
+    mocks.latest.mockResolvedValue({ job: { ...view('completed'), workspace: { ...workspace, components_json: JSON.stringify([component]) } } });
+    mocks.confirm.mockReturnValue(true);
+    await click('Open assistant');
+    await click('Load result');
+    expect(mocks.load).toHaveBeenCalledWith(expect.objectContaining({ components: [component] }));
+  });
+
+  it('refuses invalid simulator components before clearing the current project', async () => {
+    mocks.latest.mockResolvedValue({ job: { ...view('completed'), workspace: { ...workspace, components_json: '[{"id":"broken"}]' } } });
+    mocks.confirm.mockReturnValue(true);
+    await click('Open assistant');
+    await click('Load result');
+    expect(container.textContent).toContain('invalid components');
+    expect(mocks.clearProject).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it('polls a reconnected job and displays failure rather than claiming success', async () => {
+    mocks.latest.mockResolvedValue({ job: view('running') });
+    mocks.get.mockResolvedValue({ ...view('failed'), error: 'Provider unavailable' });
+    await click('Open assistant');
+    await act(async () => { await Promise.resolve(); });
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Provider unavailable');
+    expect(container.textContent).toContain('Server job: failed');
+    expect(container.textContent).not.toContain('Load result');
+  });
+
+  it('recovers the last committed partial result and closes interrupted tool calls', async () => {
+    const partial = { ...view('failed'), error: 'Interrupted', messages: [
+      { role: 'user', content: 'Build it' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'add_wire', arguments: '{}' } }] },
+    ] };
+    mocks.latest.mockResolvedValue({ job: partial });
+    mocks.confirm.mockReturnValue(true);
+    await click('Open assistant');
+    await click('Load partial result');
+    expect(mocks.confirm.mock.calls[0][0]).toContain('uncertain outcome');
+    expect(mocks.load).toHaveBeenCalledOnce();
+    expect(mocks.setHistory).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ role: 'tool', tool_call_id: 'call-1' }),
+    ]));
+  });
+
+  it('fails closed and disables send when the recovery check fails', async () => {
+    mocks.latest.mockRejectedValue(new Error('database unavailable'));
+    await click('Open assistant');
+    expect(container.textContent).toContain('database unavailable');
+    expect(button('Send').disabled).toBe(true);
+    expect(button('Reconnect')).toBeTruthy();
+  });
+
+  it('cancel requests the server and reflects its actual resulting status', async () => {
+    mocks.latest.mockResolvedValue({ job: view('running') });
+    mocks.get.mockResolvedValue(view('running'));
+    mocks.cancel.mockResolvedValue({ job_id: 'job-1', status: 'running' });
+    await click('Open assistant');
+    await click('Cancel job');
+    expect(mocks.cancel).toHaveBeenCalledWith('job-1');
+    expect(container.textContent).toContain('Server job: running');
+  });
+});
+
+describe('server job submission', () => {
+  it('requires reconnect before another send if submission cannot be confirmed', async () => {
+    mocks.start.mockRejectedValue(new Error('network lost'));
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build this');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('Reconnect before sending again');
+    expect(button('Send').disabled).toBe(true);
+    await click('Reconnect');
+    expect(mocks.latest).toHaveBeenCalledTimes(2);
+    expect(mocks.start).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['keep the design as is', false, true],
+    ['unlock the design', true, false],
+    ['keep the design as is, do not unlock anything', false, true],
+  ])('applies act-mode lock intent before sending %s', async (text, before, expected) => {
+    setDesignLocked(before);
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    await click('Open assistant');
+    await click('Act');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start.mock.calls[0][0].design_locked).toBe(expected);
+    expect(isDesignLocked()).toBe(expected);
+    expect(container.textContent).toContain(expected ? 'Design locked.' : 'Design unlocked.');
+  });
+
+  it('includes an existing browser lock in the submitted snapshot', async () => {
+    setDesignLocked(true);
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Explain this');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start.mock.calls[0][0].design_locked).toBe(true);
+    expect(isDesignLocked()).toBe(true);
+  });
+
+  it('sends the snapshot once and never cancels the server job on unmount', async () => {
+    let resolveStart!: (value: { job_id: string; status: string }) => void;
+    mocks.start.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      setter.call(input, 'Build this');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.start.mock.calls[0][0]).toMatchObject({
+      request_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
+      mode: 'suggest', design_locked: false, messages: [{ role: 'user', content: 'Build this' }],
+      workspace: { name: 'snapshot', active_board_id: 'board-1' },
+    });
+    expect(mocks.start.mock.calls[0][1]).toBe('owner-token');
+    await act(async () => { root.unmount(); });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    // Recreate the root so common cleanup stays safe after this explicit unmount.
+    root = createRoot(container);
+    await act(async () => { resolveStart({ job_id: 'job-1', status: 'queued' }); await Promise.resolve(); });
+    expect(mocks.start).toHaveBeenCalledOnce();
+  });
+});

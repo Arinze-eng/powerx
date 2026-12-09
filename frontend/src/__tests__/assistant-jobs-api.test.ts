@@ -1,0 +1,125 @@
+/** @vitest-environment jsdom */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace } from '../lib/assistantJobsApi';
+import { ApiError } from '../lib/aiApi';
+import { snapshotToWorkspacePayload } from '../utils/simulationSnapshot';
+
+const request_id = '123e4567-e89b-42d3-a456-426614174000';
+const workspace = {
+  name: '', is_public: true, board_type: 'arduino-uno', files: [], file_groups: [],
+  components_json: '[]', wires_json: '[]', boards_json: '[]', active_board_id: null,
+};
+
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+describe('assistant job API', () => {
+  it('sends the full snapshot and bearer token to the owner-scoped endpoint', async () => {
+    localStorage.setItem('powerx.auth.token', 'account-token');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ job_id: 'abc', status: 'queued' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const input = { request_id, mode: 'act' as const, design_locked: true, messages: [{ role: 'user' as const, content: 'Build it' }], context: { board: 'uno' }, workspace };
+    expect(await assistantJobsApi.start(input, 'account-token')).toEqual({ job_id: 'abc', status: 'queued' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/assistant/jobs');
+    expect(init.headers.Authorization).toBe('Bearer account-token');
+    expect(JSON.parse(init.body)).toEqual(input);
+  });
+
+  it('reads latest, URL-encodes ids, and does not turn HTTP errors into success', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ job: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Not yours' }), { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await assistantJobsApi.latest()).toEqual({ job: null });
+    await expect(assistantJobsApi.cancel('a/b')).rejects.toMatchObject({ status: 403, message: 'Not yours' } satisfies Partial<ApiError>);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/assistant/jobs/a%2Fb/cancel');
+  });
+
+  it('rejects malformed success responses instead of treating them as no job', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('{}', { status: 200 })));
+    await expect(assistantJobsApi.latest()).rejects.toThrow('Invalid latest job response');
+    await expect(assistantJobsApi.get('job-1')).rejects.toThrow('Invalid job status response');
+    await expect(assistantJobsApi.start({ request_id, mode: 'act', design_locked: false, messages: [], context: {}, workspace }, null)).rejects.toThrow('Invalid job submission response');
+  });
+
+
+  it('retries a lost response once with the exact same serialized body and owner', async () => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const input = { request_id, mode: 'act' as const, design_locked: false, messages: [{ role: 'user' as const, content: 'original' }], context: {}, workspace };
+    const fetchMock = vi.fn().mockImplementationOnce(async () => {
+      input.messages[0].content = 'changed in memory';
+      throw new TypeError('network lost');
+    }).mockResolvedValueOnce(new Response(JSON.stringify({ job_id: 'abc', status: 'queued' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await assistantJobsApi.start(input, 'owner')).toEqual({ job_id: 'abc', status: 'queued' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ request_id, messages: [{ content: 'original' }] });
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer owner');
+  });
+
+  it('retries a 5xx or malformed success once, but bounds failures at two attempts', async () => {
+    const input = { request_id, mode: 'act' as const, design_locked: false, messages: [], context: {}, workspace };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('error', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(assistantJobsApi.start(input, null)).rejects.toThrow('Invalid job submission response');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body);
+  });
+
+  it.each([400, 401, 403, 409, 413, 429])('never retries HTTP %i', async (status) => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('{}', { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(assistantJobsApi.start({ request_id, mode: 'act', design_locked: false, messages: [], context: {}, workspace }, null)).rejects.toMatchObject({ status });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not submit or retry after the owner changes', async () => {
+    const input = { request_id, mode: 'act' as const, design_locked: false, messages: [], context: {}, workspace };
+    localStorage.setItem('powerx.auth.token', 'different');
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      localStorage.setItem('powerx.auth.token', 'different');
+      throw new TypeError('network lost');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(assistantJobsApi.start(input, 'owner')).rejects.toThrow('Account changed');
+    expect(fetchMock).not.toHaveBeenCalled();
+    localStorage.setItem('powerx.auth.token', 'owner');
+    await expect(assistantJobsApi.start(input, 'owner')).rejects.toThrow('Account changed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not accept a success response after the owner changes', async () => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      localStorage.setItem('powerx.auth.token', 'different');
+      return new Response(JSON.stringify({ job_id: 'abc', status: 'queued' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(assistantJobsApi.start({ request_id, mode: 'act', design_locked: false, messages: [], context: {}, workspace }, 'owner')).rejects.toThrow('Account changed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts actual snapshot conversion and refuses invalid wire records', () => {
+    const snapshot = { ...workspace, active_board_id: 'b1', boards_json: JSON.stringify([{ id: 'b1', boardKind: 'arduino-uno', activeFileGroupId: 'group-b1' }]),
+      file_groups: [{ groupId: 'group-b1', files: [{ name: 'sketch.ino', content: 'void setup() {}' }] }] };
+    expect(validAssistantJobWorkspace(snapshot)).toBe(true);
+    expect(snapshotToWorkspacePayload(snapshot)).toMatchObject({ activeBoardId: 'b1', fileGroups: { 'group-b1': [{ name: 'sketch.ino', content: 'void setup() {}' }] } });
+    expect(validAssistantJobWorkspace({ ...snapshot, wires_json: '[{}]' })).toBe(false);
+  });
+
+  it('only treats known terminal states as terminal and refuses malformed snapshots', () => {
+    expect(isTerminalAssistantJob('completed')).toBe(true);
+    expect(isTerminalAssistantJob('failed')).toBe(true);
+    expect(isTerminalAssistantJob('cancelled')).toBe(true);
+    expect(isTerminalAssistantJob('running')).toBe(false);
+    expect(isTerminalAssistantJob('unknown')).toBe(false);
+    expect(validAssistantJobWorkspace(workspace)).toBe(true);
+    expect(validAssistantJobWorkspace({ ...workspace, components_json: 'broken' })).toBe(false);
+    expect(validAssistantJobWorkspace({ ...workspace, boards_json: '[null]' })).toBe(false);
+    expect(validAssistantJobWorkspace({ ...workspace, file_groups: [{ groupId: 'a', files: [{}] }] })).toBe(false);
+  });
+});
