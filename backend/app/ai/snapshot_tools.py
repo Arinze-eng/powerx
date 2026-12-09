@@ -664,6 +664,33 @@ _BOARD_GEOMETRY.update({'stm32-bluepill': ((114, 271),
                       'PB1': (149, 173.5)})})
 _BOARD_GEOMETRY['arduino-uno'] = ((274, 202), _UNO_PINS)
 
+# Exact header names and coordinates from pi40PinHeader.ts and each board's
+# wrapper. Repeated power/ground names resolve to the first pad, matching the
+# editor's .find() lookup. Do not invent physical-number or GPIO aliases.
+_PI40_NAMES = (
+    '3V3', '5V', 'GPIO2', '5V', 'GPIO3', 'GND', 'GPIO4', 'GPIO14',
+    'GND', 'GPIO15', 'GPIO17', 'GPIO18', 'GPIO27', 'GND', 'GPIO22', 'GPIO23',
+    '3V3', 'GPIO24', 'GPIO10', 'GND', 'GPIO9', 'GPIO25', 'GPIO11', 'GPIO8',
+    'GND', 'GPIO7', 'ID_SD', 'ID_SC', 'GPIO5', 'GND', 'GPIO6', 'GPIO12',
+    'GPIO13', 'GND', 'GPIO19', 'GPIO16', 'GPIO26', 'GPIO20', 'GND', 'GPIO21')
+
+def _pi_header(x, step, edge, inner, scale=1):
+    pins = {}
+    for index, name in enumerate(_PI40_NAMES):
+        pins.setdefault(name, ((x + (index // 2) * step) * scale,
+                               (inner if index % 2 == 0 else edge) * scale))
+    return pins
+
+_BOARD_GEOMETRY.update({
+    'raspberry-pi-zero': ((250, 121), _pi_header(82, 25.4, 31, 56.4, 250/650)),
+    'raspberry-pi-1': ((330, 216), _pi_header(72, 25.4, 42, 67.4, 330/884)),
+    'raspberry-pi-2': ((330, 216), _pi_header(72, 25.4, 42, 67.4, 330/884)),
+    'raspberry-pi-3': ((320, 205), _pi_header(35.8, 8.89, 6.3, 15.2)),
+    'raspberry-pi-4': ((330, 215), _pi_header(108, 25.8, 26, 51, 330/925)),
+    'raspberry-pi-5': ((330, 219), _pi_header(97.7, 29.6, 28.8, 58.3, 330/1024)),
+})
+
+
 # Constructor-assigned literal pinInfo in @wokwi/elements 1.9.2. The
 # component ID maps to the same-named wokwi tag in components-metadata.json;
 # tests compare every pad with the installed source and check that mapping.
@@ -1135,7 +1162,7 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
     if name == 'read_component_skill':
         content = (Path(__file__).parent / 'skills' / 'component_skill.txt').read_text(encoding='utf-8')
         return {'loaded': True, 'chars': len(content), 'content': content,
-                'snapshot_limits': 'Offline wiring supports exact pad names on selected Uno, Pico, STM32 and native ESP32 boards (including rotation/scale), unrotated breadboards and selected components, and rotation for static axial, electrolytic and junction elements. Unknown geometry may reuse an unambiguous saved endpoint without verifying it. Routing requires known component obstacle geometry; boards and existing wires are not obstacles. Simulation and electrical checks are unavailable.'}
+                'snapshot_limits': 'Offline wiring supports exact pad names on selected Uno, Pico, Raspberry Pi Linux, STM32 and native ESP32 boards (including rotation/scale), unrotated breadboards and selected components, and rotation for static axial, electrolytic and junction elements. Unknown geometry may reuse an unambiguous saved endpoint without verifying it. Routing requires known component obstacle geometry; boards and existing wires are not obstacles. Simulation and electrical checks are unavailable.'}
     if name == 'list_parts':
         query = a.get('query', '')
         category = a.get('category', '')

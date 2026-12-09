@@ -5,6 +5,7 @@ that require a browser. Do not offer them to a model that cannot execute them.
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from .tools import SKILL_TOOL_NAME, tools_for_mode
@@ -21,7 +22,15 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
     tools = tools_for_mode(mode, skill_read)
     if tools is None:
         return None
-    return [tool for tool in tools if tool['function']['name'] in SERVER_TOOL_NAMES]
+    available = [copy.deepcopy(tool) for tool in tools if tool['function']['name'] in SERVER_TOOL_NAMES]
+    for tool in available:
+        if tool['function']['name'] == 'compile':
+            tool['function']['description'] = (
+                'Offline verification only: Arduino Uno/Nano/Mega and Pico/Pico W Arduino '
+                'compile via the server (Pico requires an installed RP2040 core); Linux Raspberry Pi .py files receive host CPython '
+                'syntax compilation only. No execution, simulation, import/runtime check or '
+                'downloadable firmware. MicroPython, ESP32 and other targets are unsupported.')
+    return available
 
 
 def server_allowed_tool_names(mode: str, skill_read: bool) -> frozenset[str]:

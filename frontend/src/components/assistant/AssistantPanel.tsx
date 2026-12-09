@@ -1290,7 +1290,7 @@ export function AssistantPanel() {
               className="ai-icon"
               onClick={clearChat}
               disabled={blocked}
-              title="Clear chat"
+              title="Clear chat; the current project remains in assistant context"
             >
               Clear
             </button>

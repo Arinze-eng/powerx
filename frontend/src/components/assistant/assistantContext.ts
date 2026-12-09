@@ -22,13 +22,14 @@ export interface LastCompile {
 }
 
 let lastCompile: LastCompile | null = null;
-const recordedStarts = new Map<string, number>();
+const recordedFinishes = new Map<string, object>();
 
 /** Compile error lines logged at or after `since` (epoch ms). */
-export function compileErrorsSince(since: number): string[] {
+export function compileErrorsSince(since: number, boardId?: string): string[] {
   const out: string[] = [];
   for (const log of useCompileLogsStore.getState().logs) {
     if (log.type !== 'error') continue;
+    if (boardId && log.target?.id !== boardId) continue;
     const at = new Date(log.timestamp).getTime();
     if (Number.isFinite(at) && at < since) continue;
     out.push(String(log.message).slice(0, 500));
@@ -42,17 +43,17 @@ export function getLastCompile(): LastCompile | null {
 }
 
 // Track the outcome of every finished compile, whoever started it (toolbar
-// button, menu, the assistant). The progress entry's startedAt identifies the
-// run, so each finish is recorded once.
+// button, menu, the assistant). Track the finished entry object rather than
+// its timestamp: two builds can start in the same millisecond.
 useCompileProgressStore.subscribe((state) => {
   for (const entry of Object.values(state.entries)) {
     if (entry.outcome === null) continue;
-    if (recordedStarts.get(entry.boardId) === entry.startedAt) continue;
-    recordedStarts.set(entry.boardId, entry.startedAt);
+    if (recordedFinishes.get(entry.boardId) === entry) continue;
+    recordedFinishes.set(entry.boardId, entry);
     lastCompile = {
       boardId: entry.boardId,
       success: entry.outcome === 'success',
-      errors: entry.outcome === 'success' ? [] : compileErrorsSince(entry.startedAt),
+      errors: entry.outcome === 'success' ? [] : compileErrorsSince(entry.startedAt, entry.boardId),
       finishedAt: Date.now(),
     };
   }
@@ -119,7 +120,10 @@ export function buildProjectContext(): ProjectContext {
       wires,
       simulation: { running: sim.running },
       serial: sim.serialOutput.slice(-SERIAL_TAIL_CHARS),
-      lastCompile: last ? { success: last.success, errors: last.errors } : null,
+      lastCompile:
+        last && last.boardId === sim.activeBoardId
+          ? { success: last.success, errors: last.errors }
+          : null,
     },
   };
 }

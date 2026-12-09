@@ -831,7 +831,8 @@ async def _execute(pool, job):
         gate = _skill_loaded(job["messages"])
         system = {"role": "system", "content": _build_system(service.store.get_settings(), job["mode"], _current_context(job["context"], job["workspace"])) +
                   "\n\nServer jobs operate on an offline workspace snapshot, not the live editor. "
-                  "In Act mode compile verifies Arduino Uno, Nano (ATmega328), and Mega sketches only. "
+                  "In Act mode compile verifies Arduino Uno, Nano (ATmega328), Mega, Pico and Pico W Arduino sketches via the server compiler when the RP2040 core is already installed. "
+                  "Linux Raspberry Pi .py files receive host CPython syntax compilation only, not guest execution or import/runtime checks; interpreter versions can differ. MicroPython and ESP32 are unsupported here. "
                   "Compile returns diagnostics, not a running simulation or downloadable firmware. "
                   "Browser, simulation, audit, and design-loop tools require a live editor and are unavailable here. "
                   "Rating-filtered catalogue search and some geometry or breadboard operations are also unavailable offline. "

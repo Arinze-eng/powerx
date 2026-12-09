@@ -210,6 +210,10 @@ export class RaspberryPi3Bridge {
     // treated it as live and returned, so "restart in Linux mode" right
     // after a run silently did nothing — no boot, and the toolbar still
     // showing Stop. Drop it and open a fresh one.
+    if (this.socket) {
+      this._connected = false;
+      this._resetBootState();
+    }
     this.socket = null;
 
     const base = API_BASE();
@@ -226,8 +230,10 @@ export class RaspberryPi3Bridge {
     this.socket = socket;
 
     socket.onopen = () => {
+      if (this.socket !== socket || socket.readyState !== 1 /* OPEN */) return;
       this._connected = true;
       this.onConnected?.();
+      if (this.socket !== socket || socket.readyState !== 1 /* OPEN */) return;
       // Tell the backend which Pi family member to boot.
       this._send({
         type: 'start_pi',
@@ -242,6 +248,7 @@ export class RaspberryPi3Bridge {
     };
 
     socket.onmessage = (event: MessageEvent) => {
+      if (this.socket !== socket || socket.readyState !== 1 /* OPEN */) return;
       let msg: { type: string; data: Record<string, unknown> };
       try {
         msg = JSON.parse(event.data as string);
@@ -331,6 +338,10 @@ export class RaspberryPi3Bridge {
     };
 
     socket.onclose = () => {
+      // Close events are asynchronous. A stopped socket can finish closing
+      // after a restart has already installed a new connection; it must not
+      // clear that connection, boot state, or the board's running indicator.
+      if (this.socket !== socket) return;
       this._connected = false;
       this.socket = null;
       this._resetBootState();
@@ -338,6 +349,7 @@ export class RaspberryPi3Bridge {
     };
 
     socket.onerror = () => {
+      if (this.socket !== socket || socket.readyState >= 2 /* CLOSING */) return;
       this.onError?.('WebSocket error');
     };
   }
@@ -346,8 +358,9 @@ export class RaspberryPi3Bridge {
     if (this.socket) {
       // Tell backend to stop Pi before closing
       this._send({ type: 'stop_pi' });
-      this.socket.close();
-      this.socket = null;
+      // Keep the closing socket until its close event so normal disconnection
+      // still notifies consumers. connect() can replace it in the meantime.
+      if (this.socket.readyState < 2 /* CLOSING */) this.socket.close();
     }
     this._connected = false;
     this._resetBootState();
