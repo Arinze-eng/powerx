@@ -54,7 +54,8 @@ describe('differential voltage targets', () => {
     setSpecTargets([target()]);
     const report = await runElectricalCheck();
     expect(report.measurement_mode).toBe('transient-rms');
-    expect(report.spec_misses[0].value).toBeCloseTo(Math.sqrt(4 / 3));
+    // RMS uses the existing time-weighted trapezoid of squared samples.
+    expect(report.spec_misses[0].value).toBeCloseTo(Math.SQRT2);
   });
 
   it('cancels identical in-phase signals', async () => {

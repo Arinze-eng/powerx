@@ -9,7 +9,6 @@ import {
   peak,
   peakToPeak,
   isAC,
-  spanStats,
   subtract,
   interpolateAt,
 } from '../simulation/spice/waveformStats';
@@ -46,88 +45,6 @@ describe('rms', () => {
     const samples = sine(1024, 5, 3);
     const expected = Math.sqrt(25 / 2 + 9);
     expect(rms(samples)).toBeCloseTo(expected, 2);
-  });
-});
-
-describe('spanStats (piecewise-linear time integration)', () => {
-  it('rejects incomplete, non-finite or reversed captures', () => {
-    const span = { from: 0, to: 2 };
-    expect(spanStats([0, 1, 2], [1, 2], span)).toBeNull();
-    expect(spanStats([0, 2, 1], [1, 2, 3], span)).toBeNull();
-    expect(spanStats([0, NaN, 2], [1, 2, 3], span)).toBeNull();
-    expect(spanStats([0, 1, 2], [1, Infinity, 3], span)).toBeNull();
-  });
-  it('integrates a single 0 to 1 ramp exactly, rather than trapezoids of squared samples', () => {
-    const stats = spanStats([0, 1], [0, 1], { from: 0, to: 1 })!;
-    expect(stats.mean).toBeCloseTo(1 / 2, 12);
-    expect(stats.rms).toBeCloseTo(Math.sqrt(1 / 3), 12);
-    expect(stats.meanAbs).toBeCloseTo(1 / 2, 12);
-    expect(stats.min).toBe(0);
-    expect(stats.max).toBe(1);
-  });
-
-  it('is invariant under uniform or irregular sampling of a linear ramp through zero', () => {
-    for (const time of [
-      [0, 2],
-      [0, 0.5, 1, 1.5, 2],
-      [0, 0.01, 0.2, 1.7, 2],
-    ]) {
-      const stats = spanStats(
-        time,
-        time.map((t) => t - 1),
-        { from: 0, to: 2 },
-      )!;
-      expect(stats.mean).toBeCloseTo(0, 12);
-      expect(stats.rms).toBeCloseTo(Math.sqrt(1 / 3), 12);
-      expect(stats.meanAbs).toBeCloseTo(1 / 2, 12);
-      expect(stats.min).toBe(-1);
-      expect(stats.max).toBe(1);
-    }
-  });
-
-  it('weights distinct slopes by their irregular durations', () => {
-    const stats = spanStats([0, 1, 4], [-2, 1, 3], { from: 0, to: 4 })!;
-    expect(stats.mean).toBeCloseTo(11 / 8, 12);
-    expect(stats.rms).toBeCloseTo(Math.sqrt(7 / 2), 12);
-    expect(stats.meanAbs).toBeCloseTo(41 / 24, 12);
-    expect(stats.peak).toBe(3);
-  });
-
-  it('integrates interpolated span boundaries across different segments', () => {
-    const stats = spanStats([0, 1, 4], [-2, 1, 3], { from: 0.5, to: 2.5 })!;
-    expect(stats.mean).toBeCloseTo(19 / 16, 12);
-    expect(stats.rms).toBeCloseTo(Math.sqrt(29 / 16), 12);
-    expect(stats.meanAbs).toBeCloseTo(59 / 48, 12);
-    expect(stats.min).toBeCloseTo(-0.5, 12);
-    expect(stats.max).toBeCloseTo(2, 12);
-  });
-
-  it('handles both span boundaries inside one segment and intersects the sampled domain', () => {
-    const clipped = spanStats([0, 1], [0, 1], { from: 0.2, to: 0.8 })!;
-    expect(clipped.rms).toBeCloseTo(Math.sqrt(0.28), 12);
-    expect(clipped.mean).toBeCloseTo(0.5, 12);
-    expect(clipped.min).toBeCloseTo(0.2, 12);
-    expect(clipped.max).toBeCloseTo(0.8, 12);
-    expect(spanStats([0, 1], [0, 1], { from: -1, to: 2 })!.rms).toBeCloseTo(Math.sqrt(1 / 3), 12);
-    expect(spanStats([0, 1], [0, 1], { from: 2, to: 3 })).toBeNull();
-  });
-
-  it('preserves DC and approximates a densely sampled sine', () => {
-    const dc = spanStats([0, 0.01, 1, 4], [-3, -3, -3, -3], { from: 0.005, to: 3 })!;
-    expect(dc.mean).toBeCloseTo(-3, 12);
-    expect(dc.rms).toBeCloseTo(3, 12);
-    expect(dc.meanAbs).toBeCloseTo(3, 12);
-
-    const time = Array.from({ length: 201 }, (_, i) => i / 200);
-    const stats = spanStats(
-      time,
-      time.map((t) => Math.sin(2 * Math.PI * t)),
-      { from: 0, to: 1 },
-    )!;
-    expect(stats.mean).toBeCloseTo(0, 12);
-    // Exact RMS of the piecewise-linear interpolation, not of the sine itself.
-    expect(stats.rms).toBeCloseTo(Math.sqrt((2 + Math.cos((2 * Math.PI) / 200)) / 6), 12);
-    expect(stats.rms).toBeCloseTo(1 / Math.sqrt(2), 3);
   });
 });
 

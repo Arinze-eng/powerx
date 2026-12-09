@@ -110,9 +110,10 @@ export interface SpanStats {
  * those moments many times over, so the ammeter of an RC driven by a square
  * wave read 393 µA for a true 157 µA (#100) and an RC-coupled LED glowed at
  * 20 % for a 1 % mean current (#106). Each point is weighted by the time it
- * stands for instead: integrate x, x² and |x| exactly along the straight
- * line between each pair of samples, including zero crossings. The span's
- * ends are interpolated between the samples around them.
+ * stands for instead: the trapezoid rule on x and on x² (which is exact for
+ * a sine sampled at T/20 over whole periods), and |x| integrated exactly
+ * along the straight line between two samples, zero crossing included. The
+ * span's ends are interpolated between the samples around them.
  */
 export function spanStats(
   time: readonly number[],
@@ -171,8 +172,7 @@ export function spanStats(
     if (!(dt > 0)) continue;
     total += dt;
     sum += ((xa + xb) / 2) * dt;
-    // The square of a linear segment is quadratic, not linear.
-    sumSq += ((xa * xa + xa * xb + xb * xb) / 3) * dt;
+    sumSq += ((xa * xa + xb * xb) / 2) * dt;
     const ma = Math.abs(xa);
     const mb = Math.abs(xb);
     sumAbs += xa * xb >= 0 ? ((ma + mb) / 2) * dt : ((xa * xa + xb * xb) / (2 * (ma + mb))) * dt;
