@@ -59,3 +59,15 @@ The following five SVGs are original lightweight artwork created for PowerX. The
 - `ic-tp4056.svg`, `ic-mp1584.svg`, `ic-xl6009.svg`: original KiCad-aligned educational artwork created for PowerX.
 
 The five requested IC artworks are original simple SVG fallback artwork created for PowerX and are not copied from KiCad. Pin naming follows KiCad symbol conventions.
+
+
+## Power-component batch (original artwork)
+
+The following artwork was drawn for PowerX and is not copied from KiCad or Fritzing. Pin names follow the corresponding KiCad device conventions or, for the MPPT module abstraction, the labeled PV/battery ports:
+
+- igbt-ikp15n60t.svg and igbt-ikw40n120h3.svg
+- scr-bt151-800r.svg and triac-bta16-600b.svg
+- mppt-solar-charger.svg
+- ptc-ruef090.svg and mov-v10e275p.svg
+- diode-ultrafast-stth8r06.svg, diode-sic-idh10g65c5.svg, and diode-dual-schottky-mbr20100ct.svg
+- bridge-rectifier-12a.svg

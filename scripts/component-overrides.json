@@ -3846,9 +3846,260 @@
         "analog",
         "power"
       ]
+    },
+    {
+      "id": "igbt-ikp15n60t",
+      "tagName": "velxio-igbt-ikp15n60t",
+      "name": "IKP15N60T 600 V IGBT",
+      "category": "analog",
+      "description": "3-pin N-channel IGBT (C, G, E), commonly used in high-voltage switching. The educational switch model includes a simple antiparallel diode; it is not a datasheet transient, thermal, or safe-operating-area model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "igbt",
+        "transistor",
+        "high",
+        "voltage",
+        "switch",
+        "inverter",
+        "600v",
+        "15a",
+        "infineon"
+      ]
+    },
+    {
+      "id": "igbt-ikw40n120h3",
+      "tagName": "velxio-igbt-ikw40n120h3",
+      "name": "IKW40N120H3 1200 V IGBT",
+      "category": "analog",
+      "description": "1200 V / 40 A-class IGBT (C, G, E). The simple educational switch model includes an antiparallel diode; it omits switching tail, thermal limits, and safe-operating-area behavior. Datasheet current is case-temperature dependent.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "igbt",
+        "transistor",
+        "high",
+        "voltage",
+        "switch",
+        "inverter",
+        "1200v",
+        "40a",
+        "infineon"
+      ]
+    },
+    {
+      "id": "scr-bt151-800r",
+      "tagName": "velxio-scr-bt151-800r",
+      "name": "BT151-800R SCR",
+      "category": "analog",
+      "description": "Silicon-controlled rectifier with anode (A), gate (G), and cathode (K); 800 V / 12 A RMS class. SPICE uses a gate-controlled switch approximation and does not model latching, holding current, commutation, or surge ratings.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "scr",
+        "thyristor",
+        "silicon",
+        "controlled",
+        "rectifier",
+        "high",
+        "voltage",
+        "switch",
+        "800v",
+        "12a",
+        "bt151"
+      ]
+    },
+    {
+      "id": "triac-bta16-600b",
+      "tagName": "velxio-triac-bta16-600b",
+      "name": "BTA16-600B TRIAC",
+      "category": "analog",
+      "description": "Bidirectional AC thyristor with A1, A2, and gate (G); 600 V / 16 A RMS class. SPICE uses a gate-controlled bidirectional switch approximation and does not model latching, quadrant sensitivity, commutation, or thermal behavior.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "triac",
+        "thyristor",
+        "ac",
+        "switch",
+        "mains",
+        "600v",
+        "16a",
+        "bta16"
+      ]
+    },
+    {
+      "id": "mppt-solar-charger",
+      "tagName": "velxio-mppt-solar-charger",
+      "name": "MPPT Solar Charger Module",
+      "category": "analog",
+      "description": "Four-terminal PV-to-battery charge-controller module (PV+, PV-, BAT+, BAT-), inspired by MPPT charger architectures such as TI BQ24650. Educational model only: a bounded charge-current approximation, not the BQ24650 IC pinout or a perturb-and-observe control-loop model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "power",
+        "analog",
+        "solar",
+        "mppt",
+        "maximum",
+        "point",
+        "tracker",
+        "photovoltaic",
+        "pv",
+        "battery",
+        "charger",
+        "bq24650"
+      ]
+    },
+    {
+      "id": "ptc-ruef090",
+      "tagName": "velxio-ptc-ruef090",
+      "name": "RUEF090 Resettable PTC Fuse",
+      "category": "analog",
+      "description": "Resettable polymer PTC fuse, 0.90 A hold / 1.80 A trip at 20 \u00b0C, 30 V maximum. Simulation is a fixed small series resistance; temperature rise, trip time, and reset behavior are not modeled.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "power",
+        "analog",
+        "ptc",
+        "resettable",
+        "fuse",
+        "polyfuse",
+        "overcurrent",
+        "protection",
+        "ruef090",
+        "0.9a"
+      ]
+    },
+    {
+      "id": "mov-v10e275p",
+      "tagName": "velxio-mov-v10e275p",
+      "name": "V10E275P 275 VAC MOV",
+      "category": "analog",
+      "description": "10 mm metal-oxide varistor for 275 VAC nominal circuits. Datasheet clamp is about 710 V at 25 A; the SPICE model uses a symmetric static knee and does not model surge energy, aging, or thermal failure.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "power",
+        "analog",
+        "mov",
+        "varistor",
+        "metal",
+        "oxide",
+        "surge",
+        "overvoltage",
+        "protection",
+        "275vac",
+        "v10e275p"
+      ]
+    },
+    {
+      "id": "diode-ultrafast-stth8r06",
+      "tagName": "velxio-diode-ultrafast-stth8r06",
+      "name": "STTH8R06 Ultrafast Rectifier",
+      "category": "analog",
+      "description": "600 V / 8 A ultrafast recovery rectifier diode. The static SPICE diode is an educational approximation and does not reproduce reverse-recovery charge or thermal behavior.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "power",
+        "analog",
+        "ultrafast",
+        "fast",
+        "recovery",
+        "rectifier",
+        "diode",
+        "600v",
+        "8a",
+        "stth8r06"
+      ]
+    },
+    {
+      "id": "diode-sic-idh10g65c5",
+      "tagName": "velxio-diode-sic-idh10g65c5",
+      "name": "IDH10G65C5 650 V SiC Schottky",
+      "category": "analog",
+      "description": "650 V / 10 A silicon-carbide Schottky rectifier. The static model approximates forward conduction and breakdown; it omits temperature, capacitance, and switching-loss detail.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "power",
+        "analog",
+        "sic",
+        "silicon",
+        "carbide",
+        "schottky",
+        "rectifier",
+        "diode",
+        "650v",
+        "10a",
+        "idh10g65c5"
+      ]
+    },
+    {
+      "id": "diode-dual-schottky-mbr20100ct",
+      "tagName": "velxio-diode-dual-schottky-mbr20100ct",
+      "name": "MBR20100CT Dual Schottky",
+      "category": "analog",
+      "description": "Dual common-cathode Schottky rectifier: two 100 V / 10 A legs (A1, A2, K). Static educational diode models omit package thermal coupling and transient recovery.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "dual",
+        "schottky",
+        "common",
+        "cathode",
+        "rectifier",
+        "100v",
+        "10a",
+        "mbr20100ct"
+      ]
+    },
+    {
+      "id": "bridge-rectifier-12a",
+      "tagName": "velxio-bridge-rectifier-12a",
+      "name": "GBPC12 12 A Bridge Rectifier",
+      "category": "analog",
+      "description": "Four-terminal full-wave bridge rectifier (AC1, AC2, +, \u2212), 12 A class. Voltage grade varies across GBPC12 variants; this catalog entry is a generic 12 A family approximation, not a specific voltage suffix.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "power",
+        "analog",
+        "bridge",
+        "rectifier",
+        "full",
+        "wave",
+        "12a",
+        "gbpc12",
+        "ac",
+        "dc",
+        "converter"
+      ]
     }
-
-  ],
+],
   "led": {
     "properties": {
       "color": {

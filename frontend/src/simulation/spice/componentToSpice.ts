@@ -684,6 +684,146 @@ function chipBackedMapper(metadataId: string): Mapper | undefined {
 }
 
 const MAPPERS: Record<string, Mapper> = {
+  // High-voltage switches use generic voltage-controlled-switch models. No
+  // switching tail, latching, thermal, surge, or SOA behavior is implied.
+  'igbt-ikp15n60t': (comp, netLookup) => {
+    const c = netLookup('C');
+    const g = netLookup('G');
+    const e = netLookup('E');
+    if (!c || !g || !e) return null;
+    const model = `IGBT_SW_${comp.id}`;
+    const diode = `IGBT_D_${comp.id}`;
+    return {
+      cards: [
+        `S_${comp.id} ${c} ${e} ${g} ${e} ${model}`,
+        `D_${comp.id}_freewheel ${e} ${c} ${diode}`,
+      ],
+      modelsUsed: new Set([
+        `.model ${model} SW(Ron=0.2 Roff=1G Vt=4 Vh=0.5)`,
+        `.model ${diode} D(Is=10p N=1.5)`,
+      ]),
+    };
+  },
+  'igbt-ikw40n120h3': (comp, netLookup) => {
+    const c = netLookup('C');
+    const g = netLookup('G');
+    const e = netLookup('E');
+    if (!c || !g || !e) return null;
+    const model = `IGBT1200_SW_${comp.id}`;
+    const diode = `IGBT1200_D_${comp.id}`;
+    return {
+      cards: [
+        `S_${comp.id} ${c} ${e} ${g} ${e} ${model}`,
+        `D_${comp.id}_freewheel ${e} ${c} ${diode}`,
+      ],
+      modelsUsed: new Set([
+        `.model ${model} SW(Ron=0.1 Roff=1G Vt=4 Vh=0.5)`,
+        `.model ${diode} D(Is=10p N=1.5)`,
+      ]),
+    };
+  },
+  // The SCR model is an externally gate-controlled series diode, without the
+  // real device's latching/holding-current behavior.
+  'scr-bt151-800r': (comp, netLookup) => {
+    const a = netLookup('A');
+    const g = netLookup('G');
+    const k = netLookup('K');
+    if (!a || !g || !k) return null;
+    const mid = `${comp.id}_mid`;
+    const sw = `SCR_SW_${comp.id}`;
+    const d = `SCR_D_${comp.id}`;
+    return {
+      cards: [`S_${comp.id} ${a} ${mid} ${g} ${k} ${sw}`, `D_${comp.id} ${mid} ${k} ${d}`],
+      modelsUsed: new Set([
+        `.model ${sw} SW(Ron=0.05 Roff=1G Vt=0.8 Vh=0.1)`,
+        `.model ${d} D(Is=10p N=1.6)`,
+      ]),
+    };
+  },
+  // Symmetric gate-controlled switch approximation; no TRIAC commutation model.
+  'triac-bta16-600b': (comp, netLookup) => {
+    const a1 = netLookup('A1');
+    const a2 = netLookup('A2');
+    const g = netLookup('G');
+    if (!a1 || !a2 || !g) return null;
+    const model = `TRIAC_SW_${comp.id}`;
+    return {
+      cards: [`S_${comp.id} ${a2} ${a1} ${g} ${a1} ${model}`],
+      modelsUsed: new Set([`.model ${model} SW(Ron=0.08 Roff=1G Vt=0.8 Vh=0.1)`]),
+    };
+  },
+  // Bounded PV-to-battery charging approximation; not a dynamic MPPT algorithm.
+  'mppt-solar-charger': (comp, netLookup) => {
+    const pv = twoPin(comp, netLookup, 'PV+', 'PV-');
+    const bat = twoPin(comp, netLookup, 'BAT-', 'BAT+');
+    if (!pv || !bat) return null;
+    return {
+      cards: [
+        `B_${comp.id}_charge ${bat[0]} ${bat[1]} I = max(0, min(2, (V(${pv[0]},${pv[1]})-V(${bat[1]},${bat[0]})-0.5)*0.2))`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+  // Fixed series resistance; PTC trip/reset and thermal dynamics are omitted.
+  'ptc-ruef090': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '1', '2');
+    if (!pins) return null;
+    return { cards: [`R_${comp.id} ${pins[0]} ${pins[1]} 0.15`], modelsUsed: new Set() };
+  },
+  // Static symmetric varistor knee at the nominal varistor voltage; no surge
+  // energy, tolerance, ageing, or thermal failure is simulated.
+  'mov-v10e275p': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '1', '2');
+    if (!pins) return null;
+    return {
+      cards: [
+        `B_${comp.id} ${pins[0]} ${pins[1]} I = max(V(${pins[0]},${pins[1]})-430,0)/11.2 - max(-V(${pins[0]},${pins[1]})-430,0)/11.2`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+  'diode-ultrafast-stth8r06': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DSTTH8R06`],
+      modelsUsed: new Set(['.model DSTTH8R06 D(Is=10n N=1.7 Rs=0.03 Cjo=40p Bv=600 Ibv=10u)']),
+    };
+  },
+  'diode-sic-idh10g65c5': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, 'A', 'K');
+    if (!pins) return null;
+    return {
+      cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DSIC650`],
+      modelsUsed: new Set(['.model DSIC650 D(Is=50n N=1.2 Rs=0.08 Cjo=25p Bv=650 Ibv=10u)']),
+    };
+  },
+  'diode-dual-schottky-mbr20100ct': (comp, netLookup) => {
+    const a1 = netLookup('A1');
+    const a2 = netLookup('A2');
+    const k = netLookup('K');
+    if (!a1 || !a2 || !k) return null;
+    return {
+      cards: [`D_${comp.id}_1 ${a1} ${k} DMBR20100`, `D_${comp.id}_2 ${a2} ${k} DMBR20100`],
+      modelsUsed: new Set(['.model DMBR20100 D(Is=5u N=1.1 Rs=0.03 Cjo=100p Bv=100 Ibv=10u)']),
+    };
+  },
+  'bridge-rectifier-12a': (comp, netLookup) => {
+    const ac1 = netLookup('AC1');
+    const ac2 = netLookup('AC2');
+    const pos = netLookup('+');
+    const neg = netLookup('−');
+    if (!ac1 || !ac2 || !pos || !neg) return null;
+    return {
+      cards: [
+        `D_${comp.id}_p1 ${ac1} ${pos} DBRIDGE12`,
+        `D_${comp.id}_p2 ${ac2} ${pos} DBRIDGE12`,
+        `D_${comp.id}_n1 ${neg} ${ac1} DBRIDGE12`,
+        `D_${comp.id}_n2 ${neg} ${ac2} DBRIDGE12`,
+      ],
+      modelsUsed: new Set(['.model DBRIDGE12 D(Is=25n N=1.8 Rs=0.04 Cjo=60p Bv=1000 Ibv=10u)']),
+    };
+  },
   // Custom chip: its pins are its pads.
   'custom-chip': (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => pin),
 
@@ -1046,8 +1186,10 @@ const MAPPERS: Record<string, Mapper> = {
     }),
   // KiCad-style four-terminal full-wave bridge: two forward paths feed + and two return paths feed −.
   'bridge-rectifier-1a': (comp, netLookup) => {
-    const ac1 = netLookup('AC1'); const ac2 = netLookup('AC2');
-    const pos = netLookup('+'); const neg = netLookup('−');
+    const ac1 = netLookup('AC1');
+    const ac2 = netLookup('AC2');
+    const pos = netLookup('+');
+    const neg = netLookup('−');
     if (!ac1 || !ac2 || !pos || !neg) return null;
     return {
       cards: [
@@ -1074,19 +1216,25 @@ const MAPPERS: Record<string, Mapper> = {
     const voltage = Number.isFinite(raw) && raw > 0 ? raw : 5.1;
     return {
       cards: [`D_${comp.id} ${pins[0]} ${pins[1]} DZENERPOWER_${comp.id}`],
-      modelsUsed: new Set([`.model DZENERPOWER_${comp.id} D(Is=50f N=1.05 Rs=2 Bv=${spiceNumber(Math.max(0.5, voltage - 0.1))} Ibv=20m)`]),
+      modelsUsed: new Set([
+        `.model DZENERPOWER_${comp.id} D(Is=50f N=1.05 Rs=2 Bv=${spiceNumber(Math.max(0.5, voltage - 0.1))} Ibv=20m)`,
+      ]),
     };
   },
   'mosfet-p-power': (comp, netLookup) =>
     mosfetEmission(comp, netLookup, {
       name: 'MPPOWER',
-      model: '.model MPPOWER VDMOS(pchan Rg=3 Vto=-2.5 Rd=60m Rs=30m Rb=20m Kp=5 lambda=.01 mtriode=.5 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n BV=60 Vds=-60 Ron=90m Qg=32n)',
+      model:
+        '.model MPPOWER VDMOS(pchan Rg=3 Vto=-2.5 Rd=60m Rs=30m Rb=20m Kp=5 lambda=.01 mtriode=.5 Cgdmax=1.2n Cgdmin=.15n Cgs=2.2n Cjo=1n BV=60 Vds=-60 Ron=90m Qg=32n)',
     }),
   'current-shunt-10m': (comp, netLookup) => {
     const pins = twoPin(comp, netLookup, '1', '2');
     if (!pins) return null;
     const resistance = parseValueWithUnits(comp.properties.resistance, 10e-3);
-    return { cards: [`R_${comp.id} ${pins[0]} ${pins[1]} ${Math.max(resistance, 1e-6)}`], modelsUsed: new Set() };
+    return {
+      cards: [`R_${comp.id} ${pins[0]} ${pins[1]} ${Math.max(resistance, 1e-6)}`],
+      modelsUsed: new Set(),
+    };
   },
   'current-sensor-acs712': (comp, netLookup) => {
     const ip = twoPin(comp, netLookup, 'IP+', 'IP-');
@@ -1121,9 +1269,24 @@ const MAPPERS: Record<string, Mapper> = {
     const out2 = netLookup('OUT2');
     const out3 = netLookup('OUT3');
     const out4 = netLookup('OUT4');
-    if (!power || !gnd || !logic || !en12 || !en34 || !in1 || !in2 || !in3 || !in4 || !out1 || !out2 || !out3 || !out4)
+    if (
+      !power ||
+      !gnd ||
+      !logic ||
+      !en12 ||
+      !en34 ||
+      !in1 ||
+      !in2 ||
+      !in3 ||
+      !in4 ||
+      !out1 ||
+      !out2 ||
+      !out3 ||
+      !out4
+    )
       return null;
-    const high = (enable: string, input: string) => `V(${power})*${logicStep(enable, 2.5)}*${logicStep(input, 2.5)}`;
+    const high = (enable: string, input: string) =>
+      `V(${power})*${logicStep(enable, 2.5)}*${logicStep(input, 2.5)}`;
     return {
       cards: [
         `B_${comp.id}_out1 ${out1} ${gnd} V = ${high(en12, in1)}`,
@@ -1433,50 +1596,138 @@ const MAPPERS: Record<string, Mapper> = {
   // they capture rail topology and dropout/efficiency for education, not switch-level
   // control-loop stability, thermal limits, or datasheet compliance.
   'ic-tp4056': (comp, netLookup) => {
-    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const bat = netLookup('BAT');
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const bat = netLookup('BAT');
     if (!vin || !gnd || !bat) return null;
     const setpoint = converterSetpoint(comp, 4.2);
-    return { cards: regulatorCards(comp.id, vin, gnd, bat, `max(0, min(${setpoint}, V(${vin})-V(${gnd})-0.2))`), modelsUsed: new Set(), supplies: [bat] };
+    return {
+      cards: regulatorCards(
+        comp.id,
+        vin,
+        gnd,
+        bat,
+        `max(0, min(${setpoint}, V(${vin})-V(${gnd})-0.2))`,
+      ),
+      modelsUsed: new Set(),
+      supplies: [bat],
+    };
   },
   'ic-mp1584': (comp, netLookup) => {
-    const vin = netLookup('VIN+'); const inRef = netLookup('VIN-');
-    const vout = netLookup('VOUT+'); const outRef = netLookup('VOUT-');
+    const vin = netLookup('VIN+');
+    const inRef = netLookup('VIN-');
+    const vout = netLookup('VOUT+');
+    const outRef = netLookup('VOUT-');
     if (!vin || !inRef || !vout || !outRef) return null;
     const setpoint = converterSetpoint(comp, 5);
-    return { cards: switchingConverterCards(comp.id, vin, inRef, vout, outRef, 0.92, `max(0, min(${setpoint}, V(${vin},${inRef})-0.4))`), modelsUsed: new Set(), supplies: [vout] };
+    return {
+      cards: switchingConverterCards(
+        comp.id,
+        vin,
+        inRef,
+        vout,
+        outRef,
+        0.92,
+        `max(0, min(${setpoint}, V(${vin},${inRef})-0.4))`,
+      ),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
   },
   'ic-xl6009': (comp, netLookup) => {
-    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
     if (!vin || !gnd || !vout) return null;
     const setpoint = converterSetpoint(comp, 12);
-    return { cards: switchingConverterCards(comp.id, vin, gnd, vout, gnd, 0.85, `u(V(${vin})-V(${gnd})-3)*max(${setpoint}, V(${vin})-V(${gnd})+0.8)`), modelsUsed: new Set(), supplies: [vout] };
+    return {
+      cards: switchingConverterCards(
+        comp.id,
+        vin,
+        gnd,
+        vout,
+        gnd,
+        0.85,
+        `u(V(${vin})-V(${gnd})-3)*max(${setpoint}, V(${vin})-V(${gnd})+0.8)`,
+      ),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
   },
-
 
   'ic-ir2110': (comp, netLookup) => {
-    const vcc = netLookup('VCC'); const com = netLookup('COM'); const hin = netLookup('HIN'); const lin = netLookup('LIN'); const sd = netLookup('SD'); const ho = netLookup('HO'); const lo = netLookup('LO');
+    const vcc = netLookup('VCC');
+    const com = netLookup('COM');
+    const hin = netLookup('HIN');
+    const lin = netLookup('LIN');
+    const sd = netLookup('SD');
+    const ho = netLookup('HO');
+    const lo = netLookup('LO');
     if (!vcc || !com || !hin || !lin || !sd || !ho || !lo) return null;
-    return { cards: [`B_${comp.id}_ho ${ho} ${com} V = V(${vcc},${com})*${logicStep(hin, 2.5)}*${logicStep(sd, 2.5)}`, `B_${comp.id}_lo ${lo} ${com} V = V(${vcc},${com})*${logicStep(lin, 2.5)}*${logicStep(sd, 2.5)}`, `R_${comp.id}_vcc ${vcc} ${com} 100k`], modelsUsed: new Set(), drives: [ho, lo] };
+    return {
+      cards: [
+        `B_${comp.id}_ho ${ho} ${com} V = V(${vcc},${com})*${logicStep(hin, 2.5)}*${logicStep(sd, 2.5)}`,
+        `B_${comp.id}_lo ${lo} ${com} V = V(${vcc},${com})*${logicStep(lin, 2.5)}*${logicStep(sd, 2.5)}`,
+        `R_${comp.id}_vcc ${vcc} ${com} 100k`,
+      ],
+      modelsUsed: new Set(),
+      drives: [ho, lo],
+    };
   },
   'ic-l7812': (comp, netLookup) => {
-    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
     if (!vin || !gnd || !vout) return null;
-    return { cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-2, 12))`), modelsUsed: new Set(), supplies: [vout] };
+    return {
+      cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-2, 12))`),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
   },
   'ic-ams1117': (comp, netLookup) => {
-    const vin = netLookup('VIN'); const gnd = netLookup('GND'); const vout = netLookup('VOUT');
+    const vin = netLookup('VIN');
+    const gnd = netLookup('GND');
+    const vout = netLookup('VOUT');
     if (!vin || !gnd || !vout) return null;
-    return { cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-1.2, 3.3))`), modelsUsed: new Set(), supplies: [vout] };
+    return {
+      cards: regulatorCards(comp.id, vin, gnd, vout, `max(0, min(V(${vin})-V(${gnd})-1.2, 3.3))`),
+      modelsUsed: new Set(),
+      supplies: [vout],
+    };
   },
   'ic-sg3525': (comp, netLookup) => {
-    const vcc = netLookup('VCC'); const gnd = netLookup('GND'); const a = netLookup('OUT_A'); const b = netLookup('OUT_B');
+    const vcc = netLookup('VCC');
+    const gnd = netLookup('GND');
+    const a = netLookup('OUT_A');
+    const b = netLookup('OUT_B');
     if (!vcc || !gnd || !a || !b) return null;
-    return { cards: [`B_${comp.id}_a ${a} ${gnd} V = V(${vcc},${gnd})*0.5`, `B_${comp.id}_b ${b} ${gnd} V = V(${vcc},${gnd})*0.5`, `R_${comp.id}_vcc ${vcc} ${gnd} 100k`], modelsUsed: new Set(), drives: [a, b] };
+    return {
+      cards: [
+        `B_${comp.id}_a ${a} ${gnd} V = V(${vcc},${gnd})*0.5`,
+        `B_${comp.id}_b ${b} ${gnd} V = V(${vcc},${gnd})*0.5`,
+        `R_${comp.id}_vcc ${vcc} ${gnd} 100k`,
+      ],
+      modelsUsed: new Set(),
+      drives: [a, b],
+    };
   },
   'ic-acs714': (comp, netLookup) => {
-    const ip = twoPin(comp, netLookup, 'IP+', 'IP-'); const vcc = netLookup('VCC'); const gnd = netLookup('GND'); const out = netLookup('VOUT');
+    const ip = twoPin(comp, netLookup, 'IP+', 'IP-');
+    const vcc = netLookup('VCC');
+    const gnd = netLookup('GND');
+    const out = netLookup('VOUT');
     if (!ip || !vcc || !gnd || !out) return null;
-    return { cards: [`V_${comp.id}_path ${ip[0]} ${ip[1]} DC 0`, `B_${comp.id}_out ${out} ${gnd} V = 2.5 + 0.185*i(V_${comp.id}_path)`, `R_${comp.id}_out ${out} ${gnd} 10Meg`, `R_${comp.id}_supply ${vcc} ${gnd} 100k`], modelsUsed: new Set(), drives: [out] };
+    return {
+      cards: [
+        `V_${comp.id}_path ${ip[0]} ${ip[1]} DC 0`,
+        `B_${comp.id}_out ${out} ${gnd} V = 2.5 + 0.185*i(V_${comp.id}_path)`,
+        `R_${comp.id}_out ${out} ${gnd} 10Meg`,
+        `R_${comp.id}_supply ${vcc} ${gnd} 100k`,
+      ],
+      modelsUsed: new Set(),
+      drives: [out],
+    };
   },
 
   // ── Battery / DC cell sources ────────────────────────────────────────────

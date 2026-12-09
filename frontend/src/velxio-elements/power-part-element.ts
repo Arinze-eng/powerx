@@ -173,6 +173,17 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'ic-ams1117': 'AMS1117 3.3V LDO IC',
   'ic-sg3525': 'SG3525 PWM controller IC',
   'ic-acs714': 'ACS714 current sensor IC',
+  'igbt-ikp15n60t': '600V IGBT',
+  'igbt-ikw40n120h3': '1200V IGBT',
+  'scr-bt151-800r': 'BT151 SCR',
+  'triac-bta16-600b': 'BTA16 TRIAC',
+  'mppt-solar-charger': 'MPPT solar charger',
+  'ptc-ruef090': 'PTC fuse',
+  'mov-v10e275p': '275VAC MOV',
+  'diode-ultrafast-stth8r06': 'Ultrafast diode',
+  'diode-sic-idh10g65c5': 'SiC Schottky',
+  'diode-dual-schottky-mbr20100ct': 'Dual Schottky',
+  'bridge-rectifier-12a': '12A bridge',
 };
 
 /** The tag each power part is registered under. */
@@ -208,6 +219,17 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'ic-ams1117': 'velxio-ic-ams1117',
   'ic-sg3525': 'velxio-ic-sg3525',
   'ic-acs714': 'velxio-ic-acs714',
+  'igbt-ikp15n60t': 'velxio-igbt-ikp15n60t',
+  'igbt-ikw40n120h3': 'velxio-igbt-ikw40n120h3',
+  'scr-bt151-800r': 'velxio-scr-bt151-800r',
+  'triac-bta16-600b': 'velxio-triac-bta16-600b',
+  'mppt-solar-charger': 'velxio-mppt-solar-charger',
+  'ptc-ruef090': 'velxio-ptc-ruef090',
+  'mov-v10e275p': 'velxio-mov-v10e275p',
+  'diode-ultrafast-stth8r06': 'velxio-diode-ultrafast-stth8r06',
+  'diode-sic-idh10g65c5': 'velxio-diode-sic-idh10g65c5',
+  'diode-dual-schottky-mbr20100ct': 'velxio-diode-dual-schottky-mbr20100ct',
+  'bridge-rectifier-12a': 'velxio-bridge-rectifier-12a',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.

@@ -129,8 +129,19 @@ describe('power parts: layout', () => {
       'dc-link-capacitor': ['-', '+'],
       'current-sensor-acs712': ['IP+', 'IP-', 'VCC', 'VOUT', 'GND'],
       'h-bridge-power': [
-        'GND', 'VLOGIC', 'OUT2', 'IN2', 'VPOWER', 'EN34', 'IN3',
-        'OUT3', 'EN12', 'IN1', 'OUT1', 'IN4', 'OUT4',
+        'GND',
+        'VLOGIC',
+        'OUT2',
+        'IN2',
+        'VPOWER',
+        'EN34',
+        'IN3',
+        'OUT3',
+        'EN12',
+        'IN1',
+        'OUT1',
+        'IN4',
+        'OUT4',
       ],
       'bridge-rectifier-1a': ['AC1', 'AC2', '+', '−'],
       'diode-schottky-power': ['A', 'K'],
@@ -143,8 +154,36 @@ describe('power parts: layout', () => {
       'ic-ir2110': ['HIN', 'LIN', 'SD', 'VCC', 'COM', 'VB', 'VS', 'HO', 'LO'],
       'ic-l7812': ['VIN', 'GND', 'VOUT'],
       'ic-ams1117': ['VIN', 'GND', 'VOUT'],
-      'ic-sg3525': ['INV', 'NINV', 'SYNC', 'OSC_OUT', 'CT', 'RT', 'DISCH', 'SOFT_START', 'COMP', 'SHUTDOWN', 'OUT_A', 'GND', 'VC', 'OUT_B', 'VCC', 'VREF'],
+      'ic-sg3525': [
+        'INV',
+        'NINV',
+        'SYNC',
+        'OSC_OUT',
+        'CT',
+        'RT',
+        'DISCH',
+        'SOFT_START',
+        'COMP',
+        'SHUTDOWN',
+        'OUT_A',
+        'GND',
+        'VC',
+        'OUT_B',
+        'VCC',
+        'VREF',
+      ],
       'ic-acs714': ['IP+', 'IP-', 'VCC', 'VOUT', 'GND'],
+      'igbt-ikp15n60t': ['C', 'G', 'E'],
+      'igbt-ikw40n120h3': ['C', 'G', 'E'],
+      'scr-bt151-800r': ['A', 'G', 'K'],
+      'triac-bta16-600b': ['A2', 'G', 'A1'],
+      'mppt-solar-charger': ['PV+', 'PV-', 'BAT+', 'BAT-'],
+      'ptc-ruef090': ['1', '2'],
+      'mov-v10e275p': ['1', '2'],
+      'diode-ultrafast-stth8r06': ['A', 'K'],
+      'diode-sic-idh10g65c5': ['A', 'K'],
+      'diode-dual-schottky-mbr20100ct': ['A1', 'A2', 'K'],
+      'bridge-rectifier-12a': ['AC1', 'AC2', '+', '−'],
     };
     for (const [id, names] of Object.entries(expected)) {
       const tag = POWER_PART_TAGS[id];
@@ -156,13 +195,30 @@ describe('power parts: layout', () => {
 });
 
 describe('power parts: SPICE', () => {
-
   it('adds the requested driver, regulator, PWM controller, and current-sensor IC models', () => {
     expect(emit('ic-l7812', { VIN: 'vin', GND: '0', VOUT: 'out' })?.supplies).toEqual(['out']);
-    expect(emit('ic-ams1117', { VIN: 'vin', GND: '0', VOUT: 'out' })?.cards[0]).toContain('-1.2, 3.3');
-    expect(emit('ic-ir2110', { VCC: 'vcc', COM: '0', HIN: 'hin', LIN: 'lin', SD: 'sd', HO: 'ho', LO: 'lo' })?.drives).toEqual(['ho', 'lo']);
-    expect(emit('ic-sg3525', { VCC: 'vcc', GND: '0', OUT_A: 'a', OUT_B: 'b' })?.drives).toEqual(['a', 'b']);
-    expect(emit('ic-acs714', { 'IP+': 'ip+', 'IP-': 'ip-', VCC: 'vcc', VOUT: 'sense', GND: '0' })?.drives).toEqual(['sense']);
+    expect(emit('ic-ams1117', { VIN: 'vin', GND: '0', VOUT: 'out' })?.cards[0]).toContain(
+      '-1.2, 3.3',
+    );
+    expect(
+      emit('ic-ir2110', {
+        VCC: 'vcc',
+        COM: '0',
+        HIN: 'hin',
+        LIN: 'lin',
+        SD: 'sd',
+        HO: 'ho',
+        LO: 'lo',
+      })?.drives,
+    ).toEqual(['ho', 'lo']);
+    expect(emit('ic-sg3525', { VCC: 'vcc', GND: '0', OUT_A: 'a', OUT_B: 'b' })?.drives).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(
+      emit('ic-acs714', { 'IP+': 'ip+', 'IP-': 'ip-', VCC: 'vcc', VOUT: 'sense', GND: '0' })
+        ?.drives,
+    ).toEqual(['sense']);
   });
 
   it('battery pack is 6 V behind 0.6 ohm, supplying its + net', () => {
@@ -187,13 +243,24 @@ describe('power parts: SPICE', () => {
   });
 
   it('DC-link capacitor emits capacitance with ESR', () => {
-    const e = emit('dc-link-capacitor', { '+': 'dc+', '-': 'dc-' }, { capacitance: '4700u', esr: '20m' });
-    expect(e?.cards).toEqual(['R_p1_esr dc+ p1_cap_internal 0.02', 'C_p1 p1_cap_internal dc- 0.0047']);
+    const e = emit(
+      'dc-link-capacitor',
+      { '+': 'dc+', '-': 'dc-' },
+      { capacitance: '4700u', esr: '20m' },
+    );
+    expect(e?.cards).toEqual([
+      'R_p1_esr dc+ p1_cap_internal 0.02',
+      'C_p1 p1_cap_internal dc- 0.0047',
+    ]);
   });
 
   it('ACS712 emits an isolated current path and scaled feedback output', () => {
     const e = emit('current-sensor-acs712', {
-      'IP+': 'ip+', 'IP-': 'ip-', VCC: '5v', VOUT: 'sense', GND: '0',
+      'IP+': 'ip+',
+      'IP-': 'ip-',
+      VCC: '5v',
+      VOUT: 'sense',
+      GND: '0',
     });
     expect(e?.cards[0]).toBe('V_p1_path ip+ ip- DC 0');
     expect(e?.cards[1]).toContain('2.5 + 0.185*i(V_p1_path)');
@@ -202,9 +269,19 @@ describe('power parts: SPICE', () => {
 
   it('power H-bridge exposes bounded behavioural outputs and drives all four channels', () => {
     const pins = Object.fromEntries([
-      ['VPOWER', 'bus'], ['GND', '0'], ['VLOGIC', '5v'], ['EN12', 'en12'], ['EN34', 'en34'],
-      ['IN1', 'i1'], ['IN2', 'i2'], ['IN3', 'i3'], ['IN4', 'i4'],
-      ['OUT1', 'o1'], ['OUT2', 'o2'], ['OUT3', 'o3'], ['OUT4', 'o4'],
+      ['VPOWER', 'bus'],
+      ['GND', '0'],
+      ['VLOGIC', '5v'],
+      ['EN12', 'en12'],
+      ['EN34', 'en34'],
+      ['IN1', 'i1'],
+      ['IN2', 'i2'],
+      ['IN3', 'i3'],
+      ['IN4', 'i4'],
+      ['OUT1', 'o1'],
+      ['OUT2', 'o2'],
+      ['OUT3', 'o3'],
+      ['OUT4', 'o4'],
     ]);
     const e = emit('h-bridge-power', pins);
     expect(e?.cards).toHaveLength(5);
@@ -319,12 +396,46 @@ describe('power parts: SPICE', () => {
     const charger = emit('ic-tp4056', { VIN: 'vin', GND: '0', BAT: 'bat', PROG: null, ST: null });
     expect(charger?.cards[0]).toContain('min(4.2, V(vin)-V(0)-0.2)');
     expect(charger?.supplies).toEqual(['bat']);
-    const buck = emit('ic-mp1584', { 'VIN+': 'vin', 'VIN-': '0', 'VOUT+': 'out', 'VOUT-': '0' }, { vout: 3.3 });
+    const buck = emit(
+      'ic-mp1584',
+      { 'VIN+': 'vin', 'VIN-': '0', 'VOUT+': 'out', 'VOUT-': '0' },
+      { vout: 3.3 },
+    );
     expect(buck?.cards[0]).toContain('min(3.3, V(vin,0)-0.4)');
     expect(buck?.supplies).toEqual(['out']);
     const boost = emit('ic-xl6009', { VIN: 'vin', GND: '0', VOUT: 'out' }, { vout: 12 });
     expect(boost?.cards[0]).toContain('max(12, V(vin)-V(0)+0.8)');
     expect(boost?.supplies).toEqual(['out']);
+  });
+
+  it('maps new switches, solar charging, protection, and rectifier parts', () => {
+    const igbt = emit('igbt-ikp15n60t', { C: 'c', G: 'g', E: 'e' });
+    expect(igbt?.cards[0]).toBe('S_p1 c e g e IGBT_SW_p1');
+    expect(igbt?.cards[1]).toBe('D_p1_freewheel e c IGBT_D_p1');
+    expect(emit('igbt-ikw40n120h3', { C: 'c', G: 'g', E: 'e' })?.modelsUsed.size).toBe(2);
+    const scr = emit('scr-bt151-800r', { A: 'a', G: 'g', K: 'k' });
+    expect(scr?.cards).toHaveLength(2);
+    const triac = emit('triac-bta16-600b', { A1: 'a1', A2: 'a2', G: 'g' });
+    expect(triac?.cards[0]).toContain('a2 a1 g a1');
+    const mppt = emit('mppt-solar-charger', {
+      'PV+': 'pv+',
+      'PV-': 'pv-',
+      'BAT+': 'bat+',
+      'BAT-': 'bat-',
+    });
+    expect(mppt?.cards[0]).toContain('max(0, min(2,');
+    expect(emit('ptc-ruef090', { '1': 'a', '2': 'b' })?.cards[0]).toContain('0.15');
+    expect(emit('mov-v10e275p', { '1': 'a', '2': 'b' })?.cards[0]).toContain('430');
+    expect(emit('diode-ultrafast-stth8r06', { A: 'a', K: 'k' })?.modelsUsed.size).toBe(1);
+    expect([...emit('diode-sic-idh10g65c5', { A: 'a', K: 'k' })!.modelsUsed].join()).toContain(
+      'Bv=650',
+    );
+    expect(
+      emit('diode-dual-schottky-mbr20100ct', { A1: 'a1', A2: 'a2', K: 'k' })?.cards,
+    ).toHaveLength(2);
+    expect(
+      emit('bridge-rectifier-12a', { AC1: 'a1', AC2: 'a2', '+': 'p', '−': 'n' })?.cards,
+    ).toHaveLength(4);
   });
 
   it('maps the rectifier, TVS, and power MOSFET with their expected models', () => {
@@ -344,11 +455,17 @@ describe('power parts: SPICE', () => {
 
 describe('power parts: assistant contracts', () => {
   it('exposes required electrical pins to wiring audit inference', () => {
-    expect(inferPinContract('bridge-rectifier-1a', ['AC1', 'AC2', '+', '−']).requiredPins)
-      .toEqual(['AC1', 'AC2', '+', '−']);
-    expect(inferPinContract('mosfet-p-power', ['D', 'G', 'S']).requiredPins)
-      .toEqual(['D', 'G', 'S']);
-    expect(inferPinContract('current-shunt-10m', ['1', '2']).requiredPins)
-      .toEqual(['1', '2']);
+    expect(inferPinContract('bridge-rectifier-1a', ['AC1', 'AC2', '+', '−']).requiredPins).toEqual([
+      'AC1',
+      'AC2',
+      '+',
+      '−',
+    ]);
+    expect(inferPinContract('mosfet-p-power', ['D', 'G', 'S']).requiredPins).toEqual([
+      'D',
+      'G',
+      'S',
+    ]);
+    expect(inferPinContract('current-shunt-10m', ['1', '2']).requiredPins).toEqual(['1', '2']);
   });
 });

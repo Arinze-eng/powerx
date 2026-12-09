@@ -140,6 +140,17 @@ const KEYWORDS: Record<string, string> = {
   'zener-power-5v1': 'zener diode power clamp overvoltage reference 5.1v protection',
   'mosfet-p-power': 'p channel mosfet pmos power high side switch transistor',
   'current-shunt-10m': 'current shunt sense resistor low ohm power rail measurement',
+  'igbt-ikp15n60t': 'igbt insulated gate bipolar transistor 600v inverter high voltage switch',
+  'igbt-ikw40n120h3': 'igbt insulated gate bipolar transistor 1200v inverter high voltage switch',
+  'scr-bt151-800r': 'scr thyristor controlled rectifier gate anode cathode high voltage switch',
+  'triac-bta16-600b': 'triac bidirectional thyristor ac mains switch dimmer',
+  'mppt-solar-charger': 'solar photovoltaic pv mppt maximum power point tracker battery charger',
+  'ptc-ruef090': 'ptc resettable fuse polyfuse overcurrent protection',
+  'mov-v10e275p': 'mov varistor surge suppressor overvoltage protection',
+  'diode-ultrafast-stth8r06': 'ultrafast recovery rectifier diode fast switching',
+  'diode-sic-idh10g65c5': 'silicon carbide sic schottky rectifier diode',
+  'diode-dual-schottky-mbr20100ct': 'dual common cathode schottky rectifier diode',
+  'bridge-rectifier-12a': '12 amp full wave bridge rectifier ac dc converter',
 
   // ── Logic ───────────────────────────────────────────────────────────────
   'ic-74hc00': 'logic ic chip nand gate 7400',
