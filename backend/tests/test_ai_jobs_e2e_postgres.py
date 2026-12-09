@@ -81,6 +81,10 @@ def test_real_postgres_worker_api(monkeypatch):
    async with httpx.AsyncClient(transport=transport,base_url='http://test') as c:
     r=await c.post('/jobs',json=body); assert r.status_code==200,r.text
     job_id=r.json()['job_id']; assert r.json()['status']=='queued'
+    recovered=await c.get('/jobs/by-request/'+body['request_id'])
+    assert recovered.status_code==200 and recovered.json()['job_id']==job_id
+    current['id']=other; assert (await c.get('/jobs/by-request/'+body['request_id'])).status_code==404
+    current['id']=owner
     retry=await c.post('/jobs',json=body); assert retry.status_code==200 and retry.json()['job_id']==job_id
     changed=copy.deepcopy(body); changed['messages'][0]['content']='different'
     assert (await c.post('/jobs',json=changed)).status_code==409
@@ -94,6 +98,9 @@ def test_real_postgres_worker_api(monkeypatch):
     assert any(x.get('tool_call_id')=='file' for x in running['messages'])
     progress=(await c.get('/jobs/'+job_id+'?progress_only=true')).json()
     assert progress['workspace'] is None and progress['messages']==[]
+    checkpoint=(await c.get('/jobs/'+job_id)).json()
+    assert checkpoint['workspace']['code']=='void setup() {}'
+    assert checkpoint['status']=='running'
     assert progress['events'][-1]=={'type':'tool_started','name':'compile'}
     await jobs.execution_settings.set_execution_location('browser')
     latest=(await c.get('/jobs/latest?progress_only=true')).json()['job']
@@ -113,7 +120,9 @@ def test_real_postgres_worker_api(monkeypatch):
     done=await status(job_id,'completed'); assert done['workspace']['code']=='void setup() {}'
     assert done['messages'][-1]['content']=='Done'
     done_poll=(await c.get('/jobs/'+job_id+'?progress_only=true')).json()
-    assert done_poll==done
+    assert {k:v for k,v in done_poll.items() if k != 'workspace_revision'}==done
+    assert len(progress['workspace_revision'])==32
+    assert done_poll['workspace_revision']==progress['workspace_revision']
     assert len(builds)==1 and builds[0][1]==owner
     assert builds[0][0].files[0].content=='void setup() {}'
     assert any(m.get('tool_call_id')=='compile' and '444 bytes' in m['content'] for m in done['messages'])

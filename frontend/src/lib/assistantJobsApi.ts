@@ -6,6 +6,7 @@ import type { SimulationSnapshot } from './simulationHistoryApi';
 
 export interface AssistantJobView {
   job_id: string;
+  workspace_revision?: string;
   status: string;
   workspace: SimulationSnapshot | null;
   messages: ChatMessage[];
@@ -88,6 +89,16 @@ export const assistantJobsApi = {
   get: async (id: string) => {
     const result = await request<AssistantJobView>(`/${encodeURIComponent(id)}?progress_only=true`);
     if (!validJob(result) || result.job_id !== id) throw new Error('Invalid job status response.');
+    return result;
+  },
+  byRequest: async (requestId: string) => {
+    const result = await request<AssistantJobView>(`/by-request/${encodeURIComponent(requestId)}`);
+    if (!validJob(result)) throw new Error('Invalid recovered job response.');
+    return result;
+  },
+  checkpoint: async (id: string) => {
+    const result = await request<AssistantJobView>(`/${encodeURIComponent(id)}`);
+    if (!validJob(result) || result.job_id !== id || !result.workspace) throw new Error('Invalid job checkpoint.');
     return result;
   },
   cancel: (id: string) => request<unknown>(`/${encodeURIComponent(id)}/cancel`, 'POST'),

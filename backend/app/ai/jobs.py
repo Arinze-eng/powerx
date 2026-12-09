@@ -131,9 +131,12 @@ async def ensure_schema() -> None:
 
 
 def _view(row: Any) -> dict[str, Any]:
-    return {"job_id": row["id"], "status": row["status"],
-            "workspace": _decode(row["workspace"]), "messages": _decode(row["messages"]),
-            "events": _decode(row["events"]), "error": row["error"]}
+    result = {"job_id": row["id"], "status": row["status"],
+              "workspace": _decode(row["workspace"]), "messages": _decode(row["messages"]),
+              "events": _decode(row["events"]), "error": row["error"]}
+    if "workspace_revision" in row:
+        result["workspace_revision"] = row["workspace_revision"]
+    return result
 
 
 class JobAccessDenied(Exception):
@@ -318,7 +321,7 @@ async def submit(request: Request, user: dict = Depends(require_user)):
 
 # Avoid reading/decompressing large JSONB snapshots on every progress poll.
 # A terminal status and its result are selected atomically in the same row.
-_PROGRESS_FIELDS = """id, status, error, events,
+_PROGRESS_FIELDS = """id, status, error, events, md5(workspace::text) AS workspace_revision,
     CASE WHEN status NOT IN ('queued','running') THEN workspace END AS workspace,
     CASE WHEN status NOT IN ('queued','running') THEN messages ELSE '[]'::jsonb END AS messages"""
 
@@ -333,6 +336,18 @@ async def latest(user: dict = Depends(require_user), progress_only: bool = False
         log.exception("Could not read AI job")
         raise HTTPException(503, "Job database is unavailable.") from exc
     return {"job": _view(row) if row else None}
+
+
+@router.get("/by-request/{request_id}")
+async def get_by_request(request_id: str, user: dict = Depends(require_user)):
+    """Recover an accepted idempotent submission when its response was lost."""
+    try:
+        request_id = str(uuid.UUID(request_id))
+        owner = str(uuid.UUID(str(user["id"])))
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Invalid request ID.")
+    job_id = uuid.uuid5(uuid.NAMESPACE_URL, f"powerx:ai-job:v1:{owner}:{request_id}").hex
+    return await get_job(job_id, user, progress_only=True)
 
 
 @router.get("/{job_id}")

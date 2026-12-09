@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  latest: vi.fn(), get: vi.fn(), start: vi.fn(), cancel: vi.fn(),
+  latest: vi.fn(), get: vi.fn(), byRequest: vi.fn(), checkpoint: vi.fn(), start: vi.fn(), cancel: vi.fn(),
+  readDraft: vi.fn(), writeDraft: vi.fn(), clearDraft: vi.fn(), applyFiles: vi.fn(),
+  hash: vi.fn(), project: { currentProject: null as { id: string } | null, currentExampleId: null as string | null, workspaceVersion: 1 },
   capabilities: vi.fn(), complete: vi.fn(), load: vi.fn(), clearProject: vi.fn(),
   setHistory: vi.fn(), clearHistory: vi.fn(), confirm: vi.fn(),
 }));
@@ -13,14 +15,16 @@ vi.mock('../lib/aiApi', () => ({
   assistantCapabilities: mocks.capabilities, assistantComplete: mocks.complete,
 }));
 vi.mock('../lib/assistantJobsApi', () => ({
-  assistantJobsApi: { latest: mocks.latest, get: mocks.get, start: mocks.start, cancel: mocks.cancel },
+  assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel },
   isTerminalAssistantJob: (s: string) => ['completed', 'failed', 'cancelled', 'canceled'].includes(s),
   validAssistantJobWorkspace: (v: unknown) => !!v,
 }));
+vi.mock('../lib/assistantLiveDraft', () => ({ readLiveDraft: mocks.readDraft, writeLiveDraft: mocks.writeDraft, clearLiveDraft: mocks.clearDraft }));
+vi.mock('../lib/assistantLiveFiles', () => ({ applyFileOnlyCheckpoint: mocks.applyFiles }));
 vi.mock('../lib/authApi', () => ({ getToken: () => 'owner-token' }));
-vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [] }) }));
-vi.mock('../store/useProjectStore', () => ({ useProjectStore: { getState: () => ({ clearCurrentProject: mocks.clearProject }) } }));
-vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ components: [], wires: [], activeBoardId: 'board-1', loadProjectState: mocks.load }) } }));
+vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [] }), computeProjectStateHash: mocks.hash }));
+vi.mock('../store/useProjectStore', () => ({ useProjectStore: { getState: () => ({ ...mocks.project, clearCurrentProject: mocks.clearProject }) } }));
+vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ components: [], wires: [], boards: [], running: false, activeBoardId: 'board-1', loadProjectState: mocks.load }) } }));
 vi.mock('../store/useAssistantHistoryStore', () => {
   const state = { history: [], setHistory: mocks.setHistory, clearHistory: mocks.clearHistory };
   return { useAssistantHistoryStore: Object.assign((selector: (v: typeof state) => unknown) => selector(state), { getState: () => state }) };
@@ -51,6 +55,12 @@ beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   mocks.capabilities.mockResolvedValue({ vision: false, execution_location: 'server' });
   mocks.latest.mockResolvedValue({ job: null });
+  mocks.readDraft.mockResolvedValue(null);
+  mocks.writeDraft.mockResolvedValue(undefined);
+  mocks.clearDraft.mockResolvedValue(undefined);
+  mocks.applyFiles.mockReturnValue(false);
+  mocks.hash.mockReturnValue('baseline');
+  mocks.project.currentProject = null; mocks.project.currentExampleId = null; mocks.project.workspaceVersion = 1;
   mocks.confirm.mockReturnValue(false);
   vi.stubGlobal('confirm', mocks.confirm);
   container = document.createElement('div'); document.body.appendChild(container);
@@ -175,6 +185,26 @@ describe('server job submission', () => {
     expect(mocks.start.mock.calls[0][0].design_locked).toBe(expected);
     expect(isDesignLocked()).toBe(expected);
     expect(container.textContent).toContain(expected ? 'Design locked.' : 'Design unlocked.');
+  });
+
+  it('applies committed server edits while a job is still running', async () => {
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue({ ...view('running'), workspace: null, messages: [], workspace_revision: 'changed-1' });
+    mocks.checkpoint.mockResolvedValue(view('running'));
+    mocks.applyFiles.mockReturnValue(true);
+    await click('Open assistant');
+    await click('Act');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Edit the sketch');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.checkpoint).toHaveBeenCalledWith('job-1');
+    expect(mocks.applyFiles).toHaveBeenCalledWith(workspace);
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Server job: running');
   });
 
   it('includes an existing browser lock in the submitted snapshot', async () => {
