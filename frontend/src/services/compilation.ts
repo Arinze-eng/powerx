@@ -3,6 +3,7 @@ import axios from 'axios';
 import { getApiBase } from '../lib/apiBase';
 import type { ESP32BoardOptions, SpiffsFile } from '../types/boardOptions';
 import { implicitBoardOptions } from '../types/boardOptions';
+import { compileEsp32InBrowser, isBrowserCompileRequired } from './browserEsp32/routing';
 
 export interface SketchFile {
   name: string;
@@ -365,6 +366,11 @@ export async function compileCode(
         continue;
       }
       console.error('Compilation request failed:', error);
+      // Free/expired accounts on a browser-location admin: the server refuses
+      // ESP32 and names the browser path. Route there, not to an error card.
+      if (status === 409 && isBrowserCompileRequired(error.response.data)) {
+        return compileEsp32InBrowser();
+      }
       // Server returned a structured error (422, 500, ...) — surface as a
       // failed CompileResult so the editor can show stderr/error.
       return compileResultFromErrorBody(error.response.data);
