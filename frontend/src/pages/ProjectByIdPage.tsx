@@ -52,34 +52,49 @@ export const ProjectByIdPage: React.FC = () => {
     // right after saving) skip the fetch to avoid overwriting unsaved state.
     if (currentProject?.id === id && ready) return;
 
-    getProjectById(id)
-      .then((project) => {
-        const payload = buildLoadPayload(project);
-        // Per-board manifests ride in boards_json (buildLoadPayload migrates
-        // pre-per-board projects), so loadProjectState restores each board's
-        // compile scope directly.
-        loadProjectState(payload);
-        setCurrentProject({
-          id: project.id,
-          slug: project.slug,
-          ownerUsername: project.owner_username,
-          isPublic: project.is_public,
-        });
-        setProjectMeta({
-          name: project.name ?? 'Untitled Project',
-          description: project.description ?? '',
-          ownerUsername: project.owner_username ?? '',
-          isPublic: project.is_public ?? false,
-        });
-        setReady(true);
-      })
-      .catch((err) => {
-        const s = err?.response?.status;
-        if (s === 404) setError('Project not found.');
-        else if (s === 403) setError('This project is private.');
-        else setError('Failed to load project.');
-        clearCurrentProject();
-      });
+    let active = true;
+    const workspaceVersion = useProjectStore.getState().workspaceVersion;
+    const isCurrent = () => active && useProjectStore.getState().workspaceVersion === workspaceVersion;
+
+    const reportError = (err: { response?: { status?: number } }) => {
+      const s = err?.response?.status;
+      if (s === 404) setError('Project not found.');
+      else if (s === 403) setError('This project is private.');
+      else setError('Failed to load project.');
+      clearCurrentProject();
+    };
+
+    // Fetch failures are stale when another workspace has taken over. Applying
+    // a current response deliberately bumps workspaceVersion, so errors thrown
+    // by the apply phase must use only the effect's active flag instead.
+    getProjectById(id).then(
+      (project) => {
+        if (!isCurrent()) return;
+        try {
+          const payload = buildLoadPayload(project);
+          loadProjectState(payload);
+          setCurrentProject({
+            id: project.id,
+            slug: project.slug,
+            ownerUsername: project.owner_username,
+            isPublic: project.is_public,
+          });
+          setProjectMeta({
+            name: project.name ?? 'Untitled Project',
+            description: project.description ?? '',
+            ownerUsername: project.owner_username ?? '',
+            isPublic: project.is_public ?? false,
+          });
+          setReady(true);
+        } catch (err) {
+          if (active) reportError(err as { response?: { status?: number } });
+        }
+      },
+      (err) => {
+        if (isCurrent()) reportError(err);
+      },
+    );
+    return () => { active = false; };
   }, [id]);
 
   if (error) {

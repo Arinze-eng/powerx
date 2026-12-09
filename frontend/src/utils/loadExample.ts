@@ -135,6 +135,7 @@ export async function loadExample(
   // sees null as projectId during every subsequent simulator/editor change,
   // so no PUT goes out.
   useProjectStore.getState().clearCurrentProject();
+  const workspaceVersion = useProjectStore.getState().workspaceVersion;
   // Analytics context: compiles/runs from this workspace stamp the example id.
   useProjectStore.getState().setCurrentExampleId(example.id);
 
@@ -169,6 +170,9 @@ export async function loadExample(
   // The wire corners made for this example offline (fixed data, nothing is
   // routed here), read before the canvas changes for the same reason.
   const storedCorners = await exampleWireCorners(example);
+
+  // A new project or another workspace replaced this one while downloads ran.
+  if (useProjectStore.getState().workspaceVersion !== workspaceVersion) return;
 
   const {
     setComponents,
