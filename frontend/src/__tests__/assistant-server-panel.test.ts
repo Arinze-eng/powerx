@@ -138,6 +138,23 @@ describe('server assistant panel', () => {
     expect(button('Reconnect')).toBeTruthy();
   });
 
+  it('does not replace a newer active job with a stale recovered job', async () => {
+    await act(async () => root.unmount());
+    let release!: (draft: { requestId: string; jobId: string; projectId: null; expectedHash: string }) => void;
+    const stale = { requestId: 'request-old', jobId: 'old', projectId: null, expectedHash: 'baseline' };
+    mocks.readDraft.mockReturnValueOnce(new Promise((resolve) => { release = resolve; })).mockResolvedValue(stale);
+    const newer = { ...view('running'), job_id: 'new' };
+    mocks.latest.mockResolvedValue({ job: newer });
+    mocks.get.mockImplementation(async (id: string) => id === 'old' ? { ...view('completed'), job_id: 'old' } : newer);
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    await click('Open assistant');
+    await act(async () => { release(stale); await Promise.resolve(); });
+    expect(container.textContent).toContain('Server job: running');
+    expect(container.textContent).not.toContain('Server job: completed');
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
   it('cancel requests the server and reflects its actual resulting status', async () => {
     mocks.latest.mockResolvedValue({ job: view('running') });
     mocks.get.mockResolvedValue(view('running'));
@@ -162,8 +179,11 @@ describe('server job submission', () => {
     expect(mocks.start).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('Reconnect before sending again');
     expect(button('Send').disabled).toBe(true);
+    mocks.byRequest.mockResolvedValue(view('running'));
+    mocks.get.mockResolvedValue(view('running'));
     await click('Reconnect');
     expect(mocks.latest).toHaveBeenCalledTimes(2);
+    expect(mocks.byRequest).toHaveBeenCalledWith(mocks.start.mock.calls[0][0].request_id);
     expect(mocks.start).toHaveBeenCalledOnce();
   });
 

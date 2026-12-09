@@ -387,101 +387,81 @@ export function AssistantPanel() {
   // Abort any in-flight request when the panel unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  // Restore only a job this browser linked to its originating workspace. The
-  // owner-scoped endpoint verifies access again; a stale local record alone
-  // never grants access or starts a second job.
+  // Recovery and latest lookup share one generation. This prevents a slow
+  // recovery of an older job from hiding a newer account-wide active job.
   useEffect(() => {
     const owner = getToken();
-    if (!owner) return;
-    let alive = true;
-    void (async () => {
-      try {
-        const draft = await readLiveDraft(owner);
-        if (!alive || getToken() !== owner || !draft) return;
-        const saved = draft.jobId ? await assistantJobsApi.get(draft.jobId) : await assistantJobsApi.byRequest(draft.requestId);
-        if (!alive || getToken() !== owner) return;
-        if (!draft.jobId) {
-          draft.jobId = saved.job_id;
-          try { await writeLiveDraft(owner, { ...draft }); } catch { /* retry recovery next time */ }
-          if (!alive || getToken() !== owner) return;
-        }
-        liveDraft.current = draft;
-        liveVersion.current = useProjectStore.getState().workspaceVersion;
-        liveRevision.current = null;
-        liveHistory.current = JSON.stringify(history.current);
-        recoveringLive.current = true;
-        jobOwner.current = owner;
-        setJob(saved);
-      } catch {
-        if (alive) setLiveNotice('Could not reconnect the saved assistant job. Open the assistant and use Reconnect.');
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
-
-  // Recheck on every open: latest is scoped by the authenticated server owner,
-  // not a job id retained in browser storage. Never start a job during recovery.
-  useEffect(() => {
-    if (!open) return;
     const ctrl = new AbortController();
-    const owner = getToken();
+    let alive = true;
+    if (!owner && !open) return;
     if (jobOwner.current !== owner) {
       handledJob.current = null;
+      liveDraft.current = null;
       setJob(null);
     }
-    let alive = true;
     setCheckingJobs(true);
-    setJobError(null);
     void (async () => {
       try {
-        const c = await assistantCapabilities(ctrl.signal);
-        if (!alive) return;
-        if (getToken() !== owner) throw new Error('Account changed.');
-        setVision(c.vision);
-        const location = (c as { execution_location?: string }).execution_location === 'server' ? 'server' : 'browser';
-        setExecutionLocation(location);
-        if (location === 'server') {
-          const result = await assistantJobsApi.latest();
-          if (!alive) return;
-          if (getToken() !== owner) throw new Error('Account changed.');
-          jobOwner.current = owner;
-          setJob((previous) => {
-            if (previous && !isTerminalAssistantJob(previous.status) && previous.job_id !== result.job?.job_id) return previous;
-            return result.job && result.job.job_id !== handledJob.current ? result.job : null;
-          });
-          setReconnectNeeded(false);
-        } else {
-          // A job can outlive the admin switching back to browser execution.
-          // Older installations may not have jobs at all, so this lookup is
-          // optional in browser mode and never breaks the legacy assistant.
-          let previous: AssistantJobView | null = null;
-          if (owner) {
-            try { previous = (await assistantJobsApi.latest()).job; } catch (err) {
-              if (!(err instanceof ApiError && err.status === 404)) throw err;
-            }
-          }
-          if (!alive) return;
-          if (getToken() !== owner) throw new Error('Account changed.');
-          jobOwner.current = owner;
-          setJob((current) => {
-            if (current && !isTerminalAssistantJob(current.status) && current.job_id !== previous?.job_id) return current;
-            return previous && previous.job_id !== handledJob.current ? previous : null;
-          });
-          setReconnectNeeded(false);
+        const draft = owner ? (liveDraft.current ?? await readLiveDraft(owner)) : null;
+        if (!alive || getToken() !== owner) return;
+        if (!open && !draft) return;
+        if (open) {
+          const capabilities = await assistantCapabilities(ctrl.signal);
+          if (!alive || getToken() !== owner) return;
+          setVision(capabilities.vision);
+          setExecutionLocation((capabilities as { execution_location?: string }).execution_location === 'server' ? 'server' : 'browser');
         }
+        let latest: AssistantJobView | null = null;
+        if (owner) {
+          try { latest = (await assistantJobsApi.latest()).job; }
+          catch (err) {
+            // The optional jobs endpoint may not exist on an older install.
+            if (!(err instanceof ApiError && err.status === 404 && !draft)) throw err;
+          }
+        }
+        if (!alive || getToken() !== owner) return;
+        let linked: AssistantJobView | null = null;
+        if (draft) {
+          // A lost POST response still has an owner-scoped request ID.
+          try {
+            linked = draft.jobId ? await assistantJobsApi.get(draft.jobId) : await assistantJobsApi.byRequest(draft.requestId);
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 404)) throw err;
+            // The submission was not accepted (or the saved job was deleted).
+            // Do not leave the user stuck behind a stale local draft.
+            liveDraft.current = null;
+            try { await clearLiveDraft(owner!); } catch { /* storage unavailable */ }
+          }
+          if (!alive || getToken() !== owner) return;
+          if (linked && !draft.jobId) {
+            draft.jobId = linked.job_id;
+            try { await writeLiveDraft(owner!, { ...draft }); }
+            catch { setLiveNotice('Browser storage is unavailable; this job may need manual reconnection.'); }
+            if (!alive || getToken() !== owner) return;
+          }
+        }
+        const chosen = latest && latest.job_id !== linked?.job_id ? latest : (linked ?? latest);
+        if (linked && chosen?.job_id === linked.job_id && draft) {
+          const resumed = liveDraft.current !== draft;
+          liveDraft.current = draft;
+          if (resumed || liveVersion.current === null) {
+            liveVersion.current = useProjectStore.getState().workspaceVersion;
+            liveRevision.current = null;
+            liveHistory.current = JSON.stringify(history.current);
+            recoveringLive.current = resumed;
+          }
+        } else if (draft && linked && chosen && chosen.job_id !== draft.jobId) {
+          liveDraft.current = null;
+          setLiveNotice('A newer assistant job exists. The previous job was not automatically loaded.');
+        }
+        jobOwner.current = owner;
+        setJob(chosen && chosen.job_id !== handledJob.current ? chosen : null);
+        setJobError(null);
+        setReconnectNeeded(false);
       } catch (err) {
         if (!alive || ctrl.signal.aborted) return;
-        // On an unreachable capability or job endpoint, fail closed: the
-        // account may already have an active server job. Retry before sending.
-        if (getToken() !== owner) {
-          setJob(null);
-          setJobError('Your account changed. Reconnect to check your assistant jobs.');
-          setReconnectNeeded(true);
-        } else {
-          setVision(false);
-          setJobError(`Could not check assistant jobs: ${errorMessage(err)}`);
-          setReconnectNeeded(true);
-        }
+        setJobError(`Could not check assistant jobs: ${errorMessage(err)}`);
+        setReconnectNeeded(true);
       } finally {
         if (alive) setCheckingJobs(false);
       }

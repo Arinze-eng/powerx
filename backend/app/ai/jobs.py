@@ -635,6 +635,34 @@ async def _complete_cancellable(pool, job, service, messages, tools):
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def _compile_cancellable(pool, job, workspace, arguments):
+    """Stop waiting on cancellation or lost lease; a shielded build may finish.
+
+    The shared compiler shields its build and queue slot to protect caches.
+    Cancelling this wrapper ends the assistant job without releasing that slot
+    or starting a duplicate build. The result is intentionally discarded.
+    """
+    from app.ai.server_compile import compile_snapshot
+    task = asyncio.create_task(compile_snapshot(workspace, arguments, str(job["owner_id"])))
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_SECONDS)
+            if done:
+                return await task
+            row = await pool.fetchrow("""SELECT cancel_requested FROM powerx_ai_jobs
+                WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>clock_timestamp()""",
+                job["id"], job["lease_token"])
+            if not row:
+                raise LostLease()
+            if row["cancel_requested"]:
+                job["cancel_requested"] = True
+                return None
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def _execute(pool, job):
     for k in ("context", "workspace", "messages", "events"):
         job[k] = _decode(job[k])
@@ -685,8 +713,10 @@ async def _execute(pool, job):
             # Compilation reads the committed snapshot; it cannot change the workspace.
             workspace = job["workspace"] if name == "compile" else copy.deepcopy(job["workspace"])
             if name == "compile":
-                from app.ai.server_compile import compile_snapshot
-                result = await compile_snapshot(workspace, arguments, str(job["owner_id"]))
+                result = await _compile_cancellable(pool, job, workspace, arguments)
+                if result is None:
+                    await _save(pool, job, status="cancelled", phase="done")
+                    return
             elif name in _MUTATING_TOOLS and job.get("design_locked", False):
                 result = {"ok": False, "error": _LOCKED_MESSAGE}
             elif name == SKILL_TOOL_NAME:

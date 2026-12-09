@@ -907,3 +907,42 @@ def test_postgres_worker_keeps_old_job_contents_and_unrelated_rows(monkeypatch):
             await admin.execute(f'DROP SCHEMA "{schema_name}" CASCADE')
             await admin.close()
     run(exercise())
+
+
+def test_cancel_compile_wait_preserves_shielded_build(monkeypatch):
+    from app.ai import server_compile
+    async def main():
+        started, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        async def build():
+            started.set()
+            await release.wait()
+            completed.set()
+            return {"ok": True}
+        async def compile_snapshot(*args):
+            task = asyncio.create_task(build())
+            return await asyncio.shield(task)
+        class Pool:
+            async def fetchrow(self, *args): return {"cancel_requested": True}
+        monkeypatch.setattr(server_compile, "compile_snapshot", compile_snapshot)
+        monkeypatch.setattr(jobs, "CANCEL_POLL_SECONDS", .01)
+        state = job()
+        task = asyncio.create_task(jobs._compile_cancellable(Pool(), state, {}, "{}"))
+        await asyncio.wait_for(started.wait(), 1)
+        assert await asyncio.wait_for(task, 1) is None
+        assert state["cancel_requested"] and not completed.is_set()
+        release.set()
+        await asyncio.wait_for(completed.wait(), 1)
+    run(main())
+
+
+def test_compile_wait_fails_closed_on_lost_lease(monkeypatch):
+    from app.ai import server_compile
+    async def main():
+        async def compile_snapshot(*args): await asyncio.Event().wait()
+        class Pool:
+            async def fetchrow(self, *args): return None
+        monkeypatch.setattr(server_compile, "compile_snapshot", compile_snapshot)
+        monkeypatch.setattr(jobs, "CANCEL_POLL_SECONDS", .01)
+        with pytest.raises(jobs.LostLease):
+            await jobs._compile_cancellable(Pool(), job(), {}, "{}")
+    run(main())
