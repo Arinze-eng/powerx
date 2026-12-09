@@ -458,8 +458,6 @@ class AdmissionConnection:
             return {"locked": locked} if locked is not None else None
         if "SELECT blocked FROM users" in sql:
             return {"blocked": False}
-        if "FROM powerx_entitlements" in sql:
-            return {"present": 1}
         if "SELECT id, status, request_hash" in sql:
             assert "owner_id=$2::uuid" in sql
             row = self.pool.rows.get(args[0])
@@ -946,3 +944,24 @@ def test_compile_wait_fails_closed_on_lost_lease(monkeypatch):
         with pytest.raises(jobs.LostLease):
             await jobs._compile_cancellable(Pool(), job(), {}, "{}")
     run(main())
+
+
+def test_job_access_uses_only_existing_unblocked_account():
+    class Conn:
+        def __init__(self, owner):
+            self.owner = owner
+            self.queries = []
+
+        async def fetchrow(self, sql, *args):
+            self.queries.append((sql, args))
+            assert "FROM users" in sql and "entitlement" not in sql
+            return self.owner
+
+    async def check():
+        conn = Conn({"blocked": False})
+        await jobs._require_job_access(conn, "owner", lock=True)
+        assert conn.queries[0][0].endswith(" FOR SHARE")
+        for owner in (None, {"blocked": True}):
+            with pytest.raises(jobs.JobAccessDenied):
+                await jobs._require_job_access(Conn(owner), "owner")
+    run(check())

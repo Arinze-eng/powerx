@@ -45,7 +45,7 @@ export interface CreditWallet {
   freeCreditsResetAt: string;
   esp32CompileAccess: boolean;
   esp32CompileExpiresAt: string | null;
-  /** Unattended server-side task jobs. Bundled with the ₦15,000 plan. */
+  /** Server-task eligibility (signed-in and unblocked); mode and AI credits are separate. */
   serverTaskAccess: boolean;
   serverTaskExpiresAt: string | null;
 }

@@ -34,9 +34,11 @@ interface AppHeaderProps {
    *  of header + toolbar stacked; the strip wraps internally when narrow
    *  and the header grows to fit (height: auto on the modifier class). */
   editorToolbar?: React.ReactNode;
+  /** Editor-only entry point for current/recent AI tasks. */
+  assistantTaskMenu?: React.ReactNode;
 }
 
-export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar }) => {
+export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar, assistantTaskMenu }) => {
   const location = useLocation();
   const currentProject = useProjectStore((s) => s.currentProject);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,7 +131,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
     return (
       <header ref={headerRef} className="app-header app-header--with-toolbar app-header--desktop">
         <div className="header-content">
-          <div className="header-left" />
+          <div className="header-left">{assistantTaskMenu}</div>
           <div className="header-editor-toolbar">{editorToolbar}</div>
         </div>
       </header>
@@ -147,6 +149,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
     <header ref={headerRef} className={"app-header" + (editorToolbar ? ' app-header--with-toolbar' : '')}>
       <div className="header-content">
         <div className="header-left">
+          {assistantTaskMenu}
           {/* Brand */}
           <div className="header-brand">
             <svg

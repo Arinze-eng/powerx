@@ -45,10 +45,10 @@ async def credit_packs() -> dict[str, Any]:
         ],
         "plans": [{
             "id": service.ESP32_PLAN_ID,
-            "label": "ESP32 compile + server-side tasks (30 days)",
+            "label": "ESP32 compilation (30 days)",
             "amount_ngn": service.ESP32_COMPILE_PRICE_NGN,
             "paymentUrl": service.PAYMENT_URL,
-            "entitlements": list(service.ESP32_PLAN_ENTITLEMENTS),
+            "entitlements": [service.ESP32_ENTITLEMENT],
         }],
     }
 
@@ -226,7 +226,7 @@ async def admin_grant_entitlement(
 ) -> dict[str, Any]:
     """Grant an entitlement for free — no payment, no credits.
 
-    This is the admin "give this user ESP32 / server tasks anyway" switch. It
+    This is the admin entitlement grant switch (ESP32, or a legacy server-task grant). It
     stacks a fresh 30-day window onto any remaining time, and writes an audit
     row naming the admin who did it.
     """

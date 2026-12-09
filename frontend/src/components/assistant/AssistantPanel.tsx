@@ -36,6 +36,7 @@ import { buildSavePayload } from '../../utils/projectPayload';
 import { readLiveDraft, writeLiveDraft, clearLiveDraft, type AssistantLiveDraft } from '../../lib/assistantLiveDraft';
 import { mayApplyLiveCheckpoint } from '../../lib/assistantLiveDecision';
 import { applyFileOnlyCheckpoint } from '../../lib/assistantLiveFiles';
+import { AUTH_CHANGED, OPEN_ASSISTANT_TASK, clearAssistantTaskSnapshot, setAssistantTaskSnapshot } from './assistantTaskStatus';
 import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
 import { useProjectStore } from '../../store/useProjectStore';
 import { buildProjectContext } from './assistantContext';
@@ -334,6 +335,7 @@ export function AssistantPanel() {
   const [reconnectNeeded, setReconnectNeeded] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [reconnectVersion, setReconnectVersion] = useState(0);
+  const [authVersion, setAuthVersion] = useState(0);
   const jobOwner = useRef<string | null>(null);
   const handledJob = useRef<string | null>(null);
   const submitLock = useRef(false);
@@ -387,6 +389,31 @@ export function AssistantPanel() {
   // Abort any in-flight request when the panel unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // The header menu can open the very same panel and refresh its owner-scoped
+  // latest job, including after the user returns in another tab or device.
+  useEffect(() => {
+    const openTask = () => { setOpen(true); setReconnectVersion((n) => n + 1); };
+    const authChanged = () => { clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === 'powerx.auth.token' || event.key === null) authChanged();
+    };
+    window.addEventListener(OPEN_ASSISTANT_TASK, openTask);
+    window.addEventListener(AUTH_CHANGED, authChanged);
+    window.addEventListener('storage', storageChanged);
+    return () => {
+      window.removeEventListener(OPEN_ASSISTANT_TASK, openTask);
+      window.removeEventListener(AUTH_CHANGED, authChanged);
+      window.removeEventListener('storage', storageChanged);
+      clearAssistantTaskSnapshot();
+    };
+  }, []);
+
+  useEffect(() => {
+    const ownerMatches = !!getToken() && getToken() === jobOwner.current;
+    setAssistantTaskSnapshot({ status: ownerMatches ? (job?.status ?? null) : null,
+      checking: checkingJobs, error: reconnectNeeded || !!jobError });
+  }, [job?.job_id, job?.status, checkingJobs, reconnectNeeded, jobError, authVersion]);
+
   // Recovery and latest lookup share one generation. This prevents a slow
   // recovery of an older job from hiding a newer account-wide active job.
   useEffect(() => {
@@ -395,6 +422,13 @@ export function AssistantPanel() {
     let alive = true;
     if (!owner && !open) return;
     if (jobOwner.current !== owner) {
+      // Never show a previous account's conversation after switching users.
+      if (jobOwner.current !== null) {
+        history.current = [];
+        setSharedHistory([]);
+        setItems([]);
+        nextId.current = 1;
+      }
       handledJob.current = null;
       liveDraft.current = null;
       setJob(null);
@@ -404,7 +438,8 @@ export function AssistantPanel() {
       try {
         const draft = owner ? (liveDraft.current ?? await readLiveDraft(owner)) : null;
         if (!alive || getToken() !== owner) return;
-        if (!open && !draft) return;
+        // Discover the owner's latest job even while the panel is closed, so
+        // the hamburger menu works after a browser restart without local state.
         if (open) {
           const capabilities = await assistantCapabilities(ctrl.signal);
           if (!alive || getToken() !== owner) return;
@@ -461,18 +496,20 @@ export function AssistantPanel() {
       } catch (err) {
         if (!alive || ctrl.signal.aborted) return;
         setJobError(`Could not check assistant jobs: ${errorMessage(err)}`);
-        setReconnectNeeded(true);
+        // An eager background lookup must not disable browser-mode chat. When
+        // the user opens the panel we retry and fail closed if recovery fails.
+        setReconnectNeeded(open);
       } finally {
         if (alive) setCheckingJobs(false);
       }
     })();
     return () => { alive = false; ctrl.abort(); };
-  }, [open, reconnectVersion]);
+  }, [open, reconnectVersion, authVersion, setSharedHistory]);
 
   // A timer and observation are local to this mount; stopping them does not
   // cancel the server job. Poll errors retain the job and offer retry.
   useEffect(() => {
-    if (!job || reconnectNeeded || (!liveDraft.current && (!open || isTerminalAssistantJob(job.status)))) return;
+    if (!job || reconnectNeeded || (!liveDraft.current && isTerminalAssistantJob(job.status))) return;
     let alive = true;
     let timer: number | undefined;
     const id = job.job_id;
@@ -563,7 +600,7 @@ export function AssistantPanel() {
         }
         setJob((previous) => !previous || previous.job_id !== id ? previous : current);
         setJobError(null);
-        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, 1500);
+        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, open || liveDraft.current ? 1500 : 5000);
         else window.dispatchEvent(new Event('credits-balance-update'));
       } catch (err) {
         if (alive) {

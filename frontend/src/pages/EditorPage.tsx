@@ -37,6 +37,7 @@ import { useAutoSaveProject } from '../hooks/useAutoSaveProject';
 import { registerEditorCommand } from '../lib/editorCommands';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
+import { AssistantTaskMenu } from '../components/assistant/AssistantTaskMenu';
 import type { CompilationLog } from '../utils/compilationLogger';
 import { isTypingTarget } from '../utils/isTypingTarget';
 import { AssistantPanel } from '../components/assistant/AssistantPanel';
@@ -643,6 +644,7 @@ export const EditorPage: React.FC = () => {
       <AppHeader
         editorMenu={!isMobile ? <EditorMenuBar /> : undefined}
         editorToolbar={unifiedToolbar}
+        assistantTaskMenu={<AssistantTaskMenu />}
       />
 
       {/* ── Mobile tab bar (top, above panels) ── */}

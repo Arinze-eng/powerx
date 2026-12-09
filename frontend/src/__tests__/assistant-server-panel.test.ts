@@ -182,7 +182,7 @@ describe('server job submission', () => {
     mocks.byRequest.mockResolvedValue(view('running'));
     mocks.get.mockResolvedValue(view('running'));
     await click('Reconnect');
-    expect(mocks.latest).toHaveBeenCalledTimes(2);
+    expect(mocks.latest).toHaveBeenCalledTimes(3);
     expect(mocks.byRequest).toHaveBeenCalledWith(mocks.start.mock.calls[0][0].request_id);
     expect(mocks.start).toHaveBeenCalledOnce();
   });

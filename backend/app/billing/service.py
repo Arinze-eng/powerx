@@ -29,15 +29,11 @@ ESP32_COMPILE_PRICE_NGN = 15_000
 ESP32_ENTITLEMENT = "esp32_compile"
 ESP32_ACCESS_DURATION = timedelta(days=30)
 
-# The ₦15,000 plan is sold as ONE product that unlocks both the ESP32 compile
-# gate and unattended server-side task processing. They are separate
-# entitlements on purpose: a build needs the first, a background agent job needs
-# the second, and a future plan may sell only one of them.
+# Retain the legacy bundled grant and its audit trail for compatibility with
+# existing purchases. Server jobs no longer depend on this entitlement; ESP32
+# compilation remains paid and independently enforced.
 SERVER_TASK_ENTITLEMENT = "server_task"
-#: Everything the ₦15,000 payment grants, in one place so the grant path and the
-#: wallet response can never disagree.
 ESP32_PLAN_ENTITLEMENTS: tuple[str, ...] = (ESP32_ENTITLEMENT, SERVER_TASK_ENTITLEMENT)
-#: Entitlements an administrator may hand out for free.
 GRANTABLE_ENTITLEMENTS: tuple[str, ...] = (ESP32_ENTITLEMENT, SERVER_TASK_ENTITLEMENT)
 
 # Every signed-in user gets this many AI credits per UTC day, on top of paid
@@ -204,26 +200,20 @@ async def wallet(user_id: str) -> dict[str, Any]:
     today = utc_today()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used,
+            """SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used, u.blocked,
                       (SELECT e.expires_at FROM powerx_entitlements e
                        WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active
                          AND e.expires_at > now()
-                       LIMIT 1) AS esp32_compile_expires_at,
-                      (SELECT e.expires_at FROM powerx_entitlements e
-                       WHERE e.user_id = u.id AND e.entitlement = $3 AND e.active
-                         AND e.expires_at > now()
-                       LIMIT 1) AS server_task_expires_at
+                       LIMIT 1) AS esp32_compile_expires_at
                FROM users u WHERE u.id = $1::uuid""",
             user_id,
             ESP32_ENTITLEMENT,
-            SERVER_TASK_ENTITLEMENT,
         )
         if not row:
             raise LookupError("User not found")
         quota = await _daily_quota(conn)
     free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
     esp32_expires = row["esp32_compile_expires_at"]
-    server_task_expires = row["server_task_expires_at"]
     return {
         "credits": int(row["credits"] or 0),
         "freeCredits": free,
@@ -231,10 +221,9 @@ async def wallet(user_id: str) -> dict[str, Any]:
         "freeCreditsResetAt": next_utc_midnight(today).isoformat(),
         "esp32CompileAccess": esp32_expires is not None,
         "esp32CompileExpiresAt": esp32_expires.isoformat() if esp32_expires else None,
-        # A server-side task (unattended agent job) needs this. Bundled with the
-        # ₦15,000 plan, and grantable on its own from the admin panel.
-        "serverTaskAccess": server_task_expires is not None,
-        "serverTaskExpiresAt": server_task_expires.isoformat() if server_task_expires else None,
+        # Account eligibility, not a guarantee of server mode or credits.
+        "serverTaskAccess": not row["blocked"],
+        "serverTaskExpiresAt": None,
     }
 
 
@@ -629,9 +618,8 @@ async def credit_verified_transaction(
                 tx_id, tx_ref, user_id, email, int(ESP32_COMPILE_PRICE_NGN if is_esp32_plan else pack["amount_ngn"]), credits,
             )
             if is_esp32_plan:
-                # One payment, one product, both capabilities. Granted in the
-                # same transaction as the payment row so a failure cannot leave
-                # a paid user with half of what they bought.
+                # Preserve the legacy bundled grants atomically with payment.
+                # Only the ESP32 entitlement gates a capability now.
                 granted: list[str] = []
                 for entitlement in ESP32_PLAN_ENTITLEMENTS:
                     if await _grant_entitlement_conn(
@@ -640,7 +628,7 @@ async def credit_verified_transaction(
                         source="payment",
                         entitlement=entitlement,
                         payment_transaction_id=f"{tx_id}:{entitlement}",
-                        note=f"Flutterwave NGN {ESP32_COMPILE_PRICE_NGN} ESP32 + server task plan",
+                        note=f"Flutterwave NGN {ESP32_COMPILE_PRICE_NGN} ESP32 plan (legacy bundled grant)",
                     ):
                         granted.append(entitlement)
                 return {

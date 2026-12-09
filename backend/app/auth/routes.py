@@ -317,10 +317,9 @@ async def admin_users(
                 "esp32CompileExpiresAt": r["esp32_compile_expires_at"].isoformat()
                 if r.get("esp32_compile_expires_at")
                 else None,
-                "serverTaskAccess": r.get("server_task_expires_at") is not None,
-                "serverTaskExpiresAt": r["server_task_expires_at"].isoformat()
-                if r.get("server_task_expires_at")
-                else None,
+                # Eligibility only: execution mode and credits are separate.
+                "serverTaskAccess": not bool(r["blocked"]),
+                "serverTaskExpiresAt": None,
             }
             for r in rows
         ],

@@ -145,7 +145,7 @@ def test_new_user_spends_free_credits_before_paid(monkeypatch):
             "freeCreditsResetAt": wallet["freeCreditsResetAt"],
             "esp32CompileAccess": False,
             "esp32CompileExpiresAt": None,
-            "serverTaskAccess": False,
+            "serverTaskAccess": True,
             "serverTaskExpiresAt": None,
         }
         assert ref.startswith("ai:")
@@ -298,11 +298,17 @@ def test_esp32_payment_and_admin_grant_are_idempotent(monkeypatch):
         assert await service.has_entitlement(user, service.SERVER_TASK_ENTITLEMENT)
         assert await service.revoke_entitlement(user, service.SERVER_TASK_ENTITLEMENT, admin)
         wallet = await service.wallet(user)
-        assert not wallet["esp32CompileAccess"] and not wallet["serverTaskAccess"]
+        assert not wallet["esp32CompileAccess"] and wallet["serverTaskAccess"]
+        assert wallet["serverTaskExpiresAt"] is None
         async with pool.acquire() as conn:
             async with conn.transaction():
-                with pytest.raises(jobs.JobAccessDenied):
-                    await jobs._require_job_access(conn, user, lock=True)
+                await jobs._require_job_access(conn, user, lock=True)
+        await pool.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", user)
+        wallet = await service.wallet(user)
+        assert not wallet["serverTaskAccess"] and wallet["serverTaskExpiresAt"] is None
+        async with pool.acquire() as conn:
+            with pytest.raises(jobs.JobAccessDenied):
+                await jobs._require_job_access(conn, user)
 
     _run(scenario, monkeypatch)
 
@@ -328,3 +334,29 @@ def test_requery_wrong_user_does_not_grant_access(monkeypatch):
         assert not await _entitled(other)
 
     _run(scenario, monkeypatch)
+
+
+def test_admin_users_reports_account_eligibility_not_entitlement(monkeypatch):
+    from app.auth import routes
+
+    async def ensure_schema(): pass
+    async def list_users(search):
+        base = {"name": "User", "phone": "", "email": "u@example.com", "role": "user",
+                "last_seen": None, "created_at": None, "recovery_confirmed_at": None,
+                "esp32_compile_expires_at": None}
+        return [dict(base, id="one", blocked=False), dict(base, id="two", blocked=True)]
+    async def stats(): return {}
+    monkeypatch.setattr(routes.billing_service, "ensure_schema", ensure_schema)
+    monkeypatch.setattr(routes.store, "list_users", list_users)
+    monkeypatch.setattr(routes.store, "user_stats", stats)
+    users = asyncio.run(routes.admin_users(search="", admin={"email": "admin@example.com"}))["users"]
+    assert [u["serverTaskAccess"] for u in users] == [True, False]
+    assert [u["serverTaskExpiresAt"] for u in users] == [None, None]
+    assert not any(u["esp32CompileAccess"] for u in users)
+
+
+def test_public_esp32_plan_does_not_sell_free_server_tasks():
+    from app.billing.routes import credit_packs
+    plan = asyncio.run(credit_packs())["plans"][0]
+    assert plan["entitlements"] == [service.ESP32_ENTITLEMENT]
+    assert "server" not in plan["label"].lower()

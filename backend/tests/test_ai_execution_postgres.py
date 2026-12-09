@@ -34,22 +34,13 @@ def test_real_postgres_authority_and_fail_closed(tmp_path, monkeypatch):
                 return await asyncpg.create_pool(URL, min_size=1, max_size=5,
                                                   server_settings={'search_path': schema})
             pool = await new_pool()
-            # Admission verifies the account and its active, unexpired server-task
-            # entitlement before checking the execution location. Keep these rows
-            # inside the same isolated schema as the execution and job tables.
+            # Admission verifies the account before checking execution location;
+            # it does not need an entitlement table.
             await pool.execute('''CREATE TABLE users (
                 id uuid PRIMARY KEY, blocked boolean NOT NULL DEFAULT false
             )''')
-            await pool.execute('''CREATE TABLE powerx_entitlements (
-                user_id uuid NOT NULL REFERENCES users(id), entitlement text NOT NULL,
-                active boolean NOT NULL, expires_at timestamptz,
-                UNIQUE (user_id, entitlement)
-            )''')
             owner, other = str(uuid.uuid4()), str(uuid.uuid4())
             await pool.execute('INSERT INTO users(id) VALUES($1::uuid), ($2::uuid)', owner, other)
-            await pool.execute('''INSERT INTO powerx_entitlements(user_id, entitlement, active, expires_at)
-                VALUES ($1::uuid, 'server_task', true, now() + interval '1 day'),
-                       ($2::uuid, 'server_task', true, now() + interval '1 day')''', owner, other)
             state = {'pool': pool}
             async def get_pool(): return state['pool']
             monkeypatch.setattr(routes.execution_settings.db, 'get_pool', get_pool)

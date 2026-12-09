@@ -8,6 +8,7 @@
  */
 
 import { getApiBase } from './apiBase';
+import { AUTH_CHANGED } from '../components/assistant/assistantTaskStatus';
 
 const TOKEN_KEY = 'powerx.auth.token';
 
@@ -38,12 +39,14 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string | null): void {
+  const before = getToken();
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
   } catch {
     /* private mode: session lives in memory only */
   }
+  if (typeof window !== 'undefined' && before !== getToken()) window.dispatchEvent(new Event(AUTH_CHANGED));
 }
 
 export class AuthError extends Error {
