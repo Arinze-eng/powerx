@@ -187,6 +187,13 @@ export const POWER_PART_LABEL: Record<string, string> = {
   'diode-sic-idh10g65c5': 'SiC Schottky',
   'diode-dual-schottky-mbr20100ct': 'Dual Schottky',
   'bridge-rectifier-12a': '12A bridge',
+  'ic-lm317': 'LM317',
+  'ic-tl431': 'TL431',
+  'ic-lm4040-2v5': 'LM4040',
+  'ic-ina180a1': 'INA180A1',
+  'ic-tps22919': 'TPS22919',
+  'ic-mcp100-300': 'MCP100',
+  'ic-icl7660': 'ICL7660',
 };
 
 /** The tag each power part is registered under. */
@@ -236,6 +243,13 @@ export const POWER_PART_TAGS: Record<string, string> = {
   'diode-sic-idh10g65c5': 'velxio-diode-sic-idh10g65c5',
   'diode-dual-schottky-mbr20100ct': 'velxio-diode-dual-schottky-mbr20100ct',
   'bridge-rectifier-12a': 'velxio-bridge-rectifier-12a',
+  'ic-lm317': 'velxio-ic-lm317',
+  'ic-tl431': 'velxio-ic-tl431',
+  'ic-lm4040-2v5': 'velxio-ic-lm4040-2v5',
+  'ic-ina180a1': 'velxio-ic-ina180a1',
+  'ic-tps22919': 'velxio-ic-tps22919',
+  'ic-mcp100-300': 'velxio-ic-mcp100-300',
+  'ic-icl7660': 'velxio-ic-icl7660',
 };
 
 // Node-side imports (geometry, layout) have no custom element registry.

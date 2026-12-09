@@ -5,6 +5,80 @@
       "thumbnail": "",
       "tags": [
         "diode",
+        "rectifier",
+        "power",
+        "10a",
+        "protection",
+        "flyback"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "diode-rectifier-10a",
+      "tagName": "velxio-diode-rectifier-10a",
+      "name": "10A Rectifier Diode",
+      "category": "analog",
+      "description": "High-current axial rectifier diode. The SPICE model uses a forward diode with a 1 V nominal drop and 10 A-class reverse-voltage behavior; it is suitable for power-rail rectification and flyback paths.",
+      "ratings": {
+        "kind": "diode",
+        "vMax": 1000,
+        "iMax": 10,
+        "source": "Fritzing Rectifier Diode 10A part; generic 10 A axial rectifier representation."
+      }
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "shunt",
+        "current sense",
+        "current sensor",
+        "resistor",
+        "power",
+        "measurement",
+        "10m"
+      ],
+      "properties": [
+        {
+          "name": "resistance",
+          "type": "string",
+          "defaultValue": "10m",
+          "control": "text",
+          "description": "Shunt resistance (ohm)"
+        }
+      ],
+      "defaultValues": {
+        "resistance": "10m"
+      },
+      "pinCount": 2,
+      "id": "current-shunt-10m",
+      "tagName": "velxio-current-shunt-10m",
+      "name": "10mΩ Current Shunt",
+      "category": "analog",
+      "description": "Low-ohmic current-sense resistor for measuring power-rail current. The resistance is editable and defaults to 10 mΩ."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "12v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-12v-sla",
+      "tagName": "velxio-battery-12v-sla",
+      "name": "12 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "12 V sealed lead-acid battery, 6 cells at 2 V. Holds 12 V on its + terminal behind 0.05 ohm of internal resistance; a plateau model, not a charge or discharge curve."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "diode",
         "1n4007",
         "rectifier",
         "power",
@@ -90,6 +164,25 @@
       "name": "1N5819 (Schottky 40V)",
       "category": "analog",
       "description": "Schottky diode, 1 A / 40 V. Higher breakdown than 1N5817, same low Vf."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "24v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-24v-sla",
+      "tagName": "velxio-battery-24v-sla",
+      "name": "24 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "24 V sealed lead-acid battery, 12 cells at 2 V. Holds 24 V on its + terminal behind 0.10 ohm of internal resistance; a plateau model, not a charge or discharge curve."
     },
     {
       "thumbnail": "",
@@ -210,6 +303,46 @@
     {
       "thumbnail": "",
       "tags": [
+        "battery",
+        "pack",
+        "bench",
+        "aaa",
+        "6v",
+        "power",
+        "source",
+        "cells"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-pack-4aaa",
+      "tagName": "velxio-battery-pack-4aaa",
+      "name": "4×AAA Battery Pack (6V)",
+      "category": "analog",
+      "description": "Four AAA cells in series: about 6 V with 0.6 Ω of internal resistance. Wire + to the positive side of the load."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "battery",
+        "lead-acid",
+        "sla",
+        "power",
+        "analog",
+        "48v"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "battery-48v-sla",
+      "tagName": "velxio-battery-48v-sla",
+      "name": "48 V lead-acid battery (SLA)",
+      "category": "analog",
+      "description": "48 V sealed lead-acid battery, 24 cells at 2 V. Holds 48 V on its + terminal behind 0.20 ohm of internal resistance; a plateau model, not a charge or discharge curve."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "optocoupler",
         "optoisolator",
         "4n25",
@@ -224,6 +357,75 @@
       "name": "4N25 (Optocoupler)",
       "category": "analog",
       "description": "Single-channel optocoupler with IR LED + phototransistor. CTR ≈ 50%. Provides galvanic isolation between two circuits."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "diode",
+        "zener",
+        "power",
+        "clamp",
+        "voltage reference",
+        "5.1v",
+        "protection"
+      ],
+      "properties": [
+        {
+          "name": "voltage",
+          "type": "number",
+          "defaultValue": 5.1,
+          "control": "number",
+          "min": 1,
+          "max": 100,
+          "description": "Nominal breakdown voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "voltage": 5.1
+      },
+      "pinCount": 2,
+      "id": "zener-power-5v1",
+      "tagName": "velxio-zener-power-5v1",
+      "name": "5.1V Power Zener",
+      "category": "analog",
+      "description": "5.1 V shunt/reference Zener diode for rail clamps and simple over-voltage protection."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "fuse",
+        "protection",
+        "overcurrent",
+        "glass",
+        "5x20",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "rating",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "select",
+          "options": [
+            "0.5",
+            "1",
+            "2",
+            "3",
+            "5",
+            "10"
+          ],
+          "description": "Current rating (A)"
+        }
+      ],
+      "defaultValues": {
+        "rating": "1"
+      },
+      "pinCount": 2,
+      "id": "fuse-5x20",
+      "tagName": "velxio-fuse-5x20",
+      "name": "5×20 mm Fuse",
+      "category": "analog",
+      "description": "5×20 mm glass fuse. Modelled as a 50 mΩ conductor at its rating; the blow state is not modelled yet."
     },
     {
       "thumbnail": "",
@@ -322,6 +524,84 @@
     {
       "thumbnail": "",
       "tags": [
+        "current sensor",
+        "acs712",
+        "hall",
+        "feedback",
+        "protection",
+        "inverter",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "sensitivity",
+          "type": "string",
+          "defaultValue": "185m",
+          "control": "text",
+          "description": "Sensitivity (V/A)"
+        },
+        {
+          "name": "zeroCurrent",
+          "type": "string",
+          "defaultValue": "2.5",
+          "control": "text",
+          "description": "Output at zero current (V)"
+        }
+      ],
+      "defaultValues": {
+        "sensitivity": "185m",
+        "zeroCurrent": "2.5"
+      },
+      "pinCount": 5,
+      "id": "current-sensor-acs712",
+      "tagName": "velxio-current-sensor-acs712",
+      "name": "ACS712 Current Sensor",
+      "category": "analog",
+      "description": "Isolated Hall-effect current-sensor module primitive with IP+/IP− power path, 5 V supply, and analog VOUT. The simulator uses a nominal 185 mV/A behavioural transfer and is not a substitute for isolation, bandwidth, or protection validation."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "acs714",
+        "current-sensor",
+        "hall",
+        "analog",
+        "power"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "id": "ic-acs714",
+      "tagName": "velxio-ic-acs714",
+      "name": "ACS714 Hall Current Sensor IC",
+      "category": "analog",
+      "description": "Hall-effect current sensor IC with isolated current path and analog voltage output. Educational model uses a 2.5 V zero-current output and 185 mV/A nominal sensitivity."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "ams1117",
+        "ldo",
+        "linear",
+        "regulator",
+        "3.3v",
+        "power",
+        "analog"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ic-ams1117",
+      "tagName": "velxio-ic-ams1117",
+      "name": "AMS1117 3.3V LDO IC",
+      "category": "analog",
+      "description": "Low-dropout 3.3 V linear regulator IC. Dedicated IC catalog entry for the AMS1117 SOT-223 convention; behavioral model includes approximately 1.2 V dropout."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "transistor",
         "bjt",
         "npn",
@@ -373,6 +653,137 @@
     {
       "thumbnail": "",
       "tags": [
+        "boost",
+        "step up",
+        "converter",
+        "dc-dc",
+        "switching",
+        "ncp1400",
+        "5v",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "5",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "5"
+      },
+      "pinCount": 3,
+      "id": "boost-ncp1400",
+      "tagName": "velxio-boost-ncp1400",
+      "name": "Boost Converter (NCP1400)",
+      "category": "analog",
+      "description": "Step-up switching converter. Sets its output to vout (V) and cannot output less than its input. About 85% efficient: the input supplies the output power divided by 0.85."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "bridge rectifier",
+        "full wave",
+        "diode bridge",
+        "ac dc",
+        "power",
+        "rectifier",
+        "1a"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "id": "bridge-rectifier-1a",
+      "tagName": "velxio-bridge-rectifier-1a",
+      "name": "Bridge Rectifier (1A)",
+      "category": "analog",
+      "description": "Four-diode full-wave bridge rectifier. AC1/AC2 are the alternating-current inputs; + and − are the DC output rails."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "scr",
+        "thyristor",
+        "silicon",
+        "controlled",
+        "rectifier",
+        "high",
+        "voltage",
+        "switch",
+        "800v",
+        "12a",
+        "bt151"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "scr-bt151-800r",
+      "tagName": "velxio-scr-bt151-800r",
+      "name": "BT151-800R SCR",
+      "category": "analog",
+      "description": "Silicon-controlled rectifier with anode (A), gate (G), and cathode (K); 800 V / 12 A RMS class. SPICE uses a gate-controlled switch approximation and does not model latching, holding current, commutation, or surge ratings."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "triac",
+        "thyristor",
+        "ac",
+        "switch",
+        "mains",
+        "600v",
+        "16a",
+        "bta16"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "triac-bta16-600b",
+      "tagName": "velxio-triac-bta16-600b",
+      "name": "BTA16-600B TRIAC",
+      "category": "analog",
+      "description": "Bidirectional AC thyristor with A1, A2, and gate (G); 600 V / 16 A RMS class. SPICE uses a gate-controlled bidirectional switch approximation and does not model latching, quadrant sensitivity, commutation, or thermal behavior."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "buck",
+        "step down",
+        "converter",
+        "dc-dc",
+        "switching",
+        "lm2596",
+        "power",
+        "regulator"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "5",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "5"
+      },
+      "pinCount": 4,
+      "id": "buck-lm2596",
+      "tagName": "velxio-buck-lm2596",
+      "name": "Buck Converter (LM2596)",
+      "category": "analog",
+      "description": "Step-down switching converter. Sets its output to vout (V), up to about 0.5 V below its input. About 90% efficient: the input supplies the output power divided by 0.9."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "battery",
         "source",
         "coin",
@@ -388,6 +799,56 @@
       "name": "Coin Cell (CR2032, 3V)",
       "category": "analog",
       "description": "Lithium coin cell. 3V, high ESR (~10Ω) — limits peak current."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "capacitor",
+        "dc link",
+        "bulk",
+        "inverter",
+        "power",
+        "energy storage"
+      ],
+      "properties": [
+        {
+          "name": "capacitance",
+          "type": "string",
+          "defaultValue": "4700u",
+          "control": "text",
+          "description": "Capacitance (for example 4700u)"
+        },
+        {
+          "name": "esr",
+          "type": "string",
+          "defaultValue": "20m",
+          "control": "text",
+          "description": "Equivalent series resistance (ohms)"
+        },
+        {
+          "name": "voltageRating",
+          "type": "string",
+          "defaultValue": "100",
+          "control": "text",
+          "description": "Warning-only voltage rating (V)"
+        }
+      ],
+      "defaultValues": {
+        "capacitance": "4700u",
+        "esr": "20m",
+        "voltageRating": "100"
+      },
+      "pinCount": 2,
+      "id": "dc-link-capacitor",
+      "tagName": "velxio-dc-link-capacitor",
+      "name": "DC-Link Bulk Capacitor",
+      "category": "analog",
+      "description": "High-energy DC-link capacitor primitive for switched converters and inverter studies. The SPICE model is a lumped capacitor with ESR; choose voltage, ripple-current, and temperature ratings separately. This is not a safety-certified 4 kW design.",
+      "ratings": {
+        "kind": "capacitor",
+        "vMax": 100,
+        "source": "Fritzing 22.5 mm polypropylene capacitor artwork; rating is a conservative simulation default and must be replaced for a real part."
+      }
     },
     {
       "thumbnail": "",
@@ -448,6 +909,49 @@
     {
       "thumbnail": "",
       "tags": [
+        "power",
+        "analog",
+        "bridge",
+        "rectifier",
+        "full",
+        "wave",
+        "12a",
+        "gbpc12",
+        "ac",
+        "dc",
+        "converter"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "id": "bridge-rectifier-12a",
+      "tagName": "velxio-bridge-rectifier-12a",
+      "name": "GBPC12 12 A Bridge Rectifier",
+      "category": "analog",
+      "description": "Four-terminal full-wave bridge rectifier (AC1, AC2, +, −), 12 A class. Voltage grade varies across GBPC12 variants; this catalog entry is a generic 12 A family approximation, not a specific voltage suffix."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "charge pump",
+        "negative rail",
+        "switched capacitor",
+        "voltage inverter"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 8,
+      "id": "ic-icl7660",
+      "tagName": "velxio-ic-icl7660",
+      "name": "ICL7660 Charge-Pump Inverter",
+      "category": "analog",
+      "description": "Switched-capacitor inverter. Wire an external flying capacitor across CAP+ and CAP− and a reservoir capacitor from ground to VOUT. Educational switching model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "opamp",
         "amplifier",
         "ideal",
@@ -462,6 +966,118 @@
       "name": "Ideal Op-Amp",
       "category": "analog",
       "description": "Idealized operational amplifier: a gain of 10^6 (very high, not infinite), infinite input impedance, no supply and no saturation. Use for textbook circuits where real-chip limitations are irrelevant."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "sic",
+        "silicon",
+        "carbide",
+        "schottky",
+        "rectifier",
+        "diode",
+        "650v",
+        "10a",
+        "idh10g65c5"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "diode-sic-idh10g65c5",
+      "tagName": "velxio-diode-sic-idh10g65c5",
+      "name": "IDH10G65C5 650 V SiC Schottky",
+      "category": "analog",
+      "description": "650 V / 10 A silicon-carbide Schottky rectifier. The static model approximates forward conduction and breakdown; it omits temperature, capacitance, and switching-loss detail."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "igbt",
+        "transistor",
+        "high",
+        "voltage",
+        "switch",
+        "inverter",
+        "600v",
+        "15a",
+        "infineon"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "igbt-ikp15n60t",
+      "tagName": "velxio-igbt-ikp15n60t",
+      "name": "IKP15N60T 600 V IGBT",
+      "category": "analog",
+      "description": "3-pin N-channel IGBT (C, G, E), commonly used in high-voltage switching. The educational switch model includes a simple antiparallel diode; it is not a datasheet transient, thermal, or safe-operating-area model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "igbt",
+        "transistor",
+        "high",
+        "voltage",
+        "switch",
+        "inverter",
+        "1200v",
+        "40a",
+        "infineon"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "igbt-ikw40n120h3",
+      "tagName": "velxio-igbt-ikw40n120h3",
+      "name": "IKW40N120H3 1200 V IGBT",
+      "category": "analog",
+      "description": "1200 V / 40 A-class IGBT (C, G, E). The simple educational switch model includes an antiparallel diode; it omits switching tail, thermal limits, and safe-operating-area behavior. Datasheet current is case-temperature dependent."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "current sense",
+        "current sensor",
+        "shunt amplifier",
+        "high side",
+        "low side"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "id": "ic-ina180a1",
+      "tagName": "velxio-ic-ina180a1",
+      "name": "INA180A1 Current-Sense Amplifier",
+      "category": "analog",
+      "description": "20 V/V current-sense amplifier for use across an external shunt. Its analog output depends on the differential input and supply rails. Educational DC model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "ir2110",
+        "gate-driver",
+        "half-bridge",
+        "mosfet",
+        "power",
+        "analog"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 9,
+      "id": "ic-ir2110",
+      "tagName": "velxio-ic-ir2110",
+      "name": "IR2110 Half-Bridge Gate Driver IC",
+      "category": "analog",
+      "description": "High- and low-side MOSFET gate-driver IC. Educational behavioral model exposes HIN/LIN/SD logic and HO/LO gate outputs; bootstrap and dead-time details are not switch-level modeled."
     },
     {
       "thumbnail": "",
@@ -545,6 +1161,98 @@
     {
       "thumbnail": "",
       "tags": [
+        "ldo",
+        "regulator",
+        "linear",
+        "5v",
+        "low dropout",
+        "ka78r05",
+        "power",
+        "voltage regulator"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ldo-ka78r05",
+      "tagName": "velxio-ldo-ka78r05",
+      "name": "KA78R05 5V LDO Regulator",
+      "category": "analog",
+      "description": "Low-dropout 5 V linear regulator: holds 5 V once the input is about 0.5 V above it. The voltage it drops is dissipated as heat."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "l7812",
+        "7812",
+        "78xx",
+        "linear",
+        "regulator",
+        "power",
+        "analog"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ic-l7812",
+      "tagName": "velxio-ic-l7812",
+      "name": "L7812 +12V Linear Regulator IC",
+      "category": "analog",
+      "description": "Fixed +12 V three-terminal linear regulator IC. Dedicated IC catalog entry for the KiCad L78xx convention; behavioral model includes approximately 2 V dropout."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ldo",
+        "regulator",
+        "linear",
+        "3.3v",
+        "lm1117",
+        "low dropout",
+        "power",
+        "voltage regulator"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "string",
+          "defaultValue": "3.3",
+          "control": "text",
+          "description": "Output voltage setpoint (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": "3.3"
+      },
+      "pinCount": 3,
+      "id": "ldo-lm1117",
+      "tagName": "velxio-ldo-lm1117",
+      "name": "LDO (LM1117-3.3)",
+      "category": "analog",
+      "description": "3.3 V low-dropout regulator: holds vout (3.3 V by default) once the input is at least 1.2 V above it. The voltage it drops is dissipated as heat."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "lipo",
+        "charger",
+        "battery",
+        "li-ion",
+        "mcp73831",
+        "power"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "id": "lipo-charger-mcp73831",
+      "tagName": "velxio-lipo-charger-mcp73831",
+      "name": "LiPo Charger (MCP73831)",
+      "category": "analog",
+      "description": "Single-cell LiPo charger. Holds the battery at 4.2 V while VIN is at least 0.3 V above it, and drops out below that. Charge current is not limited: the battery takes whatever its own resistance allows."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "regulator",
         "linear",
         "lm317",
@@ -559,6 +1267,25 @@
       "name": "LM317 (Adjustable Linear Regulator)",
       "category": "analog",
       "description": "Adjustable +1.25V to +37V linear regulator. V_out = 1.25·(1 + R2/R1). Versatile workhorse."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "ldo",
+        "linear regulator",
+        "adjustable regulator",
+        "feedback"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ic-lm317",
+      "tagName": "velxio-ic-lm317",
+      "name": "LM317 Adjustable Linear Regulator",
+      "category": "analog",
+      "description": "Adjustable positive regulator: an external resistor divider sets the output. Behavioral model includes input headroom and current limiting; not a thermal or stability model."
     },
     {
       "thumbnail": "",
@@ -600,6 +1327,25 @@
     {
       "thumbnail": "",
       "tags": [
+        "power",
+        "analog",
+        "shunt reference",
+        "voltage reference",
+        "2.5v",
+        "precision reference"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "ic-lm4040-2v5",
+      "tagName": "velxio-ic-lm4040-2v5",
+      "name": "LM4040-2.5 Shunt Reference",
+      "category": "analog",
+      "description": "Fixed 2.5 V shunt reference with a load-dependent knee. Connect a current-limiting resistor in series with the supply. Educational DC model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "opamp",
         "amplifier",
         "lm741",
@@ -618,6 +1364,193 @@
     {
       "thumbnail": "",
       "tags": [
+        "power",
+        "analog",
+        "dual",
+        "schottky",
+        "common",
+        "cathode",
+        "rectifier",
+        "100v",
+        "10a",
+        "mbr20100ct"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "diode-dual-schottky-mbr20100ct",
+      "tagName": "velxio-diode-dual-schottky-mbr20100ct",
+      "name": "MBR20100CT Dual Schottky",
+      "category": "analog",
+      "description": "Dual common-cathode Schottky rectifier: two 100 V / 10 A legs (A1, A2, K). Static educational diode models omit package thermal coupling and transient recovery."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "voltage supervisor",
+        "brownout",
+        "reset",
+        "power on reset"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ic-mcp100-300",
+      "tagName": "velxio-ic-mcp100-300",
+      "name": "MCP100-300 Voltage Supervisor",
+      "category": "analog",
+      "description": "Supply supervisor with an active-low reset near the nominal 2.93 V trip point. Educational model; models a nominal reset delay, not a precision timing reference."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "mp1584",
+        "buck",
+        "step-down",
+        "switching",
+        "regulator",
+        "power",
+        "dc-dc"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 5,
+          "control": "number",
+          "min": 0.8,
+          "max": 28,
+          "description": "Regulated output voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 5
+      },
+      "pinCount": 4,
+      "id": "ic-mp1584",
+      "tagName": "velxio-ic-mp1584",
+      "name": "MP1584 Buck Regulator IC",
+      "category": "analog",
+      "description": "Monolithic step-down switching regulator IC. VIN+/VIN- feed the converter and OUT+/OUT- provide the regulated rail. Educational behavioral model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "solar",
+        "mppt",
+        "maximum",
+        "point",
+        "tracker",
+        "photovoltaic",
+        "pv",
+        "battery",
+        "charger",
+        "bq24650"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "id": "mppt-solar-charger",
+      "tagName": "velxio-mppt-solar-charger",
+      "name": "MPPT Solar Charger Module",
+      "category": "analog",
+      "description": "Four-terminal PV-to-battery charge-controller module (PV+, PV-, BAT+, BAT-), inspired by MPPT charger architectures such as TI BQ24650. Educational model only: a bounded charge-current approximation, not the BQ24650 IC pinout or a perturb-and-observe control-loop model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "mosfet",
+        "nmos",
+        "power",
+        "switch",
+        "transistor",
+        "through-hole"
+      ],
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink for thermal checks",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
+      "pinCount": 3,
+      "id": "mosfet-n-power",
+      "tagName": "velxio-mosfet-n-power",
+      "name": "N-Channel Power MOSFET",
+      "category": "analog",
+      "description": "Through-hole N-channel power MOSFET. VDMOS simulation includes gate threshold, on resistance, capacitances, body diode, and 55 V avalanche breakdown behavior.",
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 55,
+        "iMax": 30,
+        "pMax": 75,
+        "pMaxHeatsink": 150,
+        "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
+      }
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "bd237",
+        "npn",
+        "transistor",
+        "bjt",
+        "power transistor",
+        "2a",
+        "power"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "bjt-bd237",
+      "tagName": "velxio-bjt-bd237",
+      "name": "NPN Power Transistor (BD237)",
+      "category": "analog",
+      "description": "NPN power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "mosfet",
+        "pmos",
+        "p-channel",
+        "power",
+        "high side",
+        "switch",
+        "transistor"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "mosfet-p-power",
+      "tagName": "velxio-mosfet-p-power",
+      "name": "P-Channel Power MOSFET",
+      "category": "analog",
+      "description": "P-channel high-side power MOSFET. Drain, gate, and source follow the standard KiCad transistor pin naming.",
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 60,
+        "iMax": 10,
+        "iPulse": 30,
+        "pMax": 2.5,
+        "pMaxHeatsink": 60,
+        "source": "Educational 60 V / 10 A class P-channel power MOSFET simulation default."
+      }
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "optocoupler",
         "optoisolator",
         "pc817",
@@ -632,6 +1565,98 @@
       "name": "PC817 (Optocoupler)",
       "category": "analog",
       "description": "Single-channel optocoupler. CTR 80–600% (typ. 100%). Higher drive than 4N25, commonly used for MCU-to-mains isolation."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "bd238",
+        "pnp",
+        "transistor",
+        "bjt",
+        "power transistor",
+        "2a",
+        "power"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "bjt-bd238",
+      "tagName": "velxio-bjt-bd238",
+      "name": "PNP Power Transistor (BD238)",
+      "category": "analog",
+      "description": "PNP power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "h-bridge",
+        "bridge",
+        "inverter",
+        "motor",
+        "power",
+        "switching",
+        "dc-ac"
+      ],
+      "properties": [
+        {
+          "name": "deadTime",
+          "type": "string",
+          "defaultValue": "2u",
+          "control": "text",
+          "description": "Documentation-only dead-time target (seconds)"
+        },
+        {
+          "name": "voltageRating",
+          "type": "string",
+          "defaultValue": "60",
+          "control": "text",
+          "description": "Warning-only high-load voltage rating (V)"
+        },
+        {
+          "name": "currentRating",
+          "type": "string",
+          "defaultValue": "10",
+          "control": "text",
+          "description": "Warning-only continuous current rating (A)"
+        }
+      ],
+      "defaultValues": {
+        "deadTime": "2u",
+        "voltageRating": "60",
+        "currentRating": "10"
+      },
+      "pinCount": 13,
+      "id": "h-bridge-power",
+      "tagName": "velxio-h-bridge-power",
+      "name": "Power H-Bridge Module",
+      "category": "analog",
+      "description": "Four-channel high-load H-bridge interface primitive sourced from Fritzing h-bridge artwork. It exposes logic controls, high-load VPOWER, and four switched outputs for topology studies; the behavioural model is not a validated MOSFET/IGBT bridge, gate driver, dead-time, thermal, EMI, or 4 kW inverter model.",
+      "ratings": {
+        "kind": "h-bridge",
+        "vMax": 60,
+        "iMax": 10,
+        "source": "Fritzing h-bridge module artwork; ratings are conservative simulation defaults, not a validated 4 kW assembly."
+      }
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "diode",
+        "schottky",
+        "power",
+        "rectifier",
+        "low drop",
+        "protection",
+        "1a"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "diode-schottky-power",
+      "tagName": "velxio-diode-schottky-power",
+      "name": "Power Schottky Diode",
+      "category": "analog",
+      "description": "Low-forward-drop power Schottky diode for rectification and reverse-polarity protection. Modelled as a 40 V, 1 A class device."
     },
     {
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/>\n      <rect x=\"10\" y=\"14\" width=\"44\" height=\"30\" fill=\"#2a3548\" rx=\"3\" stroke=\"#4a5878\"/>\n      <text x=\"32\" y=\"30\" text-anchor=\"middle\" font-size=\"9\" font-family=\"monospace\" fill=\"#4ade80\" font-weight=\"bold\">5.00V</text>\n      <text x=\"32\" y=\"40\" text-anchor=\"middle\" font-size=\"7\" font-family=\"monospace\" fill=\"#fbbf24\">1.00A</text>\n      <circle cx=\"18\" cy=\"52\" r=\"3\" fill=\"#dc2626\"/>\n      <circle cx=\"46\" cy=\"52\" r=\"3\" fill=\"#0f172a\" stroke=\"#64748b\"/>\n      <text x=\"32\" y=\"60\" text-anchor=\"middle\" font-size=\"6\" fill=\"#9d9d9d\">PSU</text>\n    </svg>",
@@ -699,6 +1724,49 @@
     {
       "thumbnail": "",
       "tags": [
+        "power",
+        "analog",
+        "ptc",
+        "resettable",
+        "fuse",
+        "polyfuse",
+        "overcurrent",
+        "protection",
+        "ruef090",
+        "0.9a"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "ptc-ruef090",
+      "tagName": "velxio-ptc-ruef090",
+      "name": "RUEF090 Resettable PTC Fuse",
+      "category": "analog",
+      "description": "Resettable polymer PTC fuse, 0.90 A hold / 1.80 A trip at 20 °C, 30 V maximum. Simulation is a fixed small series resistance; temperature rise, trip time, and reset behavior are not modeled."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "sg3525",
+        "pwm",
+        "controller",
+        "smps",
+        "power",
+        "analog"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 16,
+      "id": "ic-sg3525",
+      "tagName": "velxio-ic-sg3525",
+      "name": "SG3525 PWM Controller IC",
+      "category": "analog",
+      "description": "PWM switching power-supply controller IC. Pin-complete educational model exposes timing, feedback, shutdown, reference, and complementary output pins; oscillator/control-loop dynamics are simplified."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "signal-generator",
         "source",
         "ac",
@@ -756,6 +1824,95 @@
     {
       "thumbnail": "",
       "tags": [
+        "tvs",
+        "transient",
+        "surge",
+        "protection",
+        "diode",
+        "sma",
+        "power"
+      ],
+      "properties": [
+        {
+          "name": "standoff",
+          "type": "string",
+          "defaultValue": "18",
+          "control": "text",
+          "description": "Nominal standoff voltage (V) before the clamp conducts"
+        }
+      ],
+      "defaultValues": {
+        "standoff": "18"
+      },
+      "pinCount": 2,
+      "id": "tvs-sma",
+      "tagName": "velxio-tvs-sma",
+      "name": "SMA TVS Protection Diode",
+      "category": "analog",
+      "description": "Bidirectional-style SMA transient-voltage suppressor footprint represented as a unidirectional clamp in the simulator. Use it across a power rail to absorb over-voltage transients.",
+      "ratings": {
+        "kind": "tvs",
+        "vMax": 600,
+        "iMax": 10,
+        "source": "SparkFun SMA TVS diode Fritzing part; exact clamp current depends on the selected device."
+      }
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "solar",
+        "panel",
+        "photovoltaic",
+        "pv",
+        "power",
+        "renewable",
+        "6v"
+      ],
+      "properties": [
+        {
+          "name": "light",
+          "type": "string",
+          "defaultValue": "100",
+          "control": "text",
+          "description": "Sunlight, percent of full sun (0-100)"
+        }
+      ],
+      "defaultValues": {
+        "light": "100"
+      },
+      "pinCount": 2,
+      "id": "solar-panel-6v",
+      "tagName": "velxio-solar-panel-6v",
+      "name": "Solar Panel (6V)",
+      "category": "analog",
+      "description": "Small 6 V solar panel: about 100 mA short-circuit at full sun, open-circuit near 6 V. Its current falls as the load pulls its voltage up toward open-circuit, so it acts like a current source feeding a diode."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "ultrafast",
+        "fast",
+        "recovery",
+        "rectifier",
+        "diode",
+        "600v",
+        "8a",
+        "stth8r06"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "diode-ultrafast-stth8r06",
+      "tagName": "velxio-diode-ultrafast-stth8r06",
+      "name": "STTH8R06 Ultrafast Rectifier",
+      "category": "analog",
+      "description": "600 V / 8 A ultrafast recovery rectifier diode. The static SPICE diode is an educational approximation and does not reproduce reverse-recovery charge or thermal behavior."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "opamp",
         "amplifier",
         "tl072",
@@ -771,6 +1928,165 @@
       "name": "TL072 (JFET Op-Amp)",
       "category": "analog",
       "description": "JFET-input op-amp (one channel of the dual). Very high input impedance, low noise: audio and instrumentation. Power it through V+ and V-; the output stays about 2 V inside each rail. Unwired, it runs from the board's logic rail and ground."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "shunt reference",
+        "voltage reference",
+        "feedback",
+        "shunt regulator"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "id": "ic-tl431",
+      "tagName": "velxio-ic-tl431",
+      "name": "TL431 Adjustable Shunt Reference",
+      "category": "analog",
+      "description": "Programmable shunt reference: sinks cathode current in response to its REF-to-anode voltage. Use a series feed resistor. Educational DC model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "tp4056",
+        "li-ion",
+        "lithium",
+        "charger",
+        "battery",
+        "power",
+        "analog"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 4.2,
+          "control": "number",
+          "min": 3.6,
+          "max": 4.2,
+          "description": "Battery regulation voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 4.2
+      },
+      "pinCount": 5,
+      "id": "ic-tp4056",
+      "tagName": "velxio-ic-tp4056",
+      "name": "TP4056 Li-Ion Charger IC",
+      "category": "analog",
+      "description": "Single-cell Li-Ion charger IC. VIN charges BAT to 4.2 V; PROG selects charge current and ST indicates charge status. Educational behavioral model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "load switch",
+        "power distribution",
+        "high side",
+        "enable"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "id": "ic-tps22919",
+      "tagName": "velxio-ic-tps22919",
+      "name": "TPS22919 Load Switch",
+      "category": "analog",
+      "description": "Active-high load switch that passes its input rail to the output when enabled. Educational steady-state model, not a fault or timing model."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "transformer",
+        "coil",
+        "isolation",
+        "step up",
+        "step down",
+        "ac",
+        "power",
+        "winding"
+      ],
+      "properties": [
+        {
+          "name": "ratio",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "text",
+          "description": "Secondary to primary turns ratio (N2/N1)"
+        }
+      ],
+      "defaultValues": {
+        "ratio": "1"
+      },
+      "pinCount": 4,
+      "id": "transformer",
+      "tagName": "velxio-transformer",
+      "name": "Transformer (PTH)",
+      "category": "analog",
+      "description": "Two-winding transformer, 10 mH primary, coupling k = 0.98. Secondary voltage is the primary times the turns ratio; it passes only AC, so use it with an AC source or a switching circuit."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "power",
+        "analog",
+        "mov",
+        "varistor",
+        "metal",
+        "oxide",
+        "surge",
+        "overvoltage",
+        "protection",
+        "275vac",
+        "v10e275p"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "mov-v10e275p",
+      "tagName": "velxio-mov-v10e275p",
+      "name": "V10E275P 275 VAC MOV",
+      "category": "analog",
+      "description": "10 mm metal-oxide varistor for 275 VAC nominal circuits. Datasheet clamp is about 710 V at 25 A; the SPICE model uses a symmetric static knee and does not model surge energy, aging, or thermal failure."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "ic",
+        "xl6009",
+        "boost",
+        "step-up",
+        "switching",
+        "regulator",
+        "power",
+        "dc-dc"
+      ],
+      "properties": [
+        {
+          "name": "vout",
+          "type": "number",
+          "defaultValue": 12,
+          "control": "number",
+          "min": 5,
+          "max": 35,
+          "description": "Regulated output voltage (V)"
+        }
+      ],
+      "defaultValues": {
+        "vout": 12
+      },
+      "pinCount": 3,
+      "id": "ic-xl6009",
+      "tagName": "velxio-ic-xl6009",
+      "name": "XL6009 Boost Regulator IC",
+      "category": "analog",
+      "description": "Step-up switching regulator IC. VIN powers the converter and VOUT rises above the input to the configured setpoint. Educational behavioral model."
     },
     {
       "id": "arduino-mega",
@@ -1632,6 +2948,25 @@
     {
       "thumbnail": "",
       "tags": [
+        "motor driver",
+        "h-bridge",
+        "tb6612",
+        "dual",
+        "dc motor",
+        "power"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 14,
+      "id": "motor-driver-tb6612fng",
+      "tagName": "velxio-motor-driver-tb6612fng",
+      "name": "Motor Driver (TB6612FNG)",
+      "category": "electromech",
+      "description": "Dual H-bridge motor driver. IN1/IN2 set each channel's direction and STBY low disables both. PWM low is a short brake, so tie PWM high for full speed. Modelled as a quasi-static logic gate, not an average."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "relay",
         "electromechanical",
         "switch",
@@ -2459,6 +3794,25 @@
       "description": "2-input XOR logic gate. Output Y = A ⊕ B."
     },
     {
+      "thumbnail": "",
+      "tags": [
+        "fan",
+        "dc fan",
+        "motor",
+        "5v",
+        "cooling",
+        "rotating"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "dc-fan",
+      "tagName": "velxio-dc-fan",
+      "name": "5V DC Fan",
+      "category": "motors",
+      "description": "Two-terminal 5 V DC fan. The simplified electrical model draws about 80 mA at 5 V and animates the rotor from solved current; it does not model airflow."
+    },
+    {
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/>\n    <rect x=\"16\" y=\"7\" width=\"32\" height=\"50\" rx=\"3\" fill=\"#0b3d2e\" stroke=\"#2d8f5a\" stroke-width=\"0.8\"/>\n    <rect x=\"25\" y=\"25\" width=\"14\" height=\"14\" rx=\"1\" fill=\"#15151a\" stroke=\"#333\"/>\n    <text x=\"32\" y=\"19\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"6\" fill=\"#cfe8d8\" font-weight=\"bold\">A4988</text>\n    <g fill=\"#d4af37\"><rect x=\"11\" y=\"14\" width=\"5\" height=\"2\"/><rect x=\"11\" y=\"22\" width=\"5\" height=\"2\"/><rect x=\"11\" y=\"30\" width=\"5\" height=\"2\"/><rect x=\"11\" y=\"38\" width=\"5\" height=\"2\"/><rect x=\"48\" y=\"14\" width=\"5\" height=\"2\"/><rect x=\"48\" y=\"22\" width=\"5\" height=\"2\"/><rect x=\"48\" y=\"30\" width=\"5\" height=\"2\"/><rect x=\"48\" y=\"38\" width=\"5\" height=\"2\"/></g>\n    <text x=\"32\" y=\"51\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"5\" fill=\"#8fbfa6\">STEP/DIR</text></svg>",
       "tags": [
         "a4988",
@@ -2639,25 +3993,6 @@
         "stepper motor",
         "stepper",
         "motor"
-      ]
-    },
-    {
-      "id": "dc-fan",
-      "tagName": "velxio-dc-fan",
-      "name": "5V DC Fan",
-      "category": "motors",
-      "thumbnail": "",
-      "description": "Two-terminal 5 V DC fan. The simplified electrical model draws about 80 mA at 5 V and animates the rotor from solved current; it does not model airflow.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "tags": [
-        "fan",
-        "dc fan",
-        "motor",
-        "5v",
-        "cooling",
-        "rotating"
       ]
     },
     {
@@ -5184,1201 +6519,6 @@
         "motion",
         "sensor"
       ]
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "battery",
-        "pack",
-        "bench",
-        "aaa",
-        "6v",
-        "power",
-        "source",
-        "cells"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "battery-pack-4aaa",
-      "tagName": "velxio-battery-pack-4aaa",
-      "name": "4×AAA Battery Pack (6V)",
-      "category": "analog",
-      "description": "Four AAA cells in series: about 6 V with 0.6 Ω of internal resistance. Wire + to the positive side of the load."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "solar",
-        "panel",
-        "photovoltaic",
-        "pv",
-        "power",
-        "renewable",
-        "6v"
-      ],
-      "properties": [
-        {
-          "name": "light",
-          "type": "string",
-          "defaultValue": "100",
-          "control": "text",
-          "description": "Sunlight, percent of full sun (0-100)"
-        }
-      ],
-      "defaultValues": {
-        "light": "100"
-      },
-      "pinCount": 2,
-      "id": "solar-panel-6v",
-      "tagName": "velxio-solar-panel-6v",
-      "name": "Solar Panel (6V)",
-      "category": "analog",
-      "description": "Small 6 V solar panel: about 100 mA short-circuit at full sun, open-circuit near 6 V. Its current falls as the load pulls its voltage up toward open-circuit, so it acts like a current source feeding a diode."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "fuse",
-        "protection",
-        "overcurrent",
-        "glass",
-        "5x20",
-        "power"
-      ],
-      "properties": [
-        {
-          "name": "rating",
-          "type": "string",
-          "defaultValue": "1",
-          "control": "select",
-          "options": [
-            "0.5",
-            "1",
-            "2",
-            "3",
-            "5",
-            "10"
-          ],
-          "description": "Current rating (A)"
-        }
-      ],
-      "defaultValues": {
-        "rating": "1"
-      },
-      "pinCount": 2,
-      "id": "fuse-5x20",
-      "tagName": "velxio-fuse-5x20",
-      "name": "5×20 mm Fuse",
-      "category": "analog",
-      "description": "5×20 mm glass fuse. Modelled as a 50 mΩ conductor at its rating; the blow state is not modelled yet."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "transformer",
-        "coil",
-        "isolation",
-        "step up",
-        "step down",
-        "ac",
-        "power",
-        "winding"
-      ],
-      "properties": [
-        {
-          "name": "ratio",
-          "type": "string",
-          "defaultValue": "1",
-          "control": "text",
-          "description": "Secondary to primary turns ratio (N2/N1)"
-        }
-      ],
-      "defaultValues": {
-        "ratio": "1"
-      },
-      "pinCount": 4,
-      "id": "transformer",
-      "tagName": "velxio-transformer",
-      "name": "Transformer (PTH)",
-      "category": "analog",
-      "description": "Two-winding transformer, 10 mH primary, coupling k = 0.98. Secondary voltage is the primary times the turns ratio; it passes only AC, so use it with an AC source or a switching circuit."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "ldo",
-        "regulator",
-        "linear",
-        "5v",
-        "low dropout",
-        "ka78r05",
-        "power",
-        "voltage regulator"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "ldo-ka78r05",
-      "tagName": "velxio-ldo-ka78r05",
-      "name": "KA78R05 5V LDO Regulator",
-      "category": "analog",
-      "description": "Low-dropout 5 V linear regulator: holds 5 V once the input is about 0.5 V above it. The voltage it drops is dissipated as heat."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "boost",
-        "step up",
-        "converter",
-        "dc-dc",
-        "switching",
-        "ncp1400",
-        "5v",
-        "power"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "string",
-          "defaultValue": "5",
-          "control": "text",
-          "description": "Output voltage setpoint (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": "5"
-      },
-      "pinCount": 3,
-      "id": "boost-ncp1400",
-      "tagName": "velxio-boost-ncp1400",
-      "name": "Boost Converter (NCP1400)",
-      "category": "analog",
-      "description": "Step-up switching converter. Sets its output to vout (V) and cannot output less than its input. About 85% efficient: the input supplies the output power divided by 0.85."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "buck",
-        "step down",
-        "converter",
-        "dc-dc",
-        "switching",
-        "lm2596",
-        "power",
-        "regulator"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "string",
-          "defaultValue": "5",
-          "control": "text",
-          "description": "Output voltage setpoint (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": "5"
-      },
-      "pinCount": 4,
-      "id": "buck-lm2596",
-      "tagName": "velxio-buck-lm2596",
-      "name": "Buck Converter (LM2596)",
-      "category": "analog",
-      "description": "Step-down switching converter. Sets its output to vout (V), up to about 0.5 V below its input. About 90% efficient: the input supplies the output power divided by 0.9."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "lipo",
-        "charger",
-        "battery",
-        "li-ion",
-        "mcp73831",
-        "power"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 5,
-      "id": "lipo-charger-mcp73831",
-      "tagName": "velxio-lipo-charger-mcp73831",
-      "name": "LiPo Charger (MCP73831)",
-      "category": "analog",
-      "description": "Single-cell LiPo charger. Holds the battery at 4.2 V while VIN is at least 0.3 V above it, and drops out below that. Charge current is not limited: the battery takes whatever its own resistance allows."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "motor driver",
-        "h-bridge",
-        "tb6612",
-        "dual",
-        "dc motor",
-        "power"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 14,
-      "id": "motor-driver-tb6612fng",
-      "tagName": "velxio-motor-driver-tb6612fng",
-      "name": "Motor Driver (TB6612FNG)",
-      "category": "electromech",
-      "description": "Dual H-bridge motor driver. IN1/IN2 set each channel's direction and STBY low disables both. PWM low is a short brake, so tie PWM high for full speed. Modelled as a quasi-static logic gate, not an average."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "ldo",
-        "regulator",
-        "linear",
-        "3.3v",
-        "lm1117",
-        "low dropout",
-        "power",
-        "voltage regulator"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "string",
-          "defaultValue": "3.3",
-          "control": "text",
-          "description": "Output voltage setpoint (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": "3.3"
-      },
-      "pinCount": 3,
-      "id": "ldo-lm1117",
-      "tagName": "velxio-ldo-lm1117",
-      "name": "LDO (LM1117-3.3)",
-      "category": "analog",
-      "description": "3.3 V low-dropout regulator: holds vout (3.3 V by default) once the input is at least 1.2 V above it. The voltage it drops is dissipated as heat."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "bd237",
-        "npn",
-        "transistor",
-        "bjt",
-        "power transistor",
-        "2a",
-        "power"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "bjt-bd237",
-      "tagName": "velxio-bjt-bd237",
-      "name": "NPN Power Transistor (BD237)",
-      "category": "analog",
-      "description": "NPN power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "bd238",
-        "pnp",
-        "transistor",
-        "bjt",
-        "power transistor",
-        "2a",
-        "power"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "bjt-bd238",
-      "tagName": "velxio-bjt-bd238",
-      "name": "PNP Power Transistor (BD238)",
-      "category": "analog",
-      "description": "PNP power transistor, 80 V VCEO, 2 A. Gummel-Poon model from the ON Semiconductor standard set."
-    },
-    {
-      "id": "diode-rectifier-10a",
-      "tagName": "velxio-diode-rectifier-10a",
-      "name": "10A Rectifier Diode",
-      "category": "analog",
-      "description": "High-current axial rectifier diode. The SPICE model uses a forward diode with a 1 V nominal drop and 10 A-class reverse-voltage behavior; it is suitable for power-rail rectification and flyback paths.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "tags": [
-        "diode",
-        "rectifier",
-        "power",
-        "10a",
-        "protection",
-        "flyback"
-      ],
-      "ratings": {
-        "kind": "diode",
-        "vMax": 1000,
-        "iMax": 10,
-        "source": "Fritzing Rectifier Diode 10A part; generic 10 A axial rectifier representation."
-      }
-    },
-    {
-      "id": "tvs-sma",
-      "tagName": "velxio-tvs-sma",
-      "name": "SMA TVS Protection Diode",
-      "category": "analog",
-      "description": "Bidirectional-style SMA transient-voltage suppressor footprint represented as a unidirectional clamp in the simulator. Use it across a power rail to absorb over-voltage transients.",
-      "properties": [
-        {
-          "name": "standoff",
-          "type": "string",
-          "defaultValue": "18",
-          "control": "text",
-          "description": "Nominal standoff voltage (V) before the clamp conducts"
-        }
-      ],
-      "defaultValues": {
-        "standoff": "18"
-      },
-      "pinCount": 2,
-      "tags": [
-        "tvs",
-        "transient",
-        "surge",
-        "protection",
-        "diode",
-        "sma",
-        "power"
-      ],
-      "ratings": {
-        "kind": "tvs",
-        "vMax": 600,
-        "iMax": 10,
-        "source": "SparkFun SMA TVS diode Fritzing part; exact clamp current depends on the selected device."
-      }
-    },
-    {
-      "id": "mosfet-n-power",
-      "tagName": "velxio-mosfet-n-power",
-      "name": "N-Channel Power MOSFET",
-      "category": "analog",
-      "description": "Through-hole N-channel power MOSFET. VDMOS simulation includes gate threshold, on resistance, capacitances, body diode, and 55 V avalanche breakdown behavior.",
-      "properties": [
-        {
-          "name": "heatsink",
-          "type": "boolean",
-          "defaultValue": false,
-          "control": "boolean",
-          "description": "Mounted on a heatsink for thermal checks",
-          "label": "Heatsink"
-        }
-      ],
-      "defaultValues": {
-        "heatsink": false
-      },
-      "pinCount": 3,
-      "tags": [
-        "mosfet",
-        "nmos",
-        "power",
-        "switch",
-        "transistor",
-        "through-hole"
-      ],
-      "ratings": {
-        "kind": "nmos",
-        "vMax": 55,
-        "iMax": 30,
-        "pMax": 75,
-        "pMaxHeatsink": 150,
-        "source": "Generic through-hole N-channel power MOSFET representation; ratings are conservative simulation defaults."
-      }
-    },
-    {
-      "id": "dc-link-capacitor",
-      "tagName": "velxio-dc-link-capacitor",
-      "name": "DC-Link Bulk Capacitor",
-      "category": "analog",
-      "description": "High-energy DC-link capacitor primitive for switched converters and inverter studies. The SPICE model is a lumped capacitor with ESR; choose voltage, ripple-current, and temperature ratings separately. This is not a safety-certified 4 kW design.",
-      "properties": [
-        {
-          "name": "capacitance",
-          "type": "string",
-          "defaultValue": "4700u",
-          "control": "text",
-          "description": "Capacitance (for example 4700u)"
-        },
-        {
-          "name": "esr",
-          "type": "string",
-          "defaultValue": "20m",
-          "control": "text",
-          "description": "Equivalent series resistance (ohms)"
-        },
-        {
-          "name": "voltageRating",
-          "type": "string",
-          "defaultValue": "100",
-          "control": "text",
-          "description": "Warning-only voltage rating (V)"
-        }
-      ],
-      "defaultValues": {
-        "capacitance": "4700u",
-        "esr": "20m",
-        "voltageRating": "100"
-      },
-      "pinCount": 2,
-      "tags": [
-        "capacitor",
-        "dc link",
-        "bulk",
-        "inverter",
-        "power",
-        "energy storage"
-      ],
-      "ratings": {
-        "kind": "capacitor",
-        "vMax": 100,
-        "source": "Fritzing 22.5 mm polypropylene capacitor artwork; rating is a conservative simulation default and must be replaced for a real part."
-      }
-    },
-    {
-      "id": "current-sensor-acs712",
-      "tagName": "velxio-current-sensor-acs712",
-      "name": "ACS712 Current Sensor",
-      "category": "analog",
-      "description": "Isolated Hall-effect current-sensor module primitive with IP+/IP− power path, 5 V supply, and analog VOUT. The simulator uses a nominal 185 mV/A behavioural transfer and is not a substitute for isolation, bandwidth, or protection validation.",
-      "properties": [
-        {
-          "name": "sensitivity",
-          "type": "string",
-          "defaultValue": "185m",
-          "control": "text",
-          "description": "Sensitivity (V/A)"
-        },
-        {
-          "name": "zeroCurrent",
-          "type": "string",
-          "defaultValue": "2.5",
-          "control": "text",
-          "description": "Output at zero current (V)"
-        }
-      ],
-      "defaultValues": {
-        "sensitivity": "185m",
-        "zeroCurrent": "2.5"
-      },
-      "pinCount": 5,
-      "tags": [
-        "current sensor",
-        "acs712",
-        "hall",
-        "feedback",
-        "protection",
-        "inverter",
-        "power"
-      ]
-    },
-    {
-      "id": "h-bridge-power",
-      "tagName": "velxio-h-bridge-power",
-      "name": "Power H-Bridge Module",
-      "category": "analog",
-      "description": "Four-channel high-load H-bridge interface primitive sourced from Fritzing h-bridge artwork. It exposes logic controls, high-load VPOWER, and four switched outputs for topology studies; the behavioural model is not a validated MOSFET/IGBT bridge, gate driver, dead-time, thermal, EMI, or 4 kW inverter model.",
-      "properties": [
-        {
-          "name": "deadTime",
-          "type": "string",
-          "defaultValue": "2u",
-          "control": "text",
-          "description": "Documentation-only dead-time target (seconds)"
-        },
-        {
-          "name": "voltageRating",
-          "type": "string",
-          "defaultValue": "60",
-          "control": "text",
-          "description": "Warning-only high-load voltage rating (V)"
-        },
-        {
-          "name": "currentRating",
-          "type": "string",
-          "defaultValue": "10",
-          "control": "text",
-          "description": "Warning-only continuous current rating (A)"
-        }
-      ],
-      "defaultValues": {
-        "deadTime": "2u",
-        "voltageRating": "60",
-        "currentRating": "10"
-      },
-      "pinCount": 13,
-      "tags": [
-        "h-bridge",
-        "bridge",
-        "inverter",
-        "motor",
-        "power",
-        "switching",
-        "dc-ac"
-      ],
-      "ratings": {
-        "kind": "h-bridge",
-        "vMax": 60,
-        "iMax": 10,
-        "source": "Fritzing h-bridge module artwork; ratings are conservative simulation defaults, not a validated 4 kW assembly."
-      }
-    },
-    {
-      "thumbnail": "",
-      "id": "bridge-rectifier-1a",
-      "tagName": "velxio-bridge-rectifier-1a",
-      "name": "Bridge Rectifier (1A)",
-      "category": "analog",
-      "description": "Four-diode full-wave bridge rectifier. AC1/AC2 are the alternating-current inputs; + and − are the DC output rails.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 4,
-      "tags": [
-        "bridge rectifier",
-        "full wave",
-        "diode bridge",
-        "ac dc",
-        "power",
-        "rectifier",
-        "1a"
-      ]
-    },
-    {
-      "thumbnail": "",
-      "id": "diode-schottky-power",
-      "tagName": "velxio-diode-schottky-power",
-      "name": "Power Schottky Diode",
-      "category": "analog",
-      "description": "Low-forward-drop power Schottky diode for rectification and reverse-polarity protection. Modelled as a 40 V, 1 A class device.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "tags": [
-        "diode",
-        "schottky",
-        "power",
-        "rectifier",
-        "low drop",
-        "protection",
-        "1a"
-      ]
-    },
-    {
-      "thumbnail": "",
-      "id": "zener-power-5v1",
-      "tagName": "velxio-zener-power-5v1",
-      "name": "5.1V Power Zener",
-      "category": "analog",
-      "description": "5.1 V shunt/reference Zener diode for rail clamps and simple over-voltage protection.",
-      "properties": [
-        {
-          "name": "voltage",
-          "type": "number",
-          "defaultValue": 5.1,
-          "control": "number",
-          "min": 1,
-          "max": 100,
-          "description": "Nominal breakdown voltage (V)"
-        }
-      ],
-      "defaultValues": {
-        "voltage": 5.1
-      },
-      "pinCount": 2,
-      "tags": [
-        "diode",
-        "zener",
-        "power",
-        "clamp",
-        "voltage reference",
-        "5.1v",
-        "protection"
-      ]
-    },
-    {
-      "thumbnail": "",
-      "id": "mosfet-p-power",
-      "tagName": "velxio-mosfet-p-power",
-      "name": "P-Channel Power MOSFET",
-      "category": "analog",
-      "description": "P-channel high-side power MOSFET. Drain, gate, and source follow the standard KiCad transistor pin naming.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "tags": [
-        "mosfet",
-        "pmos",
-        "p-channel",
-        "power",
-        "high side",
-        "switch",
-        "transistor"
-      ],
-      "ratings": {
-        "kind": "pmos",
-        "vMax": 60,
-        "iMax": 10,
-        "iPulse": 30,
-        "pMax": 2.5,
-        "pMaxHeatsink": 60,
-        "source": "Educational 60 V / 10 A class P-channel power MOSFET simulation default."
-      }
-    },
-    {
-      "thumbnail": "",
-      "id": "current-shunt-10m",
-      "tagName": "velxio-current-shunt-10m",
-      "name": "10mΩ Current Shunt",
-      "category": "analog",
-      "description": "Low-ohmic current-sense resistor for measuring power-rail current. The resistance is editable and defaults to 10 mΩ.",
-      "properties": [
-        {
-          "name": "resistance",
-          "type": "string",
-          "defaultValue": "10m",
-          "control": "text",
-          "description": "Shunt resistance (ohm)"
-        }
-      ],
-      "defaultValues": {
-        "resistance": "10m"
-      },
-      "pinCount": 2,
-      "tags": [
-        "shunt",
-        "current sense",
-        "current sensor",
-        "resistor",
-        "power",
-        "measurement",
-        "10m"
-      ]
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "ic",
-        "tp4056",
-        "li-ion",
-        "lithium",
-        "charger",
-        "battery",
-        "power",
-        "analog"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "number",
-          "defaultValue": 4.2,
-          "control": "number",
-          "min": 3.6,
-          "max": 4.2,
-          "description": "Battery regulation voltage (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": 4.2
-      },
-      "pinCount": 5,
-      "id": "ic-tp4056",
-      "tagName": "velxio-ic-tp4056",
-      "name": "TP4056 Li-Ion Charger IC",
-      "category": "analog",
-      "description": "Single-cell Li-Ion charger IC. VIN charges BAT to 4.2 V; PROG selects charge current and ST indicates charge status. Educational behavioral model."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "ic",
-        "mp1584",
-        "buck",
-        "step-down",
-        "switching",
-        "regulator",
-        "power",
-        "dc-dc"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "number",
-          "defaultValue": 5,
-          "control": "number",
-          "min": 0.8,
-          "max": 28,
-          "description": "Regulated output voltage (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": 5
-      },
-      "pinCount": 4,
-      "id": "ic-mp1584",
-      "tagName": "velxio-ic-mp1584",
-      "name": "MP1584 Buck Regulator IC",
-      "category": "analog",
-      "description": "Monolithic step-down switching regulator IC. VIN+/VIN- feed the converter and OUT+/OUT- provide the regulated rail. Educational behavioral model."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "ic",
-        "xl6009",
-        "boost",
-        "step-up",
-        "switching",
-        "regulator",
-        "power",
-        "dc-dc"
-      ],
-      "properties": [
-        {
-          "name": "vout",
-          "type": "number",
-          "defaultValue": 12,
-          "control": "number",
-          "min": 5,
-          "max": 35,
-          "description": "Regulated output voltage (V)"
-        }
-      ],
-      "defaultValues": {
-        "vout": 12
-      },
-      "pinCount": 3,
-      "id": "ic-xl6009",
-      "tagName": "velxio-ic-xl6009",
-      "name": "XL6009 Boost Regulator IC",
-      "category": "analog",
-      "description": "Step-up switching regulator IC. VIN powers the converter and VOUT rises above the input to the configured setpoint. Educational behavioral model."
-    },
-    {
-      "id": "ic-ir2110",
-      "tagName": "velxio-ic-ir2110",
-      "name": "IR2110 Half-Bridge Gate Driver IC",
-      "category": "analog",
-      "description": "High- and low-side MOSFET gate-driver IC. Educational behavioral model exposes HIN/LIN/SD logic and HO/LO gate outputs; bootstrap and dead-time details are not switch-level modeled.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 9,
-      "tags": [
-        "ic",
-        "ir2110",
-        "gate-driver",
-        "half-bridge",
-        "mosfet",
-        "power",
-        "analog"
-      ],
-      "thumbnail": ""
-    },
-    {
-      "id": "ic-l7812",
-      "tagName": "velxio-ic-l7812",
-      "name": "L7812 +12V Linear Regulator IC",
-      "category": "analog",
-      "description": "Fixed +12 V three-terminal linear regulator IC. Dedicated IC catalog entry for the KiCad L78xx convention; behavioral model includes approximately 2 V dropout.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "tags": [
-        "ic",
-        "l7812",
-        "7812",
-        "78xx",
-        "linear",
-        "regulator",
-        "power",
-        "analog"
-      ],
-      "thumbnail": ""
-    },
-    {
-      "id": "ic-ams1117",
-      "tagName": "velxio-ic-ams1117",
-      "name": "AMS1117 3.3V LDO IC",
-      "category": "analog",
-      "description": "Low-dropout 3.3 V linear regulator IC. Dedicated IC catalog entry for the AMS1117 SOT-223 convention; behavioral model includes approximately 1.2 V dropout.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "tags": [
-        "ic",
-        "ams1117",
-        "ldo",
-        "linear",
-        "regulator",
-        "3.3v",
-        "power",
-        "analog"
-      ],
-      "thumbnail": ""
-    },
-    {
-      "id": "ic-sg3525",
-      "tagName": "velxio-ic-sg3525",
-      "name": "SG3525 PWM Controller IC",
-      "category": "analog",
-      "description": "PWM switching power-supply controller IC. Pin-complete educational model exposes timing, feedback, shutdown, reference, and complementary output pins; oscillator/control-loop dynamics are simplified.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 16,
-      "tags": [
-        "ic",
-        "sg3525",
-        "pwm",
-        "controller",
-        "smps",
-        "power",
-        "analog"
-      ],
-      "thumbnail": ""
-    },
-    {
-      "id": "ic-acs714",
-      "tagName": "velxio-ic-acs714",
-      "name": "ACS714 Hall Current Sensor IC",
-      "category": "analog",
-      "description": "Hall-effect current sensor IC with isolated current path and analog voltage output. Educational model uses a 2.5 V zero-current output and 185 mV/A nominal sensitivity.",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 5,
-      "tags": [
-        "ic",
-        "acs714",
-        "current-sensor",
-        "hall",
-        "analog",
-        "power"
-      ],
-      "thumbnail": ""
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "igbt",
-        "transistor",
-        "high",
-        "voltage",
-        "switch",
-        "inverter",
-        "600v",
-        "15a",
-        "infineon"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "igbt-ikp15n60t",
-      "tagName": "velxio-igbt-ikp15n60t",
-      "name": "IKP15N60T 600 V IGBT",
-      "category": "analog",
-      "description": "3-pin N-channel IGBT (C, G, E), commonly used in high-voltage switching. The educational switch model includes a simple antiparallel diode; it is not a datasheet transient, thermal, or safe-operating-area model."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "igbt",
-        "transistor",
-        "high",
-        "voltage",
-        "switch",
-        "inverter",
-        "1200v",
-        "40a",
-        "infineon"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "igbt-ikw40n120h3",
-      "tagName": "velxio-igbt-ikw40n120h3",
-      "name": "IKW40N120H3 1200 V IGBT",
-      "category": "analog",
-      "description": "1200 V / 40 A-class IGBT (C, G, E). The simple educational switch model includes an antiparallel diode; it omits switching tail, thermal limits, and safe-operating-area behavior. Datasheet current is case-temperature dependent."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "scr",
-        "thyristor",
-        "silicon",
-        "controlled",
-        "rectifier",
-        "high",
-        "voltage",
-        "switch",
-        "800v",
-        "12a",
-        "bt151"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "scr-bt151-800r",
-      "tagName": "velxio-scr-bt151-800r",
-      "name": "BT151-800R SCR",
-      "category": "analog",
-      "description": "Silicon-controlled rectifier with anode (A), gate (G), and cathode (K); 800 V / 12 A RMS class. SPICE uses a gate-controlled switch approximation and does not model latching, holding current, commutation, or surge ratings."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "triac",
-        "thyristor",
-        "ac",
-        "switch",
-        "mains",
-        "600v",
-        "16a",
-        "bta16"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "triac-bta16-600b",
-      "tagName": "velxio-triac-bta16-600b",
-      "name": "BTA16-600B TRIAC",
-      "category": "analog",
-      "description": "Bidirectional AC thyristor with A1, A2, and gate (G); 600 V / 16 A RMS class. SPICE uses a gate-controlled bidirectional switch approximation and does not model latching, quadrant sensitivity, commutation, or thermal behavior."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "solar",
-        "mppt",
-        "maximum",
-        "point",
-        "tracker",
-        "photovoltaic",
-        "pv",
-        "battery",
-        "charger",
-        "bq24650"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 4,
-      "id": "mppt-solar-charger",
-      "tagName": "velxio-mppt-solar-charger",
-      "name": "MPPT Solar Charger Module",
-      "category": "analog",
-      "description": "Four-terminal PV-to-battery charge-controller module (PV+, PV-, BAT+, BAT-), inspired by MPPT charger architectures such as TI BQ24650. Educational model only: a bounded charge-current approximation, not the BQ24650 IC pinout or a perturb-and-observe control-loop model."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "ptc",
-        "resettable",
-        "fuse",
-        "polyfuse",
-        "overcurrent",
-        "protection",
-        "ruef090",
-        "0.9a"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "ptc-ruef090",
-      "tagName": "velxio-ptc-ruef090",
-      "name": "RUEF090 Resettable PTC Fuse",
-      "category": "analog",
-      "description": "Resettable polymer PTC fuse, 0.90 A hold / 1.80 A trip at 20 °C, 30 V maximum. Simulation is a fixed small series resistance; temperature rise, trip time, and reset behavior are not modeled."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "mov",
-        "varistor",
-        "metal",
-        "oxide",
-        "surge",
-        "overvoltage",
-        "protection",
-        "275vac",
-        "v10e275p"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "mov-v10e275p",
-      "tagName": "velxio-mov-v10e275p",
-      "name": "V10E275P 275 VAC MOV",
-      "category": "analog",
-      "description": "10 mm metal-oxide varistor for 275 VAC nominal circuits. Datasheet clamp is about 710 V at 25 A; the SPICE model uses a symmetric static knee and does not model surge energy, aging, or thermal failure."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "ultrafast",
-        "fast",
-        "recovery",
-        "rectifier",
-        "diode",
-        "600v",
-        "8a",
-        "stth8r06"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "diode-ultrafast-stth8r06",
-      "tagName": "velxio-diode-ultrafast-stth8r06",
-      "name": "STTH8R06 Ultrafast Rectifier",
-      "category": "analog",
-      "description": "600 V / 8 A ultrafast recovery rectifier diode. The static SPICE diode is an educational approximation and does not reproduce reverse-recovery charge or thermal behavior."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "sic",
-        "silicon",
-        "carbide",
-        "schottky",
-        "rectifier",
-        "diode",
-        "650v",
-        "10a",
-        "idh10g65c5"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "diode-sic-idh10g65c5",
-      "tagName": "velxio-diode-sic-idh10g65c5",
-      "name": "IDH10G65C5 650 V SiC Schottky",
-      "category": "analog",
-      "description": "650 V / 10 A silicon-carbide Schottky rectifier. The static model approximates forward conduction and breakdown; it omits temperature, capacitance, and switching-loss detail."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "dual",
-        "schottky",
-        "common",
-        "cathode",
-        "rectifier",
-        "100v",
-        "10a",
-        "mbr20100ct"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 3,
-      "id": "diode-dual-schottky-mbr20100ct",
-      "tagName": "velxio-diode-dual-schottky-mbr20100ct",
-      "name": "MBR20100CT Dual Schottky",
-      "category": "analog",
-      "description": "Dual common-cathode Schottky rectifier: two 100 V / 10 A legs (A1, A2, K). Static educational diode models omit package thermal coupling and transient recovery."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "power",
-        "analog",
-        "bridge",
-        "rectifier",
-        "full",
-        "wave",
-        "12a",
-        "gbpc12",
-        "ac",
-        "dc",
-        "converter"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 4,
-      "id": "bridge-rectifier-12a",
-      "tagName": "velxio-bridge-rectifier-12a",
-      "name": "GBPC12 12 A Bridge Rectifier",
-      "category": "analog",
-      "description": "Four-terminal full-wave bridge rectifier (AC1, AC2, +, −), 12 A class. Voltage grade varies across GBPC12 variants; this catalog entry is a generic 12 A family approximation, not a specific voltage suffix."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "battery",
-        "lead-acid",
-        "sla",
-        "power",
-        "analog",
-        "12v"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "battery-12v-sla",
-      "tagName": "velxio-battery-12v-sla",
-      "name": "12 V lead-acid battery (SLA)",
-      "category": "analog",
-      "description": "12 V sealed lead-acid battery, 6 cells at 2 V. Holds 12 V on its + terminal behind 0.05 ohm of internal resistance; a plateau model, not a charge or discharge curve."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "battery",
-        "lead-acid",
-        "sla",
-        "power",
-        "analog",
-        "24v"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "battery-24v-sla",
-      "tagName": "velxio-battery-24v-sla",
-      "name": "24 V lead-acid battery (SLA)",
-      "category": "analog",
-      "description": "24 V sealed lead-acid battery, 12 cells at 2 V. Holds 24 V on its + terminal behind 0.10 ohm of internal resistance; a plateau model, not a charge or discharge curve."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "battery",
-        "lead-acid",
-        "sla",
-        "power",
-        "analog",
-        "48v"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "battery-48v-sla",
-      "tagName": "velxio-battery-48v-sla",
-      "name": "48 V lead-acid battery (SLA)",
-      "category": "analog",
-      "description": "48 V sealed lead-acid battery, 24 cells at 2 V. Holds 48 V on its + terminal behind 0.20 ohm of internal resistance; a plateau model, not a charge or discharge curve."
     }
   ]
 }

@@ -16,6 +16,8 @@ import type { ComponentForSpice } from './types';
 import { parseValueWithUnits } from './valueParser';
 import { isAuxRailNet } from './boardPinGroups';
 import { LM358_SUBCKT } from './models/lm358Subckt';
+import { kicadReferenceMappers } from './kicadReferenceModels';
+import { KICAD_SUPPLY_MODELS } from './kicadSupplyModels';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
 import { chipBackedPart, chipPinPad } from '../customChips/chipBackedParts';
 import { HC14_VT_NEG_FRACTION, HC14_VT_POS_FRACTION } from '../LogicFamilies';
@@ -704,6 +706,8 @@ function leadAcidPack(
 }
 
 const MAPPERS: Record<string, Mapper> = {
+  ...kicadReferenceMappers,
+  ...KICAD_SUPPLY_MODELS,
   // High-voltage switches use generic voltage-controlled-switch models. No
   // switching tail, latching, thermal, surge, or SOA behavior is implied.
   'igbt-ikp15n60t': (comp, netLookup) => {
@@ -2854,6 +2858,8 @@ export function registerSpiceMapper(id: string, mapper: Mapper): void {
  * 0 V, and every meter read 0 (velxio/velxio-prod#113).
  */
 const PERIODIC_SOURCES: Readonly<Record<string, (comp: ComponentForSpice) => number | null>> = {
+  // The inverter only transfers charge in transient analysis.
+  'ic-icl7660': () => 5000,
   'signal-generator': (comp) =>
     String(comp.properties.waveform ?? 'sine').toLowerCase() === 'dc'
       ? null
@@ -2881,7 +2887,10 @@ export function periodicSourceHz(comp: ComponentForSpice): number | null {
  * (velxio/velxio-prod#164). A part registers itself, as with
  * registerSpiceMapper.
  */
-const SETTLING_PARTS: Record<string, (comp: ComponentForSpice) => number> = {};
+const SETTLING_PARTS: Record<string, (comp: ComponentForSpice) => number> = {
+  // Nominal MCP100 reset timer: allow time past its 350 ms release point.
+  'ic-mcp100-300': () => 0.5,
+};
 
 export function registerPartSettleTime(
   id: string,

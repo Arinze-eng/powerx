@@ -46,6 +46,17 @@ const NC_RE = /^(?:NC|N\.C\.?)(?:[._-]\d+)?$/i;
 const POWER_RE = /^(?:VCC|VDD|VSS|VIN|VOUT|VM|VBAT|VBUS|3V3|5V|12V|24V|48V|V\+|V-?|\+?BATT(?:ERY)?[+-]?|\+|-)$/i;
 const GROUND_RE = /^(?:GND|GROUND|0V|VSS|COM|B-|BAT-|V-)(?:[._-]\d+)?$/i;
 
+// Functional pins that the generic IC-name heuristic cannot infer reliably.
+const POWER_IC_PIN_CONTRACTS: Record<string, { required: string[]; power: string[]; ground: string[] }> = {
+  'ic-lm317': { required: ['IN', 'OUT', 'ADJ'], power: ['IN'], ground: [] },
+  'ic-ina180a1': { required: ['IN+', 'IN-', 'VS', 'OUT', 'GND'], power: ['VS'], ground: ['GND'] },
+  'ic-tps22919': { required: ['VIN', 'VOUT', 'ON', 'GND'], power: ['VIN'], ground: ['GND'] },
+  'ic-mcp100-300': { required: ['VDD', 'VSS', 'RESET'], power: ['VDD'], ground: ['VSS'] },
+  'ic-icl7660': {
+    required: ['V+', 'VOUT', 'GND', 'CAP+', 'CAP-'], power: ['V+'], ground: ['GND'],
+  },
+};
+
 function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -69,6 +80,18 @@ function wireKey(wire: WiringLike): string {
 export function inferPinContract(type: string, pins: readonly string[]) {
   const normalizedType = type.toLowerCase();
   const ncPins = pins.filter((pin) => NC_RE.test(pin));
+  const contract = Object.prototype.hasOwnProperty.call(POWER_IC_PIN_CONTRACTS, normalizedType)
+    ? POWER_IC_PIN_CONTRACTS[normalizedType]
+    : undefined;
+  if (contract) {
+    const requiredPins = pins.filter((pin) => contract.required.includes(pin));
+    return {
+      requiredPins, ncPins,
+      optionalPins: pins.filter((pin) => !requiredPins.includes(pin)),
+      powerPins: pins.filter((pin) => contract.power.includes(pin)),
+      groundPins: pins.filter((pin) => contract.ground.includes(pin)),
+    };
+  }
   const powerPins = pins.filter((pin) => POWER_RE.test(pin) && !GROUND_RE.test(pin));
   const groundPins = pins.filter((pin) => GROUND_RE.test(pin));
   const optionalPins = pins.filter(

@@ -72,3 +72,16 @@ The following artwork was drawn for PowerX and is not copied from KiCad or Fritz
 - diode-ultrafast-stth8r06.svg, diode-sic-idh10g65c5.svg, and diode-dual-schottky-mbr20100ct.svg
 - bridge-rectifier-12a.svg
 - battery-12v-sla.svg, battery-24v-sla.svg, and battery-48v-sla.svg
+
+## Power management additions
+
+The following are original PowerX package illustrations with functional pin labels,
+not copied KiCad symbols or physical footprint drawings.
+
+- `ic-lm317.svg` — schematic reference `Regulator_Linear:LM317_TO-220`.
+- `ic-tl431.svg` — schematic reference `Reference_Voltage:TL431DBZ`.
+- `ic-lm4040-2v5.svg` — schematic reference `Reference_Voltage:LM4040DBZ-2.5`.
+- `ic-ina180a1.svg` — schematic reference `Amplifier_Current:INA180A1`.
+- `ic-tps22919.svg` — schematic reference `Power_Management:TPS22919DCK`.
+- `ic-mcp100-300.svg` — schematic reference `Power_Supervisor:MCP100-300D`.
+- `ic-icl7660.svg` — schematic reference `Regulator_SwitchedCapacitor:ICL7660`.

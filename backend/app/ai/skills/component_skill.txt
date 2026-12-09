@@ -679,6 +679,34 @@ Format: id | name | category, then the description, pins and properties. Use the
   pins: VIN, VOUT, GND
   properties:
     - vout (number, default 12, range 5..35): Regulated output voltage (V)
+- ic-lm317 | LM317 Adjustable Linear Regulator | analog
+  Adjustable positive regulator: an external resistor divider sets the output. Behavioral model includes input headroom and current limiting; not a thermal or stability model.
+  pins: IN, OUT, ADJ
+  properties: none
+- ic-tl431 | TL431 Adjustable Shunt Reference | analog
+  Programmable shunt reference: sinks cathode current in response to its REF-to-anode voltage. Use a series feed resistor. Educational DC model.
+  pins: K, A, REF
+  properties: none
+- ic-lm4040-2v5 | LM4040-2.5 Shunt Reference | analog
+  Fixed 2.5 V shunt reference with a load-dependent knee. Connect a current-limiting resistor in series with the supply. Educational DC model.
+  pins: K, A
+  properties: none
+- ic-ina180a1 | INA180A1 Current-Sense Amplifier | analog
+  20 V/V current-sense amplifier for use across an external shunt. Its analog output depends on the differential input and supply rails. Educational DC model.
+  pins: IN+, IN-, VS, OUT, GND
+  properties: none
+- ic-tps22919 | TPS22919 Load Switch | analog
+  Active-high load switch that passes its input rail to the output when enabled. Educational steady-state model, not a fault or timing model.
+  pins: VIN, VOUT, ON, GND
+  properties: none
+- ic-mcp100-300 | MCP100-300 Voltage Supervisor | analog
+  Supply supervisor with an active-low reset near the nominal 2.93 V trip point. Educational model; models a nominal reset delay, not a precision timing reference.
+  pins: VDD, VSS, RESET
+  properties: none
+- ic-icl7660 | ICL7660 Charge-Pump Inverter | analog
+  Switched-capacitor inverter. Wire an external flying capacitor across CAP+ and CAP− and a reservoir capacitor from ground to VOUT. Educational switching model.
+  pins: V+, VOUT, GND, CAP+, CAP-, LV, OSC, NC
+  properties: none
 - ldo-ka78r05 | KA78R05 5V LDO Regulator | analog
   Low-dropout 5 V linear regulator: holds 5 V once the input is about 0.5 V above it. The voltage it drops is dissipated as heat.
   pins: VIN, VOUT, GND
