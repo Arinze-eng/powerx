@@ -101,8 +101,10 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     _fn(
         "describe_part",
         "Read a part's registry entry before placing it: its pin count, category, every "
-        "property with its type, default, allowed options and range, and its electrical "
-        "ratings (vMax/iMax/pMax) where published. Use it to pick the right property keys "
+        "property with its type, default, allowed options and range, and electrical ratings "
+        "(vMax/iMax/pMax) where published. Types describe accepted JSON values; scalar "
+        "means a string, finite number, boolean or null (subject to options). "
+        "Registry defaults are not simulation results. Use this to pick the right property keys "
         "and values (e.g. a resistor's 'value' and 'power' rating) before add_component. "
         "For power parts, confirm vMax exceeds the worst-case voltage you intend to apply.",
         {"type": _STR},
@@ -137,7 +139,8 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "add_component",
         "Place a part on the canvas. `type` is the part's metadata id from list_parts "
         "(e.g. 'led', 'resistor', 'pushbutton'). Returns the new component id. "
-        "Leave room around existing parts: coordinates are canvas pixels, origin top-left.",
+        "Returns the stored properties as well. Leave room around existing parts: "
+        "coordinates are canvas pixels, origin top-left.",
         {
             "type": _STR,
             "x": _NUM,

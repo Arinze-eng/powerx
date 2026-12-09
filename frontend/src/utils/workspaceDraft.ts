@@ -23,6 +23,13 @@ import { buildVlxPayload } from './vlxFile';
 const DRAFT_KEY = 'velxio_ws_draft';
 const RESTORE_FLAG = 'velxio_ws_restore';
 
+/** Discard a pending login redirect stash before explicitly replacing the workspace.
+ * Throw on blocked storage so the caller can avoid creating an unsafe blank. */
+export function discardStashedWorkspace(): void {
+  sessionStorage.removeItem(RESTORE_FLAG);
+  sessionStorage.removeItem(DRAFT_KEY);
+}
+
 /** True when the workspace holds something worth preserving (a real build,
  *  not just the empty starter board).
  *

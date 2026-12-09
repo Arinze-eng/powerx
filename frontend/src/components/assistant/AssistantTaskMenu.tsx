@@ -16,7 +16,7 @@ function label(status: string | null, checking: boolean, error: boolean): string
   }
 }
 
-export function AssistantTaskMenu() {
+export function AssistantTaskMenu({ onNewBlankProject }: { onNewBlankProject?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const task = useSyncExternalStore(subscribeAssistantTask, getAssistantTaskSnapshot, getAssistantTaskSnapshot);
@@ -40,6 +40,9 @@ export function AssistantTaskMenu() {
       {active && <span className="assistant-task-dot" aria-hidden="true" />}
     </button>
     {open && <div className="assistant-task-dropdown" role="menu">
+      {onNewBlankProject && <button type="button" role="menuitem" className="assistant-task-item" onClick={() => { setOpen(false); onNewBlankProject(); }}>
+        <span aria-hidden="true">＋</span><span>New blank project</span>
+      </button>}
       <div className="assistant-task-heading">Assistant tasks</div>
       <button type="button" role="menuitem" className="assistant-task-item" onClick={openTask}>
         <span className={active ? 'assistant-task-state assistant-task-state--active' : 'assistant-task-state'} aria-hidden="true" />

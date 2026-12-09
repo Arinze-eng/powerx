@@ -4,10 +4,13 @@
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { startSimulation } from '../simulation/spice/start';
 import { useSEO } from '../utils/useSEO';
 import { getLocaleFromPath, localizedPath } from '../i18n/path';
-import { restoreStashedWorkspace } from '../utils/workspaceDraft';
+import { discardStashedWorkspace, restoreStashedWorkspace } from '../utils/workspaceDraft';
+import { startNewBlankProject } from '../lib/newBlankProject';
+import { useVfsStore } from '../store/useVfsStore';
 import { CodeEditor } from '../components/editor/CodeEditor';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { FileExplorer } from '../components/editor/FileExplorer';
@@ -81,6 +84,7 @@ const resizeHandleStyle: React.CSSProperties = {
 
 export const EditorPage: React.FC = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   useSEO({
     title: 'Multi-Board Simulator Editor — Arduino, ESP32, RP2040, RISC-V | Minis Electronics Compiler',
     description:
@@ -299,6 +303,26 @@ export const EditorPage: React.FC = () => {
   const handleNewClick = useCallback(() => {
     setShowNewProjectDialog(true);
   }, []);
+
+  // This command is intentionally separate from the starter picker: it must
+  // fence older server jobs BEFORE touching any project or workspace store.
+  const handleNewBlankProject = useCallback(() => {
+    startNewBlankProject({
+      discardStash: discardStashedWorkspace,
+      clearWorkspace: () => {
+        restoredAssistantJob.current = true; // suppress a pending starter dialog
+        setShowNewProjectDialog(false);
+        clearWorkspaceForStarter();
+        // VFS entries survive board removal and otherwise reappear when a
+        // future board reuses the same ID. A blank project must start fresh.
+        useVfsStore.setState({ boards: {}, selectedNodeId: {} });
+      },
+      navigateToEditor: () => {
+        const locale = getLocaleFromPath(window.location.pathname);
+        navigate(localizedPath('/editor', locale), { replace: true });
+      },
+    });
+  }, [navigate]);
 
   // Track mobile breakpoint
   useEffect(() => {
@@ -644,7 +668,7 @@ export const EditorPage: React.FC = () => {
       <AppHeader
         editorMenu={!isMobile ? <EditorMenuBar /> : undefined}
         editorToolbar={unifiedToolbar}
-        assistantTaskMenu={<AssistantTaskMenu />}
+        assistantTaskMenu={<AssistantTaskMenu onNewBlankProject={handleNewBlankProject} />}
       />
 
       {/* ── Mobile tab bar (top, above panels) ── */}

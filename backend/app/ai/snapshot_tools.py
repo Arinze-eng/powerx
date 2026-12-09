@@ -870,6 +870,30 @@ def _select(ws: dict, board: dict, groups: list) -> None:
     ws['active_board_id'] = board['id']
     _mirror(ws, matches[0]['files'], board)
 
+def _property_type(entry: dict) -> str:
+    """Describe the types actually accepted by _property, not UI control types."""
+    default = entry.get('defaultValue')
+    if isinstance(default, bool):
+        return 'boolean'
+    if isinstance(default, (int, float)):
+        return 'number'
+    # Other properties accept finite JSON scalars unless options restrict them.
+    options = entry.get('options')
+    if options and all(isinstance(option, str) for option in options):
+        return 'string'
+    return 'scalar'
+
+
+def _normalize_property(meta: dict, key: str, value: Any) -> Any:
+    # Compatibility for callers relying on the old LED value metadata, which
+    # incorrectly described this boolean as a string. Do not coerce flip or
+    # similarly named properties on other parts.
+    if meta['id'] == 'led' and key == 'value' and isinstance(value, str):
+        if value == 'true': return True
+        if value == 'false': return False
+    return value
+
+
 def _property(meta: dict, key: str, value: Any) -> None:
     if key == 'rotation':
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value not in (0, 90, 180, 270):
@@ -1134,7 +1158,7 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         if not p: raise ToolError(f'Unknown or unsupported part type "{kind}".')
         props = []
         for entry in p.get('properties',[]):
-            prop = {'name':entry['name'], 'type':entry.get('type'), 'default':entry.get('defaultValue')}
+            prop = {'name':entry['name'], 'type':_property_type(entry), 'default':entry.get('defaultValue')}
             prop.update({key:entry[key] for key in ('options','min','max','description') if key in entry})
             props.append(prop)
         return {'id':kind,'name':p['name'],'category':p['category'],'pins':p.get('pinCount') or None,'properties':props, **({'pin_count_note':'Registry pin count is unavailable; do not assume this part has no pins.'} if not p.get('pinCount') else {}), **{k:p[k] for k in ('description','ratings') if k in p}}
@@ -1179,27 +1203,31 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         if len(components)>=_MAX_ENTRIES: raise ToolError('Too many components.')
         extra = a.get('properties',{})
         if not isinstance(extra,dict): raise ToolError('properties must be an object.')
+        normalized = {}
         for k,v in extra.items():
             if not isinstance(k,str): raise ToolError('Property keys must be strings.')
+            v = _normalize_property(meta, k, v)
             _property(meta,k,v)
-        props = copy.deepcopy(meta.get('defaultValues',{})); props.update(extra)
+            normalized[k] = v
+        props = copy.deepcopy(meta.get('defaultValues',{})); props.update(normalized)
         if kind.startswith('resistor') and 'rotation' not in props:
             props['rotation'] = 90
         cid = kind.replace('-','_')+'_'+uuid.uuid4().hex
         components.append({'id':cid,'metadataId':kind,'x':x,'y':y,'properties':props}); _put(ws,'components_json',components)
-        return {'id':cid,'type':kind,'x':x,'y':y}
+        return {'id':cid,'type':kind,'x':x,'y':y,'properties':copy.deepcopy(props)}
     if name == 'set_property':
         cid = _need(a,'component_id'); key = _need(a,'key')
         if 'value' not in a: raise ToolError('value is required.')
         part = _find(components,cid,'Component'); meta = _PARTS.get(part.get('metadataId'))
         if not meta: raise ToolError('Part type is not available in the offline catalogue.')
-        _property(meta,key,a['value']); wires = _wires(ws)
+        value = _normalize_property(meta,key,a['value'])
+        _property(meta,key,value); wires = _wires(ws)
         if _attached(wires,cid) and not ((part.get('metadataId') == 'led' and key in ('value','color','brightness','lightColor')) or (str(part.get('metadataId', '')).startswith('resistor') and key in ('value','power'))):
             raise ToolError('Changing this property on a wired component may change pin geometry; use the editor.')
         props = part.get('properties',{})
         if not isinstance(props,dict): raise ToolError('Malformed component properties.')
-        props[key] = a['value']; part['properties'] = props; _put(ws,'components_json',components)
-        return {'id':cid,'key':key,'value':a['value']}
+        props[key] = value; part['properties'] = props; _put(ws,'components_json',components)
+        return {'id':cid,'key':key,'value':value}
     if name in ('move_component','move_board'):
         is_board = name == 'move_board'; item_id = _need(a,'board_id' if is_board else 'component_id')
         items = boards if is_board else components; obj = _find(items,item_id,'Board' if is_board else 'Component'); x,y = _coords(a)

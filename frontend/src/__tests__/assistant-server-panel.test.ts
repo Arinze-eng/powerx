@@ -35,13 +35,15 @@ vi.mock('../store/useAssistantHistoryStore', () => {
   const state = { history: [], setHistory: mocks.setHistory, clearHistory: mocks.clearHistory };
   return { useAssistantHistoryStore: Object.assign((selector: (v: typeof state) => unknown) => selector(state), { getState: () => state }) };
 });
-vi.mock('../components/assistant/assistantContext', () => ({ buildProjectContext: () => ({}) }));
+vi.mock('../components/assistant/assistantContext', () => ({ buildProjectContext: () => ({ code: mocks.text.value }) }));
 vi.mock('../components/assistant/assistantTools', () => ({ applyProjectFile: vi.fn(), executeAssistantTool: vi.fn() }));
 vi.mock('../components/assistant/electricalCheck', () => ({ runElectricalCheck: vi.fn() }));
 vi.mock('../services/ComponentRegistry', () => ({ ComponentRegistry: { getInstance: () => ({}) } }));
 
 import { AssistantPanel } from '../components/assistant/AssistantPanel';
+import { ApiError } from '../lib/aiApi';
 import { beginWireGeometryNormalization } from '../lib/wireGeometryNormalization';
+import { detachAssistantWorkspace } from '../lib/assistantWorkspaceEpoch';
 import { isDesignLocked, resetDesignLoop, setDesignLocked } from '../components/assistant/designLoop';
 
 const workspace = { boards_json: '[]', components_json: '[]', wires_json: '[]', file_groups: [] };
@@ -58,6 +60,7 @@ async function click(label: string) { await act(async () => { button(label).clic
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  localStorage.clear();
   resetDesignLoop();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   mocks.capabilities.mockResolvedValue({ vision: false, execution_location: 'server' });
@@ -92,6 +95,25 @@ describe('server assistant panel', () => {
     await click('Load result');
     expect(mocks.load).toHaveBeenCalledWith({ boards: [], fileGroups: {}, components: [], wires: [], activeBoardId: null, aiHistory: [] });
     expect(mocks.setHistory).toHaveBeenCalledWith(view('completed').messages);
+    expect(mocks.clearDraft).toHaveBeenCalledWith('owner-token', { jobId: 'job-1' });
+  });
+
+  it('dismisses only the displayed job\'s draft', async () => {
+    mocks.latest.mockResolvedValue({ job: view('completed') });
+    await click('Open assistant');
+    await click('Dismiss result');
+    expect(mocks.clearDraft).toHaveBeenCalledWith('owner-token', { jobId: 'job-1' });
+  });
+
+  it('clears a missing lookup only if its original request and job still match', async () => {
+    await act(async () => root.unmount());
+    mocks.readDraft.mockResolvedValue({ requestId: 'old-request', jobId: null, projectId: null, expectedHash: 'baseline' });
+    const missing = new ApiError(404, 'not found', null);
+    missing.status = 404;
+    mocks.byRequest.mockRejectedValue(missing);
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); await Promise.resolve(); });
+    expect(mocks.clearDraft).toHaveBeenCalledWith('owner-token', { requestId: 'old-request', jobId: null });
   });
 
   it('loads validated simulator components and preserves their properties', async () => {
@@ -177,6 +199,93 @@ describe('server assistant panel', () => {
 });
 
 describe('server job submission', () => {
+  it('submits without a live or recoverable draft if the epoch cannot be read', async () => {
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue({ ...view('running'), workspace_revision: '1' });
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const original = Storage.prototype.getItem;
+    const blocked = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+      if (key === 'powerx.assistant.workspaceEpoch') throw new DOMException('Blocked', 'SecurityError');
+      return original.call(this, key);
+    });
+    await click('Send');
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.writeDraft).not.toHaveBeenCalled();
+    expect(mocks.checkpoint).not.toHaveBeenCalled();
+    expect(mocks.applyFiles).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('automatic recovery are disabled');
+    blocked.mockRestore();
+    mocks.latest.mockResolvedValue({ job: view('running') });
+    await act(async () => { window.dispatchEvent(new Event('powerx-open-assistant-task')); await Promise.resolve(); });
+    expect(mocks.writeDraft).not.toHaveBeenCalled();
+    expect(mocks.applyFiles).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it('freezes the workspace, context and messages before waiting for draft storage', async () => {
+    let release!: () => void;
+    mocks.writeDraft.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue(view('running'));
+    mocks.text.value = 'old project code';
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build old project');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start).not.toHaveBeenCalled();
+    mocks.text.value = 'new project code';
+    mocks.sim.activeBoardId = 'new-board';
+    mocks.project.workspaceVersion++;
+    detachAssistantWorkspace();
+    await act(async () => { release(); await Promise.resolve(); });
+    expect(mocks.start.mock.calls[0][0]).toMatchObject({
+      workspace: { code: 'old project code', active_board_id: 'board-1' },
+      context: { code: 'old project code' },
+      messages: [{ role: 'user', content: 'Build old project' }],
+    });
+  });
+
+  it('notifies when another tab fences off a live job without cancelling it', async () => {
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue(view('running'));
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    await act(async () => {
+      detachAssistantWorkspace();
+      window.dispatchEvent(new StorageEvent('storage', { key: 'powerx.assistant.workspaceEpoch' }));
+    });
+    expect(container.textContent).toContain('Live updates and automatic restore are paused');
+    expect(container.textContent).toContain('Server assistant jobs continue');
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
+
+  it('notifies when a stale persisted draft is found on recovery', async () => {
+    await act(async () => root.unmount());
+    detachAssistantWorkspace();
+    mocks.readDraft.mockResolvedValue({ requestId: 'old', jobId: 'job-1', projectId: null, expectedHash: 'baseline', workspaceEpoch: null });
+    mocks.latest.mockResolvedValue({ job: view('running') });
+    mocks.get.mockResolvedValue(view('running'));
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    await click('Open assistant');
+    expect(container.textContent).toContain('Live updates and automatic restore are paused');
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
   it('requires reconnect before another send if submission cannot be confirmed', async () => {
     mocks.start.mockRejectedValue(new Error('network lost'));
     await click('Open assistant');
@@ -235,6 +344,39 @@ describe('server job submission', () => {
     expect(mocks.applyFiles).toHaveBeenCalledWith(workspace);
     expect(mocks.load).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Server job: running');
+  });
+
+  it('ignores a checkpoint that arrives after creating a blank workspace', async () => {
+    let release!: (value: ReturnType<typeof view> & { workspace_revision: string }) => void;
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue({ ...view('running'), workspace: null, workspace_revision: '1' });
+    mocks.checkpoint.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Edit');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.checkpoint).toHaveBeenCalled();
+    detachAssistantWorkspace();
+    await act(async () => { release({ ...view('running'), workspace_revision: '1' }); await Promise.resolve(); });
+    expect(mocks.applyFiles).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
+
+  it('does not reconnect an obsolete draft after reload, but still discovers the task', async () => {
+    await act(async () => root.unmount());
+    detachAssistantWorkspace();
+    mocks.readDraft.mockResolvedValue({ requestId: 'old', jobId: 'job-1', projectId: null, expectedHash: 'baseline' });
+    mocks.latest.mockResolvedValue({ job: view('completed') });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    await click('Open assistant');
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Server job: completed');
+    expect(button('Load result')).toBeTruthy();
   });
 
   it('includes an existing browser lock in the submitted snapshot', async () => {

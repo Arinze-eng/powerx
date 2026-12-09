@@ -41,6 +41,15 @@ describe('assistant task hamburger', () => {
     await act(async () => { setAssistantTaskSnapshot({ status: null, checking: false, error: true }); });
     expect(node.textContent).toContain('Check assistant task');
   });
+  it('invokes the new blank project action and closes the menu', async () => {
+    const onNewBlankProject = vi.fn();
+    await act(async () => { root.render(createElement(AssistantTaskMenu, { onNewBlankProject })); });
+    await act(async () => { (node.querySelector('[aria-label="Assistant tasks"]') as HTMLButtonElement).click(); });
+    const item = Array.from(node.querySelectorAll('button')).find((b) => b.textContent?.includes('New blank project'))!;
+    await act(async () => { item.click(); });
+    expect(onNewBlankProject).toHaveBeenCalledOnce();
+    expect(node.querySelector('[role="menu"]')).toBeNull();
+  });
   it('closes on Escape', async () => {
     await act(async () => { (node.querySelector('[aria-label="Assistant tasks"]') as HTMLButtonElement).click(); });
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });

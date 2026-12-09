@@ -194,8 +194,9 @@ async function findBlinkExample(kind: string): Promise<ExampleProject | undefine
  * otherwise a fresh board whose default sketch already blinks the on-board
  * LED (createFileGroup picks the per-board/language blink content).
  */
-async function applyStarter(kind: string | 'blank'): Promise<void> {
+export async function applyStarter(kind: string | 'blank'): Promise<void> {
   clearWorkspaceForStarter();
+  const workspaceVersion = useProjectStore.getState().workspaceVersion;
 
   if (kind !== 'blank') {
     let example: ExampleProject | undefined;
@@ -204,8 +205,13 @@ async function applyStarter(kind: string | 'blank'): Promise<void> {
     } catch {
       example = undefined;
     }
+    if (useProjectStore.getState().workspaceVersion !== workspaceVersion) return;
     if (example) {
-      await loadExample(example);
+      // loadExample advances the generation before its asynchronous downloads.
+      const loading = loadExample(example);
+      const loadingVersion = useProjectStore.getState().workspaceVersion;
+      await loading;
+      if (useProjectStore.getState().workspaceVersion !== loadingVersion) return;
     } else {
       const fresh = useSimulatorStore.getState();
       const newId = fresh.addBoard(

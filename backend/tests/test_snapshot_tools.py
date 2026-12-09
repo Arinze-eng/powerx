@@ -618,3 +618,80 @@ def test_static_wokwi_wires_and_fail_closed_unverified_geometry():
                       to_component_id='uno',to_pin='12')
         assert not result['ok'] and phrase in result['data']['error']
         assert ws == before
+
+
+def test_describe_part_reports_validated_json_types_not_ui_control_types():
+    ws = workspace()
+    properties = {p['name']: p for p in good(ws, 'describe_part', type='led')['properties']}
+    assert properties['value']['type'] == 'boolean'
+    assert properties['value']['default'] is False
+    assert properties['flip']['type'] == 'boolean'
+    assert properties['flip']['default'] is False
+    assert properties['brightness']['type'] == 'number'
+    assert properties['color']['type'] == 'string'
+    assert properties['lightColor']['type'] == 'scalar'
+    rgb = {p['name']: p for p in good(ws, 'describe_part', type='rgb-led')['properties']}
+    assert rgb['ledRed']['type'] == 'number'
+    assert rgb['common']['type'] == 'string'
+
+
+def test_led_value_boolean_and_exact_string_compatibility_on_add_and_set():
+    ws = workspace()
+    default = good(ws, 'add_component', type='led', x=0, y=0)
+    assert default['properties']['value'] is False
+    assert json.loads(ws['components_json'])[0]['properties']['value'] is False
+    for incoming, expected in [(True, True), (False, False), ('true', True), ('false', False)]:
+        result = good(ws, 'add_component', type='led', x=0, y=0,
+                      properties={'value': incoming})
+        assert result['properties']['value'] is expected
+        part = next(p for p in json.loads(ws['components_json']) if p['id'] == result['id'])
+        assert part['properties']['value'] is expected
+        updated = good(ws, 'set_property', component_id=default['id'], key='value', value=incoming)
+        assert updated['value'] is expected
+        assert json.loads(ws['components_json'])[0]['properties']['value'] is expected
+    # A wired LED supports the same non-geometric property update.
+    wired_ws = workspace()
+    wired = good(wired_ws, 'add_component', type='led', x=400, y=250)['id']
+    good(wired_ws, 'add_wire', from_component_id='uno', from_pin='13',
+         to_component_id=wired, to_pin='A')
+    assert good(wired_ws, 'set_property', component_id=wired, key='value', value='false')['value'] is False
+    assert json.loads(wired_ws['components_json'])[0]['properties']['value'] is False
+
+
+def test_led_value_rejects_invalid_inputs_atomically_on_add_and_set():
+    ws = workspace()
+    led = good(ws, 'add_component', type='led', x=0, y=0)['id']
+    for invalid in ['TRUE', 'False', ' true', 'false ', '', '0', '1', 0, 1, 0.0, None, [], {}]:
+        for tool, args in [
+            ('add_component', {'type':'led', 'x':0, 'y':0, 'properties':{'value':invalid}}),
+            ('set_property', {'component_id':led, 'key':'value', 'value':invalid}),
+        ]:
+            before = copy.deepcopy(ws)
+            assert not call(ws, tool, **args)['ok'], (tool, invalid)
+            assert ws == before
+
+
+def test_led_flip_stays_strict_and_other_properties_are_not_coerced():
+    ws = workspace()
+    led = good(ws, 'add_component', type='led', x=0, y=0,
+               properties={'flip': True})['id']
+    assert good(ws, 'set_property', component_id=led, key='flip', value=False)['value'] is False
+    for value in ['true', 'false', 0, 1, None]:
+        for tool, args in [
+            ('add_component', {'type':'led', 'x':0, 'y':0, 'properties':{'flip':value}}),
+            ('set_property', {'component_id':led, 'key':'flip', 'value':value}),
+        ]:
+            before = copy.deepcopy(ws)
+            assert not call(ws, tool, **args)['ok']
+            assert ws == before
+    resistor = good(ws, 'add_component', type='resistor', x=0, y=0,
+                    properties={'value':'false'})
+    assert resistor['properties']['value'] == 'false'
+    assert good(ws, 'set_property', component_id=resistor['id'], key='value', value='true')['value'] == 'true'
+    for tool, args in [
+        ('add_component', {'type':'rgb-led', 'x':0, 'y':0, 'properties':{'ledRed':'true'}}),
+        ('set_property', {'component_id':led, 'key':'brightness', 'value':'false'}),
+    ]:
+        before = copy.deepcopy(ws)
+        assert not call(ws, tool, **args)['ok']
+        assert ws == before

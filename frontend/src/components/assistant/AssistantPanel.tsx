@@ -35,6 +35,8 @@ import { getToken } from '../../lib/authApi';
 import { buildSavePayload } from '../../utils/projectPayload';
 import { readLiveDraft, writeLiveDraft, clearLiveDraft, type AssistantLiveDraft } from '../../lib/assistantLiveDraft';
 import { mayApplyLiveCheckpoint } from '../../lib/assistantLiveDecision';
+import { ASSISTANT_WORKSPACE_EPOCH_KEY, currentAssistantWorkspaceEpoch, isAssistantWorkspaceEpochCurrent } from '../../lib/assistantWorkspaceEpoch';
+import { beginBrowserAssistantTurn, endBrowserAssistantTurn } from '../../lib/browserAssistantTurn';
 import { observeWireGeometryNormalization, isGeometrySyncContextSafe, canRebaseGeometry, type GeometrySyncContext } from '../../lib/wireGeometryNormalization';
 import { applyFileOnlyCheckpoint } from '../../lib/assistantLiveFiles';
 import { AUTH_CHANGED, OPEN_ASSISTANT_TASK, clearAssistantTaskSnapshot, setAssistantTaskSnapshot } from './assistantTaskStatus';
@@ -238,6 +240,8 @@ function closeDanglingToolCalls(history: ChatMessage[], reason: string): void {
   }
 }
 
+const FENCE_MISMATCH_NOTICE = 'Live updates and automatic restore are paused because a new workspace was started in this browser. Server assistant jobs continue; load a result manually with confirmation.';
+
 function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 429) {
@@ -365,7 +369,7 @@ export function AssistantPanel() {
     const loaded = geometryLoad.current;
     const draft = liveDraft.current;
     // Avoid serializing the workspace when no assistant load can be rebased.
-    if (!loaded || !draft || loaded.draft !== draft) return;
+    if (!loaded || !draft || loaded.draft !== draft || !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) return;
     const snapshot = (): GeometrySyncContext => {
       const project = useProjectStore.getState();
       const sim = useSimulatorStore.getState();
@@ -437,6 +441,11 @@ export function AssistantPanel() {
     const authChanged = () => { clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
     const storageChanged = (event: StorageEvent) => {
       if (event.key === 'powerx.auth.token' || event.key === null) authChanged();
+      const draft = liveDraft.current;
+      if ((event.key === ASSISTANT_WORKSPACE_EPOCH_KEY || event.key === null) &&
+          draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+        setLiveNotice(FENCE_MISMATCH_NOTICE);
+      }
     };
     window.addEventListener(OPEN_ASSISTANT_TASK, openTask);
     window.addEventListener(AUTH_CHANGED, authChanged);
@@ -477,8 +486,10 @@ export function AssistantPanel() {
     setCheckingJobs(true);
     void (async () => {
       try {
-        const draft = owner ? (liveDraft.current ?? await readLiveDraft(owner)) : null;
+        const candidate = owner ? (liveDraft.current ?? await readLiveDraft(owner, { includeStale: true })) : null;
+        const draft = candidate && isAssistantWorkspaceEpochCurrent(candidate.workspaceEpoch) ? candidate : null;
         if (!alive || getToken() !== owner) return;
+        if (candidate && !draft) setLiveNotice(FENCE_MISMATCH_NOTICE);
         // Discover the owner's latest job even while the panel is closed, so
         // the hamburger menu works after a browser restart without local state.
         if (open) {
@@ -498,6 +509,9 @@ export function AssistantPanel() {
         if (!alive || getToken() !== owner) return;
         let linked: AssistantJobView | null = null;
         if (draft) {
+          // Keep the identity of the lookup: another path may link this same
+          // draft while the request is in flight.
+          const lookupIdentity = { requestId: draft.requestId, jobId: draft.jobId };
           // A lost POST response still has an owner-scoped request ID.
           try {
             linked = draft.jobId ? await assistantJobsApi.get(draft.jobId) : await assistantJobsApi.byRequest(draft.requestId);
@@ -505,8 +519,10 @@ export function AssistantPanel() {
             if (!(err instanceof ApiError && err.status === 404)) throw err;
             // The submission was not accepted (or the saved job was deleted).
             // Do not leave the user stuck behind a stale local draft.
-            liveDraft.current = null;
-            try { await clearLiveDraft(owner!); } catch { /* storage unavailable */ }
+            if (isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+              if (liveDraft.current === draft && draft.jobId === lookupIdentity.jobId) liveDraft.current = null;
+              try { await clearLiveDraft(owner!, lookupIdentity); } catch { /* storage unavailable */ }
+            }
           }
           if (!alive || getToken() !== owner) return;
           if (linked && !draft.jobId) {
@@ -516,8 +532,9 @@ export function AssistantPanel() {
             if (!alive || getToken() !== owner) return;
           }
         }
+        if (draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) setLiveNotice(FENCE_MISMATCH_NOTICE);
         const chosen = latest && latest.job_id !== linked?.job_id ? latest : (linked ?? latest);
-        if (linked && chosen?.job_id === linked.job_id && draft) {
+        if (linked && chosen?.job_id === linked.job_id && draft && isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
           const resumed = liveDraft.current !== draft;
           liveDraft.current = draft;
           if (resumed || liveVersion.current === null) {
@@ -573,6 +590,7 @@ export function AssistantPanel() {
           return;
         }
         const draft = liveDraft.current;
+        if (draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) setLiveNotice(FENCE_MISMATCH_NOTICE);
         let revision = current.workspace_revision;
         if (draft && draft.jobId === id && revision && (liveRevision.current !== revision || isTerminalAssistantJob(current.status))) {
           const beforeVersion = useProjectStore.getState().workspaceVersion;
@@ -586,59 +604,64 @@ export function AssistantPanel() {
             current = checkpoint;
           }
           if (!alive || getToken() !== jobOwner.current) return;
-          const project = useProjectStore.getState();
-          const sim = useSimulatorStore.getState();
-          const pristine = !window.location.search && !project.currentProject && !project.currentExampleId &&
-            sim.boards.length === 0 && sim.components.length === 0 && sim.wires.length === 0;
-          const allowed = mayApplyLiveCheckpoint({
-            originProjectId: draft.projectId,
-            currentProjectId: project.currentProject?.id ?? null,
-            expectedHash: draft.expectedHash,
-            submissionHash: draft.submissionHash,
-            currentHash: liveWorkspaceFingerprint(),
-            workspaceVersionMatches: beforeVersion === project.workspaceVersion && project.workspaceVersion === liveVersion.current,
-            isReload: recoveringLive.current,
-            pristineEmptyEditor: pristine,
-            simulationRunning: sim.running || sim.boards.some((board) => board.running),
-          });
-          if (!allowed) {
-            setLiveNotice('Live updates paused to protect your current edits, project, or running simulation. Your server result is safe; load it manually when ready.');
-            recoveringLive.current = false;
-          } else if (!validAssistantJobWorkspace(checkpoint.workspace)) {
-            setLiveNotice('The server checkpoint is invalid; your editor was not changed.');
-          } else {
-            const payload = snapshotToWorkspacePayload(checkpoint.workspace);
-            if (!isSimulatorComponents(payload.components)) throw new Error('Invalid checkpoint components.');
-            // The full loader is required for circuit edits. It is used only
-            // for changed checkpoints, never for every progress poll.
-            if (liveRevision.current !== revision) {
-              if (!applyFileOnlyCheckpoint(checkpoint.workspace)) {
-                sim.loadProjectState({ ...payload, components: payload.components });
+          if (liveDraft.current === draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+            setLiveNotice(FENCE_MISMATCH_NOTICE);
+          }
+          if (liveDraft.current === draft && isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+            const project = useProjectStore.getState();
+            const sim = useSimulatorStore.getState();
+            const pristine = !window.location.search && !project.currentProject && !project.currentExampleId &&
+              sim.boards.length === 0 && sim.components.length === 0 && sim.wires.length === 0;
+            const allowed = mayApplyLiveCheckpoint({
+              originProjectId: draft.projectId,
+              currentProjectId: project.currentProject?.id ?? null,
+              expectedHash: draft.expectedHash,
+              submissionHash: draft.submissionHash,
+              currentHash: liveWorkspaceFingerprint(),
+              workspaceVersionMatches: beforeVersion === project.workspaceVersion && project.workspaceVersion === liveVersion.current,
+              isReload: recoveringLive.current,
+              pristineEmptyEditor: pristine,
+              simulationRunning: sim.running || sim.boards.some((board) => board.running),
+            });
+            if (!allowed) {
+              setLiveNotice('Live updates paused to protect your current edits, project, or running simulation. Your server result is safe; load it manually when ready.');
+              recoveringLive.current = false;
+            } else if (!validAssistantJobWorkspace(checkpoint.workspace)) {
+              setLiveNotice('The server checkpoint is invalid; your editor was not changed.');
+            } else {
+              const payload = snapshotToWorkspacePayload(checkpoint.workspace);
+              if (!isSimulatorComponents(payload.components)) throw new Error('Invalid checkpoint components.');
+              // The full loader is required for circuit edits. It is used only
+              // for changed checkpoints, never for every progress poll.
+              if (liveRevision.current !== revision) {
+                if (!applyFileOnlyCheckpoint(checkpoint.workspace)) {
+                  sim.loadProjectState({ ...payload, components: payload.components });
+                }
+                const loadedProject = useProjectStore.getState();
+                geometryLoad.current = { draft, version: loadedProject.workspaceVersion, exampleId: loadedProject.currentExampleId };
+                liveVersion.current = loadedProject.workspaceVersion;
               }
-              const loadedProject = useProjectStore.getState();
-              geometryLoad.current = { draft, version: loadedProject.workspaceVersion, exampleId: loadedProject.currentExampleId };
-              liveVersion.current = loadedProject.workspaceVersion;
+              draft.expectedHash = liveWorkspaceFingerprint();
+              liveRevision.current = revision;
+              recoveringLive.current = false;
+              setLiveApplied(true);
+              setLiveNotice(null);
+              window.dispatchEvent(new Event('powerx-assistant-workspace-restored'));
+              // Do not overwrite unrelated chat entered since the last sync.
+              if (liveHistory.current === JSON.stringify(history.current)) {
+                const restored = checkpoint.messages.map((message) => ({ ...message }));
+                if (isTerminalAssistantJob(current.status) && current.status !== 'completed') closeDanglingToolCalls(restored, 'Job did not finish; this tool call was not completed.');
+                history.current = restored;
+                liveHistory.current = JSON.stringify(restored);
+                setSharedHistory(restored);
+                setItems(itemsFromHistory(restored));
+                nextId.current = restored.length + 1;
+              }
+              // A failed local write disables automatic future restore, but does
+              // not affect the durable server job or the live editor.
+              try { await writeLiveDraft(jobOwner.current!, { ...draft }); }
+              catch { setLiveNotice('Live edits are visible, but browser storage is unavailable for automatic reconnection.'); }
             }
-            draft.expectedHash = liveWorkspaceFingerprint();
-            liveRevision.current = revision;
-            recoveringLive.current = false;
-            setLiveApplied(true);
-            setLiveNotice(null);
-            window.dispatchEvent(new Event('powerx-assistant-workspace-restored'));
-            // Do not overwrite unrelated chat entered since the last sync.
-            if (liveHistory.current === JSON.stringify(history.current)) {
-              const restored = checkpoint.messages.map((message) => ({ ...message }));
-              if (isTerminalAssistantJob(current.status) && current.status !== 'completed') closeDanglingToolCalls(restored, 'Job did not finish; this tool call was not completed.');
-              history.current = restored;
-              liveHistory.current = JSON.stringify(restored);
-              setSharedHistory(restored);
-              setItems(itemsFromHistory(restored));
-              nextId.current = restored.length + 1;
-            }
-            // A failed local write disables automatic future restore, but does
-            // not affect the durable server job or the live editor.
-            try { await writeLiveDraft(jobOwner.current!, { ...draft }); }
-            catch { setLiveNotice('Live edits are visible, but browser storage is unavailable for automatic reconnection.'); }
           }
         }
         setJob((previous) => !previous || previous.job_id !== id ? previous : current);
@@ -682,7 +705,7 @@ export function AssistantPanel() {
       handledJob.current = job.job_id;
       liveDraft.current = null;
       liveRevision.current = null;
-      if (jobOwner.current) void clearLiveDraft(jobOwner.current).catch(() => {});
+      if (jobOwner.current) void clearLiveDraft(jobOwner.current, { jobId: job.job_id }).catch(() => {});
       setJob(null);
       setJobError(null);
     } catch (err) {
@@ -749,31 +772,41 @@ export function AssistantPanel() {
         try {
           const workspace = { ...buildSavePayload(), active_board_id: useSimulatorStore.getState().activeBoardId };
           const requestId = crypto.randomUUID();
-          const baseline = liveWorkspaceFingerprint();
-          const draft: AssistantLiveDraft = { requestId, jobId: null,
-            projectId: useProjectStore.getState().currentProject?.id ?? null,
-            expectedHash: baseline, submissionHash: baseline };
-          liveDraft.current = draft;
-          liveVersion.current = useProjectStore.getState().workspaceVersion;
-          liveRevision.current = null;
-          liveHistory.current = JSON.stringify(history.current);
-          recoveringLive.current = false;
-          setLiveApplied(false);
-          if (owner) {
-            try { await writeLiveDraft(owner, draft); }
-            catch { setLiveNotice('Browser storage is unavailable; the job can still run, but may need manual reconnection.'); }
-          }
-          const result = await assistantJobsApi.start({
+          // Freeze all parts of the request before the first asynchronous draft write.
+          const request = structuredClone({
             request_id: requestId,
             mode: turnMode,
             design_locked: isDesignLocked(),
             messages: payloadFor(turnMode, trimHistory(history.current)),
             context: buildProjectContext() as unknown as Record<string, unknown>,
             workspace,
-          }, owner);
+          });
+          const baseline = liveWorkspaceFingerprint();
+          // A blocked localStorage read is not a legacy null epoch. Submit the
+          // server job anyway, but never create a recoverable/live link without
+          // a reliably read workspace fence.
+          let epoch: string | null;
+          let hasEpoch = true;
+          try { epoch = currentAssistantWorkspaceEpoch(); }
+          catch { epoch = null; hasEpoch = false; }
+          const draft: AssistantLiveDraft = { requestId, jobId: null,
+            projectId: useProjectStore.getState().currentProject?.id ?? null,
+            expectedHash: baseline, submissionHash: baseline, workspaceEpoch: epoch };
+          liveDraft.current = hasEpoch ? draft : null;
+          if (!hasEpoch) setLiveNotice('Browser workspace storage is unavailable. The server job can run, but live updates and automatic recovery are disabled; load the result manually.');
+          liveVersion.current = useProjectStore.getState().workspaceVersion;
+          liveRevision.current = null;
+          liveHistory.current = JSON.stringify(history.current);
+          recoveringLive.current = false;
+          setLiveApplied(false);
+          if (owner && hasEpoch) {
+            try { await writeLiveDraft(owner, draft); }
+            catch { setLiveNotice('Browser storage is unavailable; the job can still run, but may need manual reconnection.'); }
+          }
+          const result = await assistantJobsApi.start(request, owner);
           if (!result.job_id || getToken() !== owner) throw new Error('Job submission could not be verified.');
           draft.jobId = result.job_id;
-          if (owner) {
+          if (owner && hasEpoch) {
             try { await writeLiveDraft(owner, { ...draft }); }
             catch { setLiveNotice('Live sync works now, but browser storage is unavailable for automatic reconnection.'); }
           }
@@ -797,6 +830,7 @@ export function AssistantPanel() {
         return;
       }
       const ctrl = new AbortController();
+      beginBrowserAssistantTurn();
       abortRef.current = ctrl;
 
       try {
@@ -993,6 +1027,7 @@ export function AssistantPanel() {
         }
       } finally {
         abortRef.current = null;
+        endBrowserAssistantTurn();
         submitLock.current = false;
         setBusy(false);
       }
@@ -1293,7 +1328,7 @@ export function AssistantPanel() {
                 )}
                 {job.error != null && <div className="ai-note ai-note--error">{typeof job.error === 'string' ? job.error : JSON.stringify(job.error)}</div>}
                 {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={loadJob}>{liveApplied ? 'Reload result' : job.status === 'completed' ? 'Load result' : 'Load partial result'}</button>}
-                {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={() => { handledJob.current = job.job_id; liveDraft.current = null; liveRevision.current = null; if (jobOwner.current) void clearLiveDraft(jobOwner.current).catch(() => {}); setJob(null); }}>Dismiss result</button>}
+                {isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={checkingJobs || reconnectNeeded} onClick={() => { handledJob.current = job.job_id; liveDraft.current = null; liveRevision.current = null; if (jobOwner.current) void clearLiveDraft(jobOwner.current, { jobId: job.job_id }).catch(() => {}); setJob(null); }}>Dismiss result</button>}
                 {!isTerminalAssistantJob(job.status) && <button type="button" className="ai-btn" disabled={canceling || checkingJobs || reconnectNeeded} onClick={() => void cancelJob()}>{canceling ? 'Canceling…' : 'Cancel job'}</button>}
               </div>
             )}
