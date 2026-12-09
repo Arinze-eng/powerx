@@ -175,18 +175,42 @@ def test_service_auth_failure_cools_for_long(tmp_path):
     assert svc.pool.cooldown_remaining((0, 1)) > 500
 
 
-def test_service_request_fault_is_not_retried_or_cooled(tmp_path):
-    calls = []
+def test_service_request_fault_falls_through_to_next_key_without_cooling(tmp_path):
+    calls: list[str] = []
 
     def handler(request):
-        calls.append(1)
-        return httpx.Response(400, json={"error": "bad tool schema"})
+        auth = request.headers["authorization"]
+        calls.append(auth)
+        if auth.endswith("0001"):
+            return httpx.Response(400, json={"error": "model-specific request rejection"})
+        return httpx.Response(200, json=_ok_body("fallback answered"))
 
     svc, _ = _service_with(tmp_path, handler)
-    with pytest.raises(AIUpstreamRejected):
-        asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
-    assert len(calls) == 1
+    data = asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
+    assert data["choices"][0]["message"]["content"] == "fallback answered"
+    assert len(calls) == 2
+    assert calls[0].endswith("0001") and calls[1].endswith("0002")
     assert svc.pool.cooldown_remaining((0, 1)) == 0
+
+
+def test_service_tries_eligible_routes_beyond_four_failures(tmp_path):
+    calls: list[str] = []
+
+    def handler(request):
+        auth = request.headers["authorization"]
+        calls.append(auth)
+        if len(calls) <= 5:
+            return httpx.Response(503, text="temporarily down")
+        return httpx.Response(200, json=_ok_body("sixth key answered"))
+
+    svc, _ = _service_with(
+        tmp_path,
+        handler,
+        keys=tuple(f"sk-key-{i:04d}" for i in range(1, 7)),
+    )
+    data = asyncio.run(svc.complete([{"role": "user", "content": "hi"}], None))
+    assert data["choices"][0]["message"]["content"] == "sixth key answered"
+    assert len(calls) == 6
 
 
 def test_service_all_keys_failing_reports_retry_after(tmp_path):

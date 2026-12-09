@@ -18,8 +18,6 @@ from app.ai import client as client_mod
 from app.ai.pool import KeyPool
 from app.ai.store import AIStore, Route, load_fernet
 
-MAX_ATTEMPTS = 4
-
 logger = logging.getLogger(__name__)
 
 
@@ -89,7 +87,11 @@ class AIService:
         candidates = self.check_routes(needs_vision=needs_vision)
 
         tried: set[Any] = set()
-        for _ in range(min(MAX_ATTEMPTS, len(candidates))):
+        request_rejection: client_mod.UpstreamRequestError | None = None
+        # Every active route is finite and tried at most once. A single
+        # provider/model-specific rejection must not prevent another key or
+        # endpoint from answering the same assistant turn.
+        for _ in range(len(candidates)):
             route = self.pool.pick(candidates, exclude=tried)
             if route is None:
                 break
@@ -105,7 +107,15 @@ class AIService:
                     reasoning=route.reasoning,
                 )
             except client_mod.UpstreamRequestError as exc:
-                raise AIUpstreamRejected(exc.status, exc.detail) from exc
+                # Request-shape errors are not evidence that the key is bad,
+                # so do not cool it. Other routes may use a different model
+                # or provider and accept the same task.
+                request_rejection = exc
+                logger.warning(
+                    "ai route %s on %s rejected the request (%s): %s",
+                    route.model_id, ref.endpoint_name, exc.status, exc.detail,
+                )
+                continue
             except client_mod.UpstreamError as exc:
                 self.pool.cooldown(route.key_id, exc.cooldown_s, exc.reason)
                 # Log the key label and endpoint, never the secret.
@@ -116,6 +126,9 @@ class AIService:
                 continue
             self.pool.report_ok(route.key_id)
             return data
+
+        if request_rejection is not None:
+            raise AIUpstreamRejected(request_rejection.status, request_rejection.detail)
 
         # Every route failed for this request or is cooling down.
         wait = self.pool.soonest_available_in(candidates)
