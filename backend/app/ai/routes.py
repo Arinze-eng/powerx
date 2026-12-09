@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.ai import auth, client as client_mod, context as context_mod, execution_settings, limits
+from app.ai import auth, client as client_mod, compiler_settings, context as context_mod, execution_settings, limits
 from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service, has_images
@@ -67,6 +67,10 @@ class SettingsBody(BaseModel):
         if value is None:
             raise ValueError("execution_location must be browser or server")
         return value
+
+
+class CompilerSettingsBody(BaseModel):
+    compiler_location: Literal["server", "browser"]
 
 
 class EndpointCreate(BaseModel):
@@ -197,6 +201,18 @@ async def admin_settings(body: SettingsBody) -> dict[str, Any]:
         await execution_settings.set_execution_location(location)
     service.store.update_settings(values)
     return await _config_view(service)
+
+
+@admin_router.get("/compiler-settings", dependencies=[Depends(require_admin)])
+async def admin_get_compiler_settings() -> dict[str, Any]:
+    return {"compiler_location": await compiler_settings.get_compiler_location(),
+            "browser_available": False}
+
+
+@admin_router.put("/compiler-settings", dependencies=[Depends(require_admin)])
+async def admin_put_compiler_settings(body: CompilerSettingsBody) -> dict[str, Any]:
+    await compiler_settings.set_compiler_location(body.compiler_location)
+    return await admin_get_compiler_settings()
 
 
 @admin_router.post("/endpoints", dependencies=[Depends(require_admin)])

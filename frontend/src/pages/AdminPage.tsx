@@ -18,6 +18,8 @@ import {
   type AdminKey,
   type AdminModel,
   type ExecutionLocation,
+  type CompilerSettings,
+  type CompilerLocation,
   type KeyTestResult,
 } from '../lib/aiApi';
 import { authApi, type PublicUser } from '../lib/authApi';
@@ -136,6 +138,7 @@ export function AdminPage() {
       ) : (
         <>
           <SettingsCard config={config} busy={busy} run={run} />
+          <CompilerSettingsCard />
           <section className="admin-card">
             <h2>Endpoints</h2>
             <p className="admin-muted">
@@ -237,6 +240,132 @@ function LoginForm({ onSignedIn }: { onSignedIn: () => void }) {
         </button>
       </form>
     </div>
+  );
+}
+
+// The compiler selector is separate from assistant execution and has its own
+// request/error state, so a compiler-settings outage cannot alter AI settings.
+function CompilerSettingsCard() {
+  const [settings, setSettings] = useState<CompilerSettings | null>(null);
+  const [selection, setSelection] = useState<CompilerLocation>('server');
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void adminApi
+      .compilerSettings()
+      .then((value) => {
+        if (active) {
+          setSettings(value);
+          setSelection(value.compiler_location);
+          setError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(errorText(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+
+  const saveServer = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const value = await adminApi.updateCompilerSettings('server');
+      setSettings(value);
+      setSelection(value.compiler_location);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (settings && selection === 'server' && !saving && !loading) void saveServer();
+  };
+
+  return (
+    <form className="admin-card" onSubmit={save}>
+      <h2>Experimental compiler location</h2>
+      <p className="admin-muted">
+        Independent of PowerX task execution. This foundation does not change compilation or disable
+        the server toolchain. Browser ESP32 compilation is not available in this build.
+      </p>
+      {error && (
+        <div className="admin-notice admin-notice--error" role="alert">
+          {error}
+        </div>
+      )}
+      {loading ? (
+        <p className="admin-muted">Loading compiler settings…</p>
+      ) : settings ? (
+        <>
+          {settings.compiler_location === 'browser' && (
+            <p className="admin-notice admin-notice--error" role="alert">
+              The stored browser setting is not supported in this build. Select Server and save to
+              restore the server setting.
+            </p>
+          )}
+          <label className="admin-field">
+            <span>Compiler location</span>
+            <select
+              value={selection}
+              disabled={saving}
+              onChange={(e) => setSelection(e.target.value as CompilerLocation)}
+            >
+              <option value="server">Server</option>
+              <option value="browser" disabled>
+                Browser (not available)
+              </option>
+            </select>
+          </label>
+          <button
+            type="submit"
+            className="admin-btn admin-btn--primary"
+            disabled={saving || selection !== 'server'}
+          >
+            {saving ? 'Saving…' : 'Save compiler setting'}
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="admin-muted">
+            The current compiler setting could not be read. Retry, or explicitly restore the server
+            setting.
+          </p>
+          <button
+            type="button"
+            className="admin-btn"
+            disabled={saving}
+            onClick={() => {
+              setLoading(true);
+              setError(null);
+              setLoadAttempt((attempt) => attempt + 1);
+            }}
+          >
+            Retry loading compiler settings
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--primary"
+            disabled={saving}
+            onClick={() => void saveServer()}
+          >
+            {saving ? 'Saving…' : 'Restore server compiler setting'}
+          </button>
+        </>
+      )}
+    </form>
   );
 }
 

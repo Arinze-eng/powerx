@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ESP32 WASM compiler POC</title>
+<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;background:#f6f7f7;color:#172027}textarea{width:100%;box-sizing:border-box;font:14px monospace;padding:1rem}button,a{padding:.6rem;margin:.5rem .5rem .5rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#e8ecec;padding:1rem}small{color:#455}</style></head><body>
+<h1>ESP32 WASM compiler POC</h1><p>Real GCC, Xtensa assembler and linker run inside a local browser Worker. Target: ESP32 Dev Module, Arduino core 3.1.1. Output is an ELF, not a flashable app image.</p>
+<label for="source">Sketch (C++; define functions before use)</label><textarea id="source" rows="12">void setup() { pinMode(2, OUTPUT); }
+void loop() {
+  digitalWrite(2, HIGH); delay(1000);
+  digitalWrite(2, LOW); delay(1000);
+}</textarea><div><button id="build">Compile to ELF</button><a id="download" hidden download="sketch.elf">Download ELF</a></div><pre id="status" aria-live="polite">Ready.</pre><p><small>First build fetches the separate toolchain and SDK locally. This prototype does not generate a flashable image, flash a board, resolve arbitrary libraries or provide Arduino's full sketch preprocessor.</small></p>
+<script>
+const status=document.querySelector('#status'), button=document.querySelector('#build'), dl=document.querySelector('#download');let worker, url;
+button.onclick=()=>{if(worker)worker.terminate();if(url)URL.revokeObjectURL(url);dl.hidden=true;button.disabled=true;status.textContent='Starting worker…';worker=new Worker('worker.js');worker.onmessage=({data})=>{if(data.type==='progress')status.textContent+='\n'+data.stage;if(data.type==='error'){status.textContent+='\n'+data.message;button.disabled=false;worker.terminate();worker=null}if(data.type==='result'){status.textContent+=`\nELF ${data.elf.byteLength} bytes; SHA-256 ${data.hash}\nAssembly ${data.assemblyBytes} bytes; object ${data.objectBytes} bytes`;url=URL.createObjectURL(new Blob([data.elf],{type:'application/octet-stream'}));dl.href=url;dl.hidden=false;button.disabled=false;worker.terminate();worker=null}};worker.onerror=e=>{status.textContent+='\nWorker error: '+e.message;button.disabled=false;worker.terminate();worker=null};worker.postMessage({source:document.querySelector('#source').value})};
+</script></body></html>

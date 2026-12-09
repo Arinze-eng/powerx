@@ -1,0 +1,7 @@
+# Locally generated firmware, third-party assets and test output are not distributed.
+*.elf
+*.bin
+*.tar
+*.csv
+*.log
+.test-*
