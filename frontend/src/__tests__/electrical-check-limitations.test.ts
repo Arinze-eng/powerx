@@ -64,6 +64,61 @@ describe('assistant electrical check limitations', () => {
     expect(report.safety_limitation).toMatch(/startup spikes/i);
   });
 
+  it('does not use the DC operating point to pass a failed AC transient', async () => {
+    const components = [
+      { id: 'src', metadataId: 'signal-generator', properties: { waveform: 'sine', frequency: 50, amplitude: 12 }, x: 0, y: 0 },
+      { id: 'load', metadataId: 'resistor', properties: { value: '100' }, x: 0, y: 0 },
+    ];
+    const wires = [
+      { id: 'w1', start: { componentId: 'src', pinName: 'SIG' }, end: { componentId: 'load', pinName: '1' } },
+      { id: 'w2', start: { componentId: 'src', pinName: 'GND' }, end: { componentId: 'load', pinName: '2' } },
+    ];
+    useSimulatorStore.setState({ components, boards: [], wires } as never);
+    const { snap } = buildPreflightSnapshot({ components, boards: [], wires });
+    const { pinNetMap } = buildNetlist({ ...buildInputFromStore(snap), analysis: { kind: 'op' } });
+    const net = pinNetMap.get('load:1')!;
+    vi.mocked(verifyCircuitFromStore).mockResolvedValue({
+      errors: [],
+      warnings: [{ severity: 'warning', code: 'solver-failed', message: 'The AC transient could not be evaluated.' }],
+      componentsChecked: 2,
+      transientStatus: 'incomplete',
+      solve: { ...solveDetails, converged: true, nodeVoltages: { '0': 0, [net]: 12 }, branchCurrents: {} },
+    });
+    setSpecTargets([{ component_id: 'load', quantity: 'voltage', pin: '1', min: 10 }]);
+    const report = await runElectricalCheck();
+    expect(report.solved).toBe(false);
+    expect(report.converged).toBe(true); // only the DC point converged
+    expect(report.measurement_mode).toBe('transient-incomplete');
+    expect(report.spec_misses[0]?.value).toBeNull();
+    expect(report.reason).toMatch(/AC transient did not complete/i);
+  });
+
+  it('measures an AC target beyond the 80-part display cap without requiring DC flow', async () => {
+    const components = [
+      ...Array.from({ length: 80 }, (_, i) => ({ id: `unused-${i}`, metadataId: 'resistor', properties: { value: '1k' }, x: 0, y: 0 })),
+      { id: 'src', metadataId: 'signal-generator', properties: { waveform: 'sine', frequency: 50, amplitude: 5 }, x: 0, y: 0 },
+      { id: 'load', metadataId: 'resistor', properties: { value: '100' }, x: 0, y: 0 },
+    ];
+    const wires = [
+      { id: 'w1', start: { componentId: 'src', pinName: 'SIG' }, end: { componentId: 'load', pinName: '1' } },
+      { id: 'w2', start: { componentId: 'src', pinName: 'GND' }, end: { componentId: 'load', pinName: '2' } },
+    ];
+    useSimulatorStore.setState({ components, boards: [], wires } as never);
+    const { snap } = buildPreflightSnapshot({ components, boards: [], wires });
+    const { pinNetMap } = buildNetlist({ ...buildInputFromStore(snap), analysis: { kind: 'op' } });
+    const net = pinNetMap.get('load:1')!;
+    vi.mocked(verifyCircuitFromStore).mockResolvedValue({
+      errors: [], warnings: [], componentsChecked: components.length, transientStatus: 'complete',
+      solve: { ...solveDetails, converged: true, nodeVoltages: { '0': 0 }, branchCurrents: {} },
+      timeWaveforms: { time: [0, 0.01, 0.02], nodes: new Map([[net, [5, 5, 5]]]), branches: new Map(), period: 0.02 },
+    });
+    setSpecTargets([{ component_id: 'load', quantity: 'power', min: 0.2, max: 0.3 }]);
+    const report = await runElectricalCheck();
+    expect(report.parts).toHaveLength(80);
+    expect(report.parts.some((p) => p.id === 'load')).toBe(false);
+    expect(report.spec_misses).toEqual([]);
+  });
+
   it('does not use a non-converged solve to pass a target', async () => {
     useSimulatorStore.setState({
       components: [],

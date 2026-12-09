@@ -34,6 +34,83 @@ const FINDINGS_CAP = 30;
 const PARTS_CAP = 80;
 const BRANCH_CAP = 20;
 
+/** Never hide the fact that diagnostics or model limitations were omitted. */
+function capFindings(findings: Finding[]): Finding[] {
+  if (findings.length <= FINDINGS_CAP) return findings;
+  const visible = findings.slice(0, FINDINGS_CAP - 1);
+  const omitted = findings.slice(FINDINGS_CAP - 1);
+  const omittedModels = omitted.filter((finding) =>
+    finding.code.startsWith('simplified-') || finding.code === 'no-direct-spice-mapping',
+  ).length;
+  visible.push({
+    severity: 'warning',
+    code: 'findings-truncated',
+    message: `${omitted.length} additional findings omitted${omittedModels ? `, including ${omittedModels} model-coverage limitation(s)` : ''}. Review the circuit before relying on this check.`,
+  });
+  return visible;
+}
+
+// Keep these tied to the actual componentToSpice mappings, not broad part categories.
+const MODEL_LIMITATIONS = new Map<string, { code: string; message: string }>([
+  [
+    'mppt-solar-charger',
+    {
+      code: 'simplified-mppt-model',
+      message:
+        'mppt-solar-charger uses a bounded charging approximation, not a dynamic maximum-power-point tracking algorithm. MPPT tracking behavior is not simulated.',
+    },
+  ],
+  [
+    'ptc-ruef090',
+    {
+      code: 'simplified-ptc-model',
+      message:
+        'ptc-ruef090 is modeled as a fixed 0.15 ohm resistor; PTC trip, reset, and thermal dynamics are not simulated. Do not infer overcurrent protection from this model.',
+    },
+  ],
+  [
+    'fuse-5x20',
+    {
+      code: 'simplified-fuse-model',
+      message:
+        'fuse-5x20 is modeled as a fixed 0.05 ohm resistor; fuse blowing is not simulated. Do not infer overcurrent protection from this model.',
+    },
+  ],
+  [
+    'mov-v10e275p',
+    {
+      code: 'simplified-mov-model',
+      message:
+        'mov-v10e275p uses a static symmetric varistor knee; surge energy, tolerance, ageing, and thermal failure are not simulated. Do not infer surge protection from this model.',
+    },
+  ],
+  [
+    'scr-bt151-800r',
+    {
+      code: 'simplified-scr-model',
+      message:
+        'scr-bt151-800r is modeled as a gate-controlled switch in series with a diode; SCR latching and holding-current behavior are not simulated.',
+    },
+  ],
+  [
+    'triac-bta16-600b',
+    {
+      code: 'simplified-triac-model',
+      message:
+        'triac-bta16-600b is modeled as a gate-controlled switch; TRIAC commutation is not simulated.',
+    },
+  ],
+  ...['igbt-ikp15n60t', 'igbt-ikw40n120h3'].map(
+    (id): [string, { code: string; message: string }] => [
+      id,
+      {
+        code: 'simplified-igbt-model',
+        message: `${id} uses a generic voltage-controlled switch and diode; switching tail, thermal, surge, and safe operating area behavior are not simulated.`,
+      },
+    ],
+  ),
+]);
+
 function waveformStats(waves: TimeWaveforms | undefined, values: number[] | undefined) {
   if (!waves || !values) return null;
   const span = readSpan(waves.time, waves.period);
@@ -103,20 +180,34 @@ function unsolved(
 /** Runs the check on the live circuit. Never throws. */
 export async function runElectricalCheck(): Promise<AssistantCheckReport> {
   const spec = getSpec();
+  let modelFindings: Finding[] = [];
   try {
     const sim = useSimulatorStore.getState();
+    modelFindings = sim.components.flatMap((c): Finding[] => {
+      const limitation = MODEL_LIMITATIONS.get(c.metadataId);
+      if (limitation) {
+        return [{ severity: 'warning', component_id: c.id, ...limitation }];
+      }
+      if (!isSpiceMapped(c.metadataId)) {
+        return [
+          {
+            severity: 'warning',
+            code: 'no-direct-spice-mapping',
+            component_id: c.id,
+            message: `${c.metadataId} has no direct SPICE mapping; it may use another simulation mechanism. Do not assume its electrical behavior was checked.`,
+          },
+        ];
+      }
+      return [];
+    });
     if (!preflightHasSubject(sim)) {
-      return unsolved('nothing to analyse yet. Place a board or a supply part and wire it.', spec);
+      return unsolved(
+        'nothing to analyse yet. Place a board or a supply part and wire it.',
+        spec,
+        capFindings(modelFindings),
+      );
     }
 
-    const modelFindings: Finding[] = sim.components
-      .filter((c) => !isSpiceMapped(c.metadataId))
-      .map((c) => ({
-        severity: 'warning' as const,
-        code: 'no-direct-spice-mapping',
-        component_id: c.id,
-        message: `${c.metadataId} has no direct SPICE mapping; it may use another simulation mechanism. Do not assume its electrical behavior was checked.`,
-      }));
     const result = await verifyCircuitFromStore({ captureWaveforms: true });
     const findings: Finding[] = [...(result?.errors ?? []), ...(result?.warnings ?? [])].map(
       (w) => ({
@@ -132,8 +223,18 @@ export async function runElectricalCheck(): Promise<AssistantCheckReport> {
       return unsolved(
         solve ? 'the solver did not converge.' : 'the solver returned no result for this circuit.',
         spec,
-        findings.slice(0, FINDINGS_CAP),
+        capFindings(findings),
       );
+    }
+
+    if (result.transientStatus === 'incomplete' || (result.transientStatus === 'complete' && !result.timeWaveforms)) {
+      // A valid DC operating point cannot stand in for a failed AC capture.
+      // Keep its diagnostics, but do not allow AC spec targets to pass on DC.
+      return {
+        ...unsolved('the AC transient did not complete; AC values could not be measured.', spec, capFindings(findings)),
+        converged: true,
+        measurement_mode: 'transient-incomplete',
+      };
     }
 
     // The same netlist the solve used, to map pins to nets and find resistor cards.
@@ -172,11 +273,9 @@ export async function runElectricalCheck(): Promise<AssistantCheckReport> {
     const flows = resistorFlows(netlist, solve);
     const parts: PartReading[] = [];
     for (const b of sim.boards) {
-      if (parts.length >= PARTS_CAP) break;
       parts.push({ id: b.id, kind: 'board', type: b.boardKind, pins: pinsOf.get(b.id) ?? {} });
     }
     for (const c of sim.components) {
-      if (parts.length >= PARTS_CAP) break;
       const flow = flows.get(c.id);
       const reading: PartReading = {
         id: c.id,
@@ -185,7 +284,7 @@ export async function runElectricalCheck(): Promise<AssistantCheckReport> {
         pins: pinsOf.get(c.id) ?? {},
         ...(flow ? { current_a: flow.current_a, power_w: flow.power_w } : {}),
       };
-      if (waves && flow) {
+      if (waves) {
         const resistor = new RegExp(
           `^R_${escapeRegExp(c.id)}\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)`,
           'm',
@@ -232,6 +331,28 @@ export async function runElectricalCheck(): Promise<AssistantCheckReport> {
       if (t.quantity === 'voltage') {
         const net = t.pin ? pinNetMap.get(`${t.component_id}:${t.pin}`) : undefined;
         if (!net) return { value: null, reason: `pin ${t.pin} is not wired` };
+        if (t.reference_pin !== undefined) {
+          const refNet = pinNetMap.get(`${t.component_id}:${t.reference_pin}`);
+          if (!refNet) return { value: null, reason: `reference pin ${t.reference_pin} is not wired` };
+          if (result.transientStatus === 'complete' && !waves)
+            return { value: null, reason: 'transient waveforms are missing' };
+          if (waves) {
+            const positive = waveformNet(waves, net);
+            const reference = waveformNet(waves, refNet);
+            // Both vectors must cover the common time base: subtract() otherwise truncates.
+            if (!positive || !reference || positive.length !== waves.time.length || reference.length !== waves.time.length)
+              return { value: null, reason: 'missing or incomplete transient waveform for differential voltage' };
+            const stats = waveformStats(waves, subtract(positive, reference));
+            return stats && Number.isFinite(stats.rms)
+              ? { value: stats.rms }
+              : { value: null, reason: 'no usable transient waveform for differential voltage' };
+          }
+          const positive = netVolts(solve, net);
+          const reference = netVolts(solve, refNet);
+          return positive === null || reference === null
+            ? { value: null, reason: 'no solved value for differential voltage' }
+            : { value: positive - reference };
+        }
         const transientRms =
           waves && net ? waveformStats(waves, waveformNet(waves, net))?.rms : undefined;
         const v = waves ? transientRms : netVolts(solve, net);
@@ -261,16 +382,20 @@ export async function runElectricalCheck(): Promise<AssistantCheckReport> {
       solved: true,
       converged: solve.converged,
       measurement_mode: waves ? 'transient-rms' : 'dc-operating-point',
-      findings: findings.slice(0, FINDINGS_CAP),
+      findings: capFindings(findings),
       safety_limitation: SAFETY_LIMITATION,
-      parts,
+      parts: parts.slice(0, PARTS_CAP),
       branch_currents_a: Object.fromEntries(branchEntries),
       design_locked: isDesignLocked(),
       spec,
       spec_misses: evaluateSpec(spec, measure),
     };
   } catch (err) {
-    return unsolved(err instanceof Error ? err.message : 'the check failed.', spec);
+    return unsolved(
+      err instanceof Error ? err.message : 'the check failed.',
+      spec,
+      capFindings(modelFindings),
+    );
   }
 }
 

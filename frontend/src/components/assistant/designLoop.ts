@@ -13,8 +13,10 @@ export type SpecQuantity = 'voltage' | 'current' | 'power';
 export interface SpecTarget {
   /** Part or board id from the project context. */
   component_id: string;
-  /** Required for voltage: the pin whose volts to ground are measured. */
+  /** Required for voltage: the positive pin. */
   pin?: string;
+  /** Optional voltage reference pin on the same component; omitted means ground. */
+  reference_pin?: string;
   quantity: SpecQuantity;
   min?: number;
   max?: number;
@@ -26,6 +28,7 @@ export interface SpecMiss {
   component_id: string;
   quantity: SpecQuantity;
   pin?: string;
+  reference_pin?: string;
   value: number | null;
   min?: number;
   max?: number;
@@ -57,7 +60,7 @@ export interface CheckReport {
   solved: boolean;
   converged: boolean;
   /** Transient AC measurements use RMS and mean-power statistics. */
-  measurement_mode?: 'dc-operating-point' | 'transient-rms';
+  measurement_mode?: 'dc-operating-point' | 'transient-rms' | 'transient-incomplete';
   /** Why the circuit could not be solved, when `solved` is false. */
   reason?: string;
   findings: Finding[];
@@ -181,7 +184,13 @@ export function parseSpec(
     const pin =
       entry.pin === undefined || entry.pin === null ? undefined : String(entry.pin).trim();
     if (quantity === 'voltage' && !pin)
-      return { ok: false, error: `targets[${i}]: voltage needs a pin (volts to ground).` };
+      return { ok: false, error: `targets[${i}]: voltage needs a pin.` };
+    let referencePin: string | undefined;
+    if (entry.reference_pin !== undefined) {
+      if (quantity !== 'voltage' || typeof entry.reference_pin !== 'string' || !entry.reference_pin.trim())
+        return { ok: false, error: `targets[${i}].reference_pin must be a nonempty pin name for voltage.` };
+      referencePin = entry.reference_pin.trim();
+    }
     const min = finiteOrUndefined(entry.min);
     const max = finiteOrUndefined(entry.max);
     if (Number.isNaN(min) || Number.isNaN(max))
@@ -195,17 +204,20 @@ export function parseSpec(
       component_id: componentId,
       quantity,
       ...(pin ? { pin } : {}),
+      ...(referencePin ? { reference_pin: referencePin } : {}),
       ...(min !== undefined ? { min } : {}),
       ...(max !== undefined ? { max } : {}),
-      label: label || defaultLabel({ component_id: componentId, quantity, pin }),
+      label: label || defaultLabel({ component_id: componentId, quantity, pin, reference_pin: referencePin }),
     });
   }
   return { ok: true, targets: out };
 }
 
-function defaultLabel(t: { component_id: string; quantity: SpecQuantity; pin?: string }): string {
+function defaultLabel(t: { component_id: string; quantity: SpecQuantity; pin?: string; reference_pin?: string }): string {
   return t.quantity === 'voltage' && t.pin
-    ? `${t.component_id}.${t.pin} voltage`
+    ? t.reference_pin
+      ? `${t.component_id}.${t.pin} − ${t.component_id}.${t.reference_pin} voltage`
+      : `${t.component_id}.${t.pin} voltage`
     : `${t.component_id} ${t.quantity}`;
 }
 
@@ -225,6 +237,7 @@ export function evaluateSpec(
         component_id: t.component_id,
         quantity: t.quantity,
         pin: t.pin,
+        ...(t.reference_pin !== undefined ? { reference_pin: t.reference_pin } : {}),
         value: null,
         min: t.min,
         max: t.max,
@@ -240,6 +253,7 @@ export function evaluateSpec(
       component_id: t.component_id,
       quantity: t.quantity,
       pin: t.pin,
+      ...(t.reference_pin !== undefined ? { reference_pin: t.reference_pin } : {}),
       value,
       min: t.min,
       max: t.max,
@@ -301,10 +315,13 @@ export function designFeedback(
   for (const f of warnings)
     lines.push(`WARNING [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
   for (const m of misses) lines.push(`SPEC MISS: ${m.message}`);
+  if (warnings.some((warning) => warning.code.startsWith('simplified-'))) {
+    lines.push('Simplified-model warnings describe simulator limitations, not proven component faults. Explain the missing behavior; do not claim it was verified or repeatedly edit the circuit just to remove the warning.');
+  }
   lines.push(
     report.design_locked
       ? 'The design is locked by the user. Do not change it. Explain the issues and what you would change.'
-      : 'Fix these with the tools (set_property, add_component, add_wire, remove_wire, ...). ' +
+      : 'Fix these with the tools (set_property, add_component, add_wire, remove_wire, ...) where the issue is actionable. ' +
           'Then call electrical_check again. Stop when the errors are gone, the warnings are explained, and the spec is met.',
   );
   return lines.join('\n');

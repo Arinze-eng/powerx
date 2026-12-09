@@ -109,6 +109,10 @@ it('reports a 220 V RMS lamp load and high-voltage limitation to the AI', { time
   expect(result.measurement_mode).toBe('transient-rms');
   expect(result.findings.some((f) => f.code === 'hazardous-voltage')).toBe(true);
   expect(result.safety_limitation).toMatch(/not proof of real electrical safety/i);
-  expect(result.parts.find((p) => p.id === 'lamp')?.power_mean_w).toBeCloseTo(60 * (220 / 230) ** 2, 0);
+  // The 20-sample/period capture represents a sine with linear segments;
+  // integrating those segments exactly gives a small interpolation error.
+  const expectedPower = 60 * (220 / 230) ** 2;
+  expect(result.parts.find((p) => p.id === 'lamp')?.power_mean_w).toBeGreaterThan(expectedPower * 0.98);
+  expect(result.parts.find((p) => p.id === 'lamp')?.power_mean_w).toBeLessThan(expectedPower * 1.02);
   expect(result.spec_misses).toEqual([]);
 });

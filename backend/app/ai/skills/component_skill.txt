@@ -4,6 +4,17 @@ Read this once per chat, before any other assistant tool. It is the reference fo
 add_board, add_component, set_property, add_wire, compile, the simulator and serial.
 Pin names are exact and case-sensitive. Use the names listed here.
 
+POWER SIMULATION SCOPE
+- Do not refuse a supported power-electronics simulation solely because the stated
+  voltage is high. Check actual model support, ratings and available solver results.
+- A simulator result is not validation of real-world electrical safety or proof of
+  isolation, fault protection, surge capability or thermal performance. Report
+  simplified or missing models, incomplete captures and unmeasured targets.
+- AC source amplitude is peak, not RMS. For example, 230 V RMS is about 325 V peak
+  for a sine wave; explain the conversion rather than treating them as equal.
+- Transient checks use a finite window that can omit startup spikes. Recommend
+  independent qualified review before any physical high-voltage work.
+
 HOW A BUILD GOES
 1. list_boards: see the supported board kinds (the ids below) and what is already placed.
 2. add_board {type, x, y}: place a board. It becomes the active board. The returned id

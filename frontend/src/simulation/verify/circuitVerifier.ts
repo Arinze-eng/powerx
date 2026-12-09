@@ -31,6 +31,7 @@ import {
 } from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
+import { TRANSIENT_SHORTFALL_PREFIX } from '../spice/transientShortfall';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
@@ -104,6 +105,8 @@ export interface VerificationResult {
   solve?: ElectricalSolveResult;
   /** Periodic transient capture, only populated for callers that request it. */
   timeWaveforms?: TimeWaveforms;
+  /** Whether the periodic transient completed; absent for DC and early failures. */
+  transientStatus?: 'complete' | 'incomplete';
 }
 
 // ── Rule thresholds (overridable per call) ────────────────────────────────
@@ -1587,6 +1590,9 @@ export async function verifyCircuit(
     warnings,
     componentsChecked: input.components.length,
     solve,
+    ...(input.analysis.kind === 'tran' && input.analysis.timeVarying
+      ? { transientStatus: moving ? 'complete' as const : 'incomplete' as const }
+      : {}),
     ...(moving?.capture ? { timeWaveforms: moving.capture } : {}),
   };
 }
@@ -1640,8 +1646,16 @@ async function transientReadings(
       return null;
     }
   };
+  // ngspice can return valid-looking partial samples after abandoning a
+  // transient. Never turn that truncated window into a passing AC check.
+  if (cooked.warnings.some((warning) => warning.startsWith(TRANSIENT_SHORTFALL_PREFIX))) return null;
   const time = read('time');
-  if (!time || time.length < 2) return null;
+  if (
+    !time ||
+    time.length < 2 ||
+    !time.every((t, i) => Number.isFinite(t) && (i === 0 || t >= time[i - 1]!)) ||
+    time[time.length - 1]! <= time[0]!
+  ) return null;
   const span = readSpan(time, analysis.period);
   if (!span) return null;
   const node = (net: string | undefined): number[] | null =>
@@ -1655,6 +1669,14 @@ async function transientReadings(
     const vb = node(b);
     return va && vb ? spanStats(time, subtract(va, vb), span) : null;
   };
+  // A complete time axis alone is not enough: missing, shortened or invalid
+  // node/source vectors would silently skip power and stress checks.
+  const aligned = (wave: number[] | null) =>
+    wave !== null && wave.length === time.length && wave.every(Number.isFinite);
+  if (built.nets.some((net) => !aligned(node(net)))) return null;
+  for (const m of built.netlist.matchAll(/^[ \t]*(V\S+)/gim)) {
+    if (!aligned(read(`i(${m[1]!.toLowerCase()})`))) return null;
+  }
   let capture: TimeWaveforms | null = null;
   if (withCapture) {
     const nodes = new Map<string, number[]>();

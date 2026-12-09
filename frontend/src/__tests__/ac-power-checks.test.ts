@@ -275,9 +275,11 @@ describe('the burnout model averages over what the solve published (#117)', () =
     // The instant alone is a zero crossing.
     expect(componentStress(r1, last, pinNetMap)!.ratio).toBeLessThan(1e-20);
     const s = componentStress(r1, last, pinNetMap, { timeWaveforms: tw })!;
-    // 0.72 W against 2 x 1/4 W.
-    expect(s.ratio).toBeCloseTo(0.72 / 0.5, 2);
-    expect(s.message).toContain('0.72 W on average');
+    // Exact mean-square of the piecewise-linear T/20 samples. An ideal
+    // continuous sine is 0.72 W; interpolation between samples is lower.
+    const sampledPower = 0.72 * (2 + Math.cos((2 * Math.PI) / 20)) / 3;
+    expect(s.ratio).toBeCloseTo(sampledPower / 0.5, 6);
+    expect(s.message).toContain('0.71 W on average');
   });
 
   it('a resistor on a PWM pad: the states weighted by their shares', () => {

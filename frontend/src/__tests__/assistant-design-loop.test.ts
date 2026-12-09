@@ -172,6 +172,18 @@ describe('designFeedback', () => {
     expect(text).toContain('Fix these with the tools');
   });
 
+  it('explains simplified model limits instead of claiming they were verified', () => {
+    const text = designFeedback({
+      solved: true,
+      converged: true,
+      findings: [{ severity: 'warning', code: 'simplified-ptc-model', message: 'PTC trip is not simulated.' }],
+      parts: [], branch_currents_a: {}, design_locked: false, spec: [], spec_misses: [],
+    }, 0, 4)!;
+    expect(text).toMatch(/simulator limitations, not proven component faults/i);
+    expect(text).toMatch(/do not claim it was verified/i);
+    expect(text).toMatch(/do not.*repeatedly edit/i);
+  });
+
   it('tells the model not to change a locked design', () => {
     const text =
       designFeedback({ ...clean, design_locked: true, findings: [{ severity: 'error', code: 'x', message: 'y' }] }, 0, 4) ?? '';

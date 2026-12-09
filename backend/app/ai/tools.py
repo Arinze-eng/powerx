@@ -188,9 +188,11 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "Check a preflight snapshot of the live circuit and report available errors, warnings, "
         "wired pin voltages, resistor current/power, and spec misses. The snapshot forces some "
         "GPIOs high; it is not an exhaustive worst-case analysis, and the settled AC capture may "
-        "omit startup spikes. Transient results use RMS "
-        "relative to ground and mean resistor power when usable waveforms exist; otherwise the "
-        "operating point is reported, not AC RMS. Review missing direct SPICE mappings and "
+        "omit startup spikes. Transient pin readings use RMS relative to ground, differential "
+        "voltage specs use RMS of the pin difference, and resistor power is mean power when "
+        "usable waveforms exist. If an AC transient is incomplete, targets are unmeasured rather "
+        "than substituted with DC values; DC-only circuits use the operating point. Review "
+        "simplified model warnings, missing direct SPICE mappings and "
         "unmeasured targets; a clean result does not prove real electrical safety. Run after "
         "wiring/values are set and each change. Review warnings rather than assuming a fault "
         "is absent merely because the simulator did not detect one.",
@@ -201,10 +203,12 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "set_spec",
         "Set what the circuit must do, as measurable targets. Replaces the previous spec; pass an "
         "empty array to clear it. Each target needs a component_id and a quantity: 'voltage' "
-        "(volts from the pin to ground, needs 'pin') or 'current' / 'power' (resistors and the incandescent lamp). "
-        "Give min, max or both. electrical_check reports missed or unmeasured targets. "
-        "Voltage is pin-to-ground, not differential; in transient mode voltage/current are "
-        "RMS and resistor power is mean power, otherwise they use the DC operating point.",
+        "(needs 'pin'; optional 'reference_pin' is another pin of the same component) or "
+        "'current' / 'power' (resistors and the incandescent lamp). Give min, max or both. "
+        "Voltage is pin minus reference_pin, or pin-to-ground when reference_pin is omitted. "
+        "In transient mode voltage is the RMS of the simultaneous voltage difference, current "
+        "is RMS and resistor power is mean power; DC voltage is the signed operating-point "
+        "difference. electrical_check reports missed or unmeasured targets.",
         {
             "targets": {
                 "type": "array",
@@ -214,6 +218,7 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
                     "properties": {
                         "component_id": _STR,
                         "pin": _STR,
+                        "reference_pin": {"type": "string", "description": "Optional reference pin on the same component for voltage; omitted means ground.", "minLength": 1},
                         "quantity": {"type": "string", "enum": ["voltage", "current", "power"]},
                         "min": _NUM,
                         "max": _NUM,
