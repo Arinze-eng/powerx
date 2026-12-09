@@ -87,7 +87,7 @@ function queueWireRecalc(): void {
   wireRecalcQueued = true;
   setTimeout(() => {
     wireRecalcQueued = false;
-    useSimulatorStore.getState().recalculateAllWirePositions();
+    useSimulatorStore.getState().recalculateAllWirePositions('render-settle');
   }, 30);
 }
 

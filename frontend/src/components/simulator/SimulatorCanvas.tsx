@@ -2825,9 +2825,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     const timers: ReturnType<typeof setTimeout>[] = [];
 
     // Try at 100ms, 300ms, and 500ms to ensure all components have rendered
-    timers.push(setTimeout(() => recalculateAllWirePositions(), 100));
-    timers.push(setTimeout(() => recalculateAllWirePositions(), 300));
-    timers.push(setTimeout(() => recalculateAllWirePositions(), 500));
+    timers.push(setTimeout(() => recalculateAllWirePositions('render-settle'), 100));
+    timers.push(setTimeout(() => recalculateAllWirePositions('render-settle'), 300));
+    timers.push(setTimeout(() => recalculateAllWirePositions('render-settle'), 500));
 
     return () => timers.forEach((t) => clearTimeout(t));
   }, [components, recalculateAllWirePositions]);
@@ -2843,7 +2843,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       (w) => (w.start.x === 0 && w.start.y === 0) || (w.end.x === 0 && w.end.y === 0),
     );
     if (!unresolved) return;
-    const t = setTimeout(() => recalculateAllWirePositions(), 150);
+    const t = setTimeout(() => recalculateAllWirePositions('render-settle'), 150);
     return () => clearTimeout(t);
   }, [wires, recalculateAllWirePositions]);
 

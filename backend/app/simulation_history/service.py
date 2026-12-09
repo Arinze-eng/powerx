@@ -32,20 +32,25 @@ async def ensure_schema() -> None:
         if pool is None:
             raise RuntimeError("Account database is not configured")
         async with pool.acquire() as conn:
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS simulation_history (
-                    id UUID PRIMARY KEY,
-                    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    name TEXT NOT NULL,
-                    board_type TEXT NOT NULL,
-                    snapshot JSONB NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                )
-            """)
-            await conn.execute(
-                "CREATE INDEX IF NOT EXISTS simulation_history_user_created_idx "
-                "ON simulation_history(user_id, created_at DESC)"
-            )
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext('powerx_simulation_history_schema_v1'))")
+                # Existing, pre-provisioned tables must work for a runtime role
+                # without CREATE on the schema; never alter an existing table.
+                if await conn.fetchval("SELECT to_regclass('simulation_history') IS NULL"):
+                    await conn.execute("""
+                        CREATE TABLE simulation_history (
+                            id UUID PRIMARY KEY,
+                            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                            name TEXT NOT NULL,
+                            board_type TEXT NOT NULL,
+                            snapshot JSONB NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                        )
+                    """)
+                    await conn.execute(
+                        "CREATE INDEX simulation_history_user_created_idx "
+                        "ON simulation_history(user_id, created_at DESC)"
+                    )
         _schema_ready = True
 
 

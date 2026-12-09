@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   hash: vi.fn(), project: { currentProject: null as { id: string } | null, currentExampleId: null as string | null, workspaceVersion: 1 },
   capabilities: vi.fn(), complete: vi.fn(), load: vi.fn(), clearProject: vi.fn(),
   setHistory: vi.fn(), clearHistory: vi.fn(), confirm: vi.fn(),
+  sim: { components: [] as Array<Record<string, unknown>>,
+    wires: [] as Array<{ id: string; start: { componentId: string; pinName: string; x: number; y: number };
+      end: { componentId: string; pinName: string; x: number; y: number };
+      waypoints: Array<{ x: number; y: number }>; color: string; autoRouted: boolean }>,
+    boards: [] as Array<{ running?: boolean }>, running: false, activeBoardId: 'board-1' },
+  text: { value: '' },
 }));
 vi.mock('../lib/aiApi', () => ({
   ApiError: class ApiError extends Error { status = 0; retryAfter = null; },
@@ -22,9 +28,9 @@ vi.mock('../lib/assistantJobsApi', () => ({
 vi.mock('../lib/assistantLiveDraft', () => ({ readLiveDraft: mocks.readDraft, writeLiveDraft: mocks.writeDraft, clearLiveDraft: mocks.clearDraft }));
 vi.mock('../lib/assistantLiveFiles', () => ({ applyFileOnlyCheckpoint: mocks.applyFiles }));
 vi.mock('../lib/authApi', () => ({ getToken: () => 'owner-token' }));
-vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [] }), computeProjectStateHash: mocks.hash }));
+vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [], wires_json: JSON.stringify(mocks.sim.wires), code: mocks.text.value }), computeProjectStateHash: mocks.hash }));
 vi.mock('../store/useProjectStore', () => ({ useProjectStore: { getState: () => ({ ...mocks.project, clearCurrentProject: mocks.clearProject }) } }));
-vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ components: [], wires: [], boards: [], running: false, activeBoardId: 'board-1', loadProjectState: mocks.load }) } }));
+vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ ...mocks.sim, loadProjectState: mocks.load }) } }));
 vi.mock('../store/useAssistantHistoryStore', () => {
   const state = { history: [], setHistory: mocks.setHistory, clearHistory: mocks.clearHistory };
   return { useAssistantHistoryStore: Object.assign((selector: (v: typeof state) => unknown) => selector(state), { getState: () => state }) };
@@ -35,6 +41,7 @@ vi.mock('../components/assistant/electricalCheck', () => ({ runElectricalCheck: 
 vi.mock('../services/ComponentRegistry', () => ({ ComponentRegistry: { getInstance: () => ({}) } }));
 
 import { AssistantPanel } from '../components/assistant/AssistantPanel';
+import { beginWireGeometryNormalization } from '../lib/wireGeometryNormalization';
 import { isDesignLocked, resetDesignLoop, setDesignLocked } from '../components/assistant/designLoop';
 
 const workspace = { boards_json: '[]', components_json: '[]', wires_json: '[]', file_groups: [] };
@@ -60,6 +67,9 @@ beforeEach(async () => {
   mocks.clearDraft.mockResolvedValue(undefined);
   mocks.applyFiles.mockReturnValue(false);
   mocks.hash.mockReturnValue('baseline');
+  Object.assign(mocks.sim, { components: [], wires: [], boards: [], running: false, activeBoardId: 'board-1' });
+  mocks.text.value = '';
+  mocks.load.mockReset();
   mocks.project.currentProject = null; mocks.project.currentExampleId = null; mocks.project.workspaceVersion = 1;
   mocks.confirm.mockReturnValue(false);
   vi.stubGlobal('confirm', mocks.confirm);
@@ -265,5 +275,82 @@ describe('server job submission', () => {
     root = createRoot(container);
     await act(async () => { resolveStart({ job_id: 'job-1', status: 'queued' }); await Promise.resolve(); });
     expect(mocks.start).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('checkpoint geometry normalization', () => {
+  const wire = () => ({ id: 'w', start: { componentId: 'a', pinName: 'p', x: 0, y: 0 },
+    end: { componentId: 'b', pinName: 'p', x: 10, y: 10 }, waypoints: [], color: 'red', autoRouted: true });
+
+  async function startWithLoadedCheckpoint() {
+    vi.useFakeTimers();
+    mocks.project.currentProject = { id: 'project-1' };
+    const loaded = { ...workspace, wires_json: JSON.stringify([wire()]) };
+    mocks.load.mockImplementation((payload) => {
+      mocks.sim.wires = structuredClone(payload.wires);
+      mocks.project.workspaceVersion++;
+    });
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValueOnce({ ...view('running'), workspace: null, workspace_revision: '1' })
+      .mockResolvedValue({ ...view('running'), workspace: null, workspace_revision: '2' });
+    mocks.checkpoint.mockResolvedValueOnce({ ...view('running'), workspace: loaded, workspace_revision: '1' })
+      .mockResolvedValue({ ...view('running'), workspace: loaded, workspace_revision: '2' });
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+  }
+
+  function normalize() {
+    const finish = beginWireGeometryNormalization();
+    mocks.sim.wires = mocks.sim.wires.map((w) => ({ ...w, start: { ...w.start, x: 7 }, waypoints: [{ x: 7, y: 10 }] }));
+    finish?.(JSON.stringify(mocks.sim.wires));
+  }
+  async function pollAgain() { await act(async () => { await vi.advanceTimersByTimeAsync(1500); }); }
+  afterEach(() => vi.useRealTimers());
+
+  it('continues across consecutive verified render-settle geometry writes', async () => {
+    await startWithLoadedCheckpoint();
+    normalize();
+    const finish = beginWireGeometryNormalization();
+    mocks.sim.wires = mocks.sim.wires.map((w) => ({ ...w, end: { ...w.end, x: 20 } }));
+    finish?.(JSON.stringify(mocks.sim.wires));
+    await pollAgain();
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain('Live updates paused');
+  });
+
+  it.each(['file edit', 'manual route', 'manual move', 'workspace swap', 'running', 'board running', 'unmarked write'])(
+    'blocks after %s', async (change) => {
+      await startWithLoadedCheckpoint();
+      if (change === 'file edit') mocks.text.value = 'user code';
+      if (change === 'manual route') mocks.sim.wires = mocks.sim.wires.map((w) => ({ ...w, autoRouted: false, waypoints: [{ x: 50, y: 50 }] }));
+      if (change === 'manual move') mocks.sim.wires = mocks.sim.wires.map((w) => ({ ...w, waypoints: [{ x: 50, y: 50 }] }));
+      if (change === 'workspace swap') mocks.project.workspaceVersion++;
+      if (change === 'running') mocks.sim.running = true;
+      if (change === 'board running') mocks.sim.boards = [{ running: true }];
+      if (change === 'unmarked write') mocks.sim.wires = mocks.sim.wires.map((w) => ({ ...w, start: { ...w.start, x: 7 } }));
+      else normalize();
+      await pollAgain();
+      expect(mocks.load).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain('Live updates paused');
+    },
+  );
+
+  it('rejects edits made by a synchronous subscriber during a tagged wire write', async () => {
+    await startWithLoadedCheckpoint();
+    const finish = beginWireGeometryNormalization();
+    const computed = mocks.sim.wires.map((w) => ({ ...w, start: { ...w.start, x: 7 } }));
+    mocks.sim.wires = computed.map((w) => ({ ...w, waypoints: [{ x: 90, y: 90 }] }));
+    finish?.(JSON.stringify(computed));
+    await pollAgain();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Live updates paused');
   });
 });

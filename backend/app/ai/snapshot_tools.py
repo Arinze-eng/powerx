@@ -951,6 +951,21 @@ def _component_box(kind: str):
     return {'capacitor': (71, 23), 'inductor': (71, 23),
             'capacitor-electrolytic': (46, 65), 'junction': (22, 22)}.get(kind)
 
+def _routing_box(kind: str, props: dict):
+    """Conservative unrotated obstacle geometry, separate from pin rotation.
+
+    The pinned wokwi LED renders a 40x50 SVG in a 40px flex container. Its
+    editor wrapper adds 12px; allow another 10px vertically for the empty
+    label line. A user-supplied label can wrap unpredictably, and a rotated
+    wrapper's true center depends on the label height, so fail closed there.
+    """
+    if kind == 'led':
+        if props.get('label') not in (None, '') or _rotation(props):
+            return None
+        return (52, 72)
+    return _component_box(kind)
+
+
 def _rotation(props: dict) -> float:
     value = props.get('rotation', 0)
     if value is None: return 0
@@ -976,9 +991,9 @@ def _route(start: dict, end: dict, components: list, exclude: set) -> list:
     for obj in components:
         if obj.get('id') in exclude: continue
         kind = obj.get('metadataId')
-        box = _component_box(kind)
         props = obj.get('properties', {})
         if not isinstance(props, dict): raise ToolError('Malformed component properties.')
+        box = _routing_box(kind, props)
         if box is None:
             raise ToolError(f'Obstacle geometry for component "{obj.get("id")}" ({kind}) is unavailable offline; use the editor to route this wire.')
         x = _number(obj.get('x'), 'obstacle x'); y = _number(obj.get('y'), 'obstacle y')
