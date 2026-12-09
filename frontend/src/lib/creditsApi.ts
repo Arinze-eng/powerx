@@ -45,6 +45,9 @@ export interface CreditWallet {
   freeCreditsResetAt: string;
   esp32CompileAccess: boolean;
   esp32CompileExpiresAt: string | null;
+  /** Unattended server-side task jobs. Bundled with the ₦15,000 plan. */
+  serverTaskAccess: boolean;
+  serverTaskExpiresAt: string | null;
 }
 
 export const creditsApi = {
@@ -97,4 +100,29 @@ export const creditsApi = {
         method: 'DELETE',
       },
     ),
+
+  // ── generic entitlements ────────────────────────────────────────────────
+  // The named ESP32 helpers above are kept so nothing that already calls them
+  // breaks. New capabilities use these, which take the entitlement in the path.
+  adminUserEntitlements: (userId: string) =>
+    request<{ entitlements: Record<string, EntitlementState> }>(
+      `/admin/entitlements/users/${encodeURIComponent(userId)}`,
+    ),
+  /** Give an entitlement for free — no payment, no credits deducted. */
+  adminGrantEntitlement: (userId: string, entitlement: string, note: string) =>
+    request<{ entitlements: Record<string, EntitlementState> }>(
+      `/admin/entitlements/users/${encodeURIComponent(userId)}/${encodeURIComponent(entitlement)}`,
+      { method: 'POST', body: JSON.stringify({ note }) },
+    ),
+  adminRevokeEntitlement: (userId: string, entitlement: string) =>
+    request<{ entitlements: Record<string, EntitlementState> }>(
+      `/admin/entitlements/users/${encodeURIComponent(userId)}/${encodeURIComponent(entitlement)}`,
+      { method: 'DELETE' },
+    ),
 };
+
+export interface EntitlementState {
+  active: boolean;
+  expiresAt: string | null;
+  source: string | null;
+}

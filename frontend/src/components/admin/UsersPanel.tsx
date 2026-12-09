@@ -24,6 +24,15 @@ type AdminUser = {
   credits: number;
   esp32CompileAccess: boolean;
   esp32CompileExpiresAt: string | null;
+  /** Absent on a server that predates the bundled server-task entitlement. */
+  serverTaskAccess?: boolean;
+  serverTaskExpiresAt?: string | null;
+};
+
+/** Entitlement state per user, keyed by the name the API expects. */
+type EntitlementFlags = {
+  esp32_compile: { active: boolean; expiresAt: string | null };
+  server_task: { active: boolean; expiresAt: string | null };
 };
 
 type AdminPayment = Awaited<ReturnType<typeof creditsApi.adminPayments>>['payments'][number];
@@ -57,6 +66,9 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   >([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
+  // Live entitlement state per user. The users list only carries the two legacy
+  // ESP32 fields, so this is what the server-task toggle reads after a grant.
+  const [entitlements, setEntitlements] = useState<Record<string, EntitlementFlags>>({});
   const [notice, setNotice] = useState('');
   const [dailyFree, setDailyFree] = useState<string>('');
   const [dailyFreeSaved, setDailyFreeSaved] = useState<number | null>(null);
@@ -71,6 +83,25 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
       setUsers(r.users);
       setStats(r.stats);
       setPayments(paymentResult.payments);
+      // Entitlement flags: the users list is the source of truth, but a server
+      // predating the server-task column sends neither field. Default them so
+      // the row type stays honest and the toggles render as "locked".
+      setEntitlements((prev) => {
+        const next = { ...prev };
+        for (const u of r.users) {
+          next[u.id] = {
+            esp32_compile: next[u.id]?.esp32_compile ?? {
+              active: Boolean(u.esp32CompileAccess),
+              expiresAt: u.esp32CompileExpiresAt ?? null,
+            },
+            server_task: next[u.id]?.server_task ?? {
+              active: Boolean(u.serverTaskAccess),
+              expiresAt: u.serverTaskExpiresAt ?? null,
+            },
+          };
+        }
+        return next;
+      });
     } catch (err) {
       setError(err instanceof AuthError ? err.message : 'Could not load users.');
     } finally {
@@ -183,41 +214,66 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   };
 
   const toggleEsp32Access = async (u: AdminUser) => {
+    await toggleEntitlement(u, 'esp32_compile');
+  };
+
+  /**
+   * Free grant/revoke of any entitlement. No payment is involved and no
+   * credits are touched — this is the "give it to them anyway" switch.
+   * The server returns the full entitlement set, so both toggles stay in sync
+   * without re-fetching the whole user list.
+   */
+  const toggleEntitlement = async (
+    u: AdminUser,
+    entitlement: 'esp32_compile' | 'server_task',
+  ) => {
+    const isEsp32 = entitlement === 'esp32_compile';
+    const flags = entitlements[u.id];
+    const currentlyActive = isEsp32
+      ? flags?.esp32_compile.active ?? u.esp32CompileAccess
+      : flags?.server_task.active ?? Boolean(u.serverTaskAccess);
+    const label = isEsp32 ? 'ESP32 compile access' : 'server-side task access';
     setBusyId(u.id);
     setError('');
     setNotice('');
     try {
-      if (u.esp32CompileAccess) {
-        const result = await creditsApi.adminRevokeEsp32(u.id);
-        setUsers((prev) =>
-          prev.map((x) =>
-            x.id === u.id
-              ? {
-                  ...x,
-                  esp32CompileAccess: result.esp32CompileAccess,
-                  esp32CompileExpiresAt: result.esp32CompileExpiresAt,
-                }
-              : x,
-          ),
-        );
-        setNotice(`Revoked ESP32 compile access from ${u.email}.`);
-      } else {
-        const result = await creditsApi.adminGrantEsp32(u.id, 'Manual admin ESP32 access grant');
-        setUsers((prev) =>
-          prev.map((x) =>
-            x.id === u.id
-              ? {
-                  ...x,
-                  esp32CompileAccess: result.esp32CompileAccess,
-                  esp32CompileExpiresAt: result.esp32CompileExpiresAt,
-                }
-              : x,
-          ),
-        );
-        setNotice(`Granted one month of ESP32 compile access to ${u.email}.`);
-      }
+      const result = currentlyActive
+        ? await creditsApi.adminRevokeEntitlement(u.id, entitlement)
+        : await creditsApi.adminGrantEntitlement(
+            u.id,
+            entitlement,
+            `Manual admin free grant: ${entitlement}`,
+          );
+      const esp32 = result.entitlements?.esp32_compile;
+      const server = result.entitlements?.server_task;
+      setEntitlements((prev) => ({
+        ...prev,
+        [u.id]: {
+          esp32_compile: { active: Boolean(esp32?.active), expiresAt: esp32?.expiresAt ?? null },
+          server_task: { active: Boolean(server?.active), expiresAt: server?.expiresAt ?? null },
+        },
+      }));
+      // Keep the legacy columns in step so other parts of the table agree.
+      setUsers((prev) =>
+        prev.map((x) =>
+          x.id === u.id
+            ? {
+                ...x,
+                esp32CompileAccess: Boolean(esp32?.active),
+                esp32CompileExpiresAt: esp32?.expiresAt ?? null,
+                serverTaskAccess: Boolean(server?.active),
+                serverTaskExpiresAt: server?.expiresAt ?? null,
+              }
+            : x,
+        ),
+      );
+      setNotice(
+        currentlyActive
+          ? `Revoked ${label} from ${u.email}.`
+          : `Granted one month of free ${label} to ${u.email}.`,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update ESP32 access.');
+      setError(err instanceof Error ? err.message : `Could not update ${label}.`);
     } finally {
       setBusyId(null);
     }
@@ -328,18 +384,53 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                 <td>{u.recoveryConfirmed ? 'confirmed' : 'pending'}</td>
                 <td>{u.credits.toLocaleString()}</td>
                 <td>
-                  <button
-                    type="button"
-                    className="users-btn"
-                    onClick={() => void toggleEsp32Access(u)}
-                    disabled={busyId === u.id}
-                  >
-                    {u.esp32CompileAccess ? 'Revoke' : 'Grant'}
-                  </button>
-                  <div className="users-muted">
-                    {u.esp32CompileAccess && u.esp32CompileExpiresAt
-                      ? `until ${new Date(u.esp32CompileExpiresAt).toLocaleDateString()}`
-                      : 'locked'}
+                  <div className="users-entitlements">
+                    <button
+                      type="button"
+                      className="users-btn"
+                      title="ESP32 compilation — free admin grant, no payment"
+                      onClick={() => void toggleEsp32Access(u)}
+                      disabled={busyId === u.id}
+                    >
+                      ESP32 ·{' '}
+                      {(entitlements[u.id]?.esp32_compile.active ?? u.esp32CompileAccess)
+                        ? 'Revoke'
+                        : 'Grant'}
+                    </button>
+                    <div className="users-muted">
+                      {(() => {
+                        const exp =
+                          entitlements[u.id]?.esp32_compile.expiresAt ?? u.esp32CompileExpiresAt;
+                        const active =
+                          entitlements[u.id]?.esp32_compile.active ?? u.esp32CompileAccess;
+                        return active && exp
+                          ? `until ${new Date(exp).toLocaleDateString()}`
+                          : 'locked';
+                      })()}
+                    </div>
+                    <button
+                      type="button"
+                      className="users-btn"
+                      title="Server-side task processing — free admin grant, no payment"
+                      onClick={() => void toggleEntitlement(u, 'server_task')}
+                      disabled={busyId === u.id}
+                    >
+                      Server ·{' '}
+                      {(entitlements[u.id]?.server_task.active ?? Boolean(u.serverTaskAccess))
+                        ? 'Revoke'
+                        : 'Grant'}
+                    </button>
+                    <div className="users-muted">
+                      {(() => {
+                        const exp =
+                          entitlements[u.id]?.server_task.expiresAt ?? u.serverTaskExpiresAt;
+                        const active =
+                          entitlements[u.id]?.server_task.active ?? Boolean(u.serverTaskAccess);
+                        return active && exp
+                          ? `until ${new Date(exp).toLocaleDateString()}`
+                          : 'locked';
+                      })()}
+                    </div>
                   </div>
                 </td>
                 <td className="users-actions">

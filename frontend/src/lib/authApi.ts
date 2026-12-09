@@ -128,6 +128,9 @@ export const authApi = {
         credits: number;
         esp32CompileAccess: boolean;
         esp32CompileExpiresAt: string | null;
+        /** Omitted by a server predating the bundled server-task entitlement. */
+        serverTaskAccess?: boolean;
+        serverTaskExpiresAt?: string | null;
       }[];
       stats: { total: number; blocked: number; active7: number };
       viewer: string;

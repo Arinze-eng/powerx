@@ -28,9 +28,42 @@ from app.services import build_queue
 from app.services import espidf_compiler as espidf_compiler_module
 from app.services.arduino_cli import ArduinoCLIService
 from app.services.espidf_compiler import espidf_compiler
+from app.auth import db as auth_db
+from app.auth import routes as auth_routes
 from app.billing import service as billing_service
 
 logger = logging.getLogger(__name__)
+
+# ── Who is asking? ───────────────────────────────────────────────────────────
+# The compile routes resolve the caller through `get_current_user_id`, which only
+# returns an id when a private overlay installs a resolver via
+# hooks.register_get_current_user_id(). This build ships no overlay, so that hook
+# is None and EVERY compile resolves to user_id=None.
+#
+# That silently disables the ₦15,000 ESP32 gate: _esp32_compile_refusal() skips
+# its entitlement lookup whenever user_id is falsy, so a signed-in paying user is
+# treated exactly like an anonymous visitor and still gets 402. Admin grants and
+# payments write correct rows that nothing ever reads.
+#
+# The account system in this tree (app/auth) is real and always loaded, so use it
+# as the fallback. An overlay's hook still takes precedence when present, so this
+# cannot conflict with velxio-prod.
+from app.core.hooks import _get_current_user_id_hook  # noqa: E402
+
+
+async def _resolve_caller(request: Request) -> str | None:
+    """The signed-in user's id, or None for anonymous / unconfigured auth."""
+    if _get_current_user_id_hook is not None:
+        return await get_current_user_id(request)
+    if not auth_db.auth_enabled():
+        return None
+    try:
+        authorization = request.headers.get("authorization")
+        user = await auth_routes.current_user(authorization)
+        return str(user["id"]) if user else None
+    except Exception:  # noqa: BLE001 - a bad token means anonymous, not a 500
+        logger.warning("[compile] caller resolution failed (treating as anonymous)", exc_info=True)
+        return None
 
 router = APIRouter()
 arduino_cli = ArduinoCLIService()
@@ -1376,7 +1409,7 @@ async def _compile_job(
 async def compile_sketch(
     request: CompileRequest,
     http_request: Request,
-    user_id: str | None = Depends(get_current_user_id),
+    user_id: str | None = Depends(_resolve_caller),
 ):
     """
     Compile Arduino sketch and return hex/binary in a single response.
@@ -1528,7 +1561,7 @@ class CompileStatusResponse(BaseModel):
 async def compile_start(
     request: CompileRequest,
     http_request: Request,
-    user_id: str | None = Depends(get_current_user_id),
+    user_id: str | None = Depends(_resolve_caller),
 ):
     """
     Queue a compile and return a `job_id` immediately.

@@ -153,7 +153,11 @@ async def list_users(search: str = "", limit: int = 200) -> list[dict[str, Any]]
                    (SELECT e.expires_at FROM powerx_entitlements e
                     WHERE e.user_id = users.id AND e.entitlement = 'esp32_compile' AND e.active
                       AND e.expires_at > now()
-                    LIMIT 1) AS esp32_compile_expires_at
+                    LIMIT 1) AS esp32_compile_expires_at,
+                   (SELECT e.expires_at FROM powerx_entitlements e
+                    WHERE e.user_id = users.id AND e.entitlement = 'server_task' AND e.active
+                      AND e.expires_at > now()
+                    LIMIT 1) AS server_task_expires_at
             FROM users
             WHERE email ILIKE $2 OR name ILIKE $2 OR phone ILIKE $2
             ORDER BY created_at DESC
@@ -169,7 +173,11 @@ async def list_users(search: str = "", limit: int = 200) -> list[dict[str, Any]]
                (SELECT e.expires_at FROM powerx_entitlements e
                 WHERE e.user_id = users.id AND e.entitlement = 'esp32_compile' AND e.active
                   AND e.expires_at > now()
-                LIMIT 1) AS esp32_compile_expires_at
+                LIMIT 1) AS esp32_compile_expires_at,
+               (SELECT e.expires_at FROM powerx_entitlements e
+                WHERE e.user_id = users.id AND e.entitlement = 'server_task' AND e.active
+                  AND e.expires_at > now()
+                LIMIT 1) AS server_task_expires_at
         FROM users
         ORDER BY created_at DESC
         LIMIT $1

@@ -29,6 +29,17 @@ ESP32_COMPILE_PRICE_NGN = 15_000
 ESP32_ENTITLEMENT = "esp32_compile"
 ESP32_ACCESS_DURATION = timedelta(days=30)
 
+# The ₦15,000 plan is sold as ONE product that unlocks both the ESP32 compile
+# gate and unattended server-side task processing. They are separate
+# entitlements on purpose: a build needs the first, a background agent job needs
+# the second, and a future plan may sell only one of them.
+SERVER_TASK_ENTITLEMENT = "server_task"
+#: Everything the ₦15,000 payment grants, in one place so the grant path and the
+#: wallet response can never disagree.
+ESP32_PLAN_ENTITLEMENTS: tuple[str, ...] = (ESP32_ENTITLEMENT, SERVER_TASK_ENTITLEMENT)
+#: Entitlements an administrator may hand out for free.
+GRANTABLE_ENTITLEMENTS: tuple[str, ...] = (ESP32_ENTITLEMENT, SERVER_TASK_ENTITLEMENT)
+
 # Every signed-in user gets this many AI credits per UTC day, on top of paid
 # credits. The admin can change the amount; it lives in the shared app_settings
 # table under a powerx-specific key so other apps' settings are untouched.
@@ -197,24 +208,33 @@ async def wallet(user_id: str) -> dict[str, Any]:
                       (SELECT e.expires_at FROM powerx_entitlements e
                        WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active
                          AND e.expires_at > now()
-                       LIMIT 1) AS esp32_compile_expires_at
+                       LIMIT 1) AS esp32_compile_expires_at,
+                      (SELECT e.expires_at FROM powerx_entitlements e
+                       WHERE e.user_id = u.id AND e.entitlement = $3 AND e.active
+                         AND e.expires_at > now()
+                       LIMIT 1) AS server_task_expires_at
                FROM users u WHERE u.id = $1::uuid""",
             user_id,
             ESP32_ENTITLEMENT,
+            SERVER_TASK_ENTITLEMENT,
         )
         if not row:
             raise LookupError("User not found")
         quota = await _daily_quota(conn)
     free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
+    esp32_expires = row["esp32_compile_expires_at"]
+    server_task_expires = row["server_task_expires_at"]
     return {
         "credits": int(row["credits"] or 0),
         "freeCredits": free,
         "dailyFreeCredits": quota,
         "freeCreditsResetAt": next_utc_midnight(today).isoformat(),
-        "esp32CompileAccess": row["esp32_compile_expires_at"] is not None,
-        "esp32CompileExpiresAt": row["esp32_compile_expires_at"].isoformat()
-        if row["esp32_compile_expires_at"]
-        else None,
+        "esp32CompileAccess": esp32_expires is not None,
+        "esp32CompileExpiresAt": esp32_expires.isoformat() if esp32_expires else None,
+        # A server-side task (unattended agent job) needs this. Bundled with the
+        # ₦15,000 plan, and grantable on its own from the admin panel.
+        "serverTaskAccess": server_task_expires is not None,
+        "serverTaskExpiresAt": server_task_expires.isoformat() if server_task_expires else None,
     }
 
 
@@ -252,6 +272,7 @@ async def _grant_entitlement_conn(
     user_id: str,
     *,
     source: str,
+    entitlement: str = ESP32_ENTITLEMENT,
     actor_id: str | None = None,
     payment_transaction_id: str | None = None,
     note: str = "",
@@ -259,7 +280,7 @@ async def _grant_entitlement_conn(
     existing = await conn.fetchrow(
         "SELECT active, payment_transaction_id, expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 FOR UPDATE",
         user_id,
-        ESP32_ENTITLEMENT,
+        entitlement,
     )
     if existing and existing["active"] and (
         existing["payment_transaction_id"] == payment_transaction_id
@@ -284,17 +305,30 @@ async def _grant_entitlement_conn(
              payment_transaction_id = COALESCE(EXCLUDED.payment_transaction_id, powerx_entitlements.payment_transaction_id),
              granted_by = EXCLUDED.granted_by, active = TRUE, expires_at = EXCLUDED.expires_at,
              note = EXCLUDED.note, updated_at = now()""",
-        user_id, ESP32_ENTITLEMENT, source, payment_transaction_id, actor_id, expires_at, note[:240],
+        user_id, entitlement, source, payment_transaction_id, actor_id, expires_at, note[:240],
     )
     await conn.execute(
         """INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, payment_transaction_id, note)
            VALUES($1::uuid, $2, 'grant', $3, $4::uuid, $5, $6)""",
-        user_id, ESP32_ENTITLEMENT, source, actor_id, payment_transaction_id, note[:240],
+        user_id, entitlement, source, actor_id, payment_transaction_id, note[:240],
     )
     return True
 
 
-async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin grant") -> bool:
+async def grant_entitlement(
+    user_id: str,
+    entitlement: str,
+    admin_id: str,
+    note: str = "Admin grant",
+) -> bool:
+    """Grant ANY grantable entitlement for free, from the admin panel.
+
+    One transaction: either the grant and its audit row both land, or neither
+    does. Unknown entitlements are rejected here rather than silently written,
+    so a typo in a request cannot create an entitlement nothing checks.
+    """
+    if entitlement not in GRANTABLE_ENTITLEMENTS:
+        raise ValueError(f"Unknown entitlement: {entitlement}")
     await ensure_schema()
     pool = await db.get_pool()
     if pool is None:
@@ -303,10 +337,20 @@ async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin gra
         async with conn.transaction():
             if not await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id):
                 raise LookupError("User not found")
-            return await _grant_entitlement_conn(conn, user_id, source="admin", actor_id=admin_id, note=note)
+            return await _grant_entitlement_conn(
+                conn, user_id, source="admin", entitlement=entitlement,
+                actor_id=admin_id, note=note,
+            )
 
 
-async def revoke_esp32_access(user_id: str, admin_id: str, note: str = "Admin revoke") -> bool:
+async def revoke_entitlement(
+    user_id: str,
+    entitlement: str,
+    admin_id: str,
+    note: str = "Admin revoke",
+) -> bool:
+    if entitlement not in GRANTABLE_ENTITLEMENTS:
+        raise ValueError(f"Unknown entitlement: {entitlement}")
     await ensure_schema()
     pool = await db.get_pool()
     if pool is None:
@@ -317,14 +361,47 @@ async def revoke_esp32_access(user_id: str, admin_id: str, note: str = "Admin re
                 raise LookupError("User not found")
             changed = await conn.fetchval(
                 "UPDATE powerx_entitlements SET active = FALSE, updated_at = now() WHERE user_id = $1::uuid AND entitlement = $2 AND active RETURNING 1",
-                user_id, ESP32_ENTITLEMENT,
+                user_id, entitlement,
             )
             if changed:
                 await conn.execute(
                     "INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, note) VALUES($1::uuid, $2, 'revoke', 'admin', $3::uuid, $4)",
-                    user_id, ESP32_ENTITLEMENT, admin_id, note[:240],
+                    user_id, entitlement, admin_id, note[:240],
                 )
             return bool(changed)
+
+
+async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin grant") -> bool:
+    return await grant_entitlement(user_id, ESP32_ENTITLEMENT, admin_id, note)
+
+
+async def revoke_esp32_access(user_id: str, admin_id: str, note: str = "Admin revoke") -> bool:
+    return await revoke_entitlement(user_id, ESP32_ENTITLEMENT, admin_id, note)
+
+
+async def entitlements_for(user_id: str) -> dict[str, dict[str, Any]]:
+    """Every grantable entitlement and whether it is active right now."""
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    rows = await pool.fetch(
+        "SELECT entitlement, expires_at, source FROM powerx_entitlements WHERE user_id = $1::uuid AND active",
+        user_id,
+    )
+    now = datetime.now(timezone.utc)
+    by_name = {r["entitlement"]: r for r in rows}
+    out: dict[str, dict[str, Any]] = {}
+    for name in GRANTABLE_ENTITLEMENTS:
+        row = by_name.get(name)
+        expires = row["expires_at"] if row else None
+        active = bool(expires and expires > now)
+        out[name] = {
+            "active": active,
+            "expiresAt": expires.isoformat() if expires else None,
+            "source": row["source"] if row else None,
+        }
+    return out
 
 
 async def charge_ai_call(user_id: str) -> tuple[str, int]:
@@ -551,14 +628,27 @@ async def credit_verified_transaction(
                 tx_id, tx_ref, user_id, email, int(ESP32_COMPILE_PRICE_NGN if is_esp32_plan else pack["amount_ngn"]), credits,
             )
             if is_esp32_plan:
-                granted = await _grant_entitlement_conn(
-                    conn,
-                    str(user_id),
-                    source="payment",
-                    payment_transaction_id=tx_id,
-                    note=f"Flutterwave NGN {ESP32_COMPILE_PRICE_NGN} ESP32 compile plan",
-                )
-                return {"status": "credited", "entitlement": ESP32_ENTITLEMENT, "granted": granted, "email": email}
+                # One payment, one product, both capabilities. Granted in the
+                # same transaction as the payment row so a failure cannot leave
+                # a paid user with half of what they bought.
+                granted: list[str] = []
+                for entitlement in ESP32_PLAN_ENTITLEMENTS:
+                    if await _grant_entitlement_conn(
+                        conn,
+                        str(user_id),
+                        source="payment",
+                        entitlement=entitlement,
+                        payment_transaction_id=f"{tx_id}:{entitlement}",
+                        note=f"Flutterwave NGN {ESP32_COMPILE_PRICE_NGN} ESP32 + server task plan",
+                    ):
+                        granted.append(entitlement)
+                return {
+                    "status": "credited",
+                    "entitlement": ESP32_ENTITLEMENT,
+                    "entitlements": granted,
+                    "granted": bool(granted),
+                    "email": email,
+                }
             await conn.execute("UPDATE users SET credits = credits + $2 WHERE id = $1", user_id, credits)
             await conn.execute(
                 "INSERT INTO credit_ledger(user_id, delta, kind, reference, note) VALUES($1, $2, 'purchase', $3, $4)",
