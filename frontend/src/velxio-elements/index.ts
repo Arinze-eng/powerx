@@ -23,6 +23,7 @@ import './breadboard-mini-element';
 import './junction-element';
 import './fan-element';
 import './power-part-element';
+import './incandescent-lamp-element';
 
 export { CapacitorElement } from './capacitor-element';
 export { CapacitorElectrolyticElement } from './capacitor-electrolytic-element';

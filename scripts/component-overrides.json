@@ -2,6 +2,46 @@
   "$comment": "Custom property overrides applied AFTER auto-generation from wokwi-elements. Add entries here to customize controls, add new properties, or change defaults. These survive metadata regeneration. Use `_customComponents` to inject Velxio-only parts not defined in wokwi-elements.",
   "_customComponents": [
     {
+      "id": "incandescent-lamp-230v",
+      "tagName": "velxio-incandescent-lamp",
+      "name": "Incandescent Lamp (220–240 V AC)",
+      "category": "analog",
+      "description": "Educational 230 V RMS nominal incandescent lamp for 220–240 V AC. Fixed hot resistance R = (230 V)² / rated watts; glow follows solved electrical power. No cold inrush, thermal lag, failure or real-world mains safety is modeled. Do not use for mains design or safety decisions.",
+      "properties": [
+        {
+          "name": "wattage",
+          "type": "string",
+          "defaultValue": "60",
+          "control": "select",
+          "options": [
+            "15",
+            "25",
+            "40",
+            "60",
+            "75",
+            "100"
+          ],
+          "description": "Nominal power at 230 V RMS (W)"
+        }
+      ],
+      "defaultValues": {
+        "wattage": "60"
+      },
+      "pinCount": 2,
+      "tags": [
+        "lamp",
+        "bulb",
+        "incandescent",
+        "filament",
+        "220v",
+        "230v",
+        "240v",
+        "ac",
+        "power"
+      ],
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M18 28a14 14 0 1 1 28 0c0 9-7 11-7 19H25c0-8-7-10-7-19Z\" fill=\"#eaf6f9\" stroke=\"#78909a\" stroke-width=\"2\"/><path d=\"M26 41l2-11 4 6 4-6 2 11\" fill=\"none\" stroke=\"#9c7656\" stroke-width=\"2\"/><path d=\"M25 47h14v8H25z\" fill=\"#aab1b3\" stroke=\"#59666b\"/><path d=\"M0 53h25m14 0h25\" stroke=\"#59666b\" stroke-width=\"2\"/></svg>"
+    },
+    {
       "id": "a4988",
       "tagName": "velxio-a4988",
       "name": "A4988 Stepper Driver",

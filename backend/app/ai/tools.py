@@ -62,8 +62,10 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "An empty query lists the first page of everything. "
         "For power design, put the required numbers directly in the query (e.g. "
         "'n channel mosfet 100v 30a'): they are applied as minimum-rating filters, so an "
-        "under-rated part is dropped rather than merely ranked lower. Narrow further with "
-        "`category`. Never assume a part can block a voltage — check vMax in the result.",
+        "under-rated part is dropped rather than merely ranked lower. If no candidates meet all "
+        "constraints, the tool returns unverified fallback candidates and says so; do not treat "
+        "them as compliant. Ratings are catalogue hints, not proof: verify datasheets, operating "
+        "conditions and margins. Narrow further with `category`.",
         {
             "query": _STR,
             "category": {
@@ -183,10 +185,14 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "electrical_check",
-        "Solve the live circuit at its worst case and report errors, warnings, the voltage on each "
-        "wired pin, each resistor's current and power, and any spec target that is not met. "
-        "Run it after the wiring and values are set, and after every change while fixing. "
-        "Errors and warnings are real faults to fix (or explain if they are intended).",
+        "Check a preflight snapshot of the live circuit and report available errors, warnings, "
+        "wired pin voltages, resistor current/power, and spec misses. The snapshot forces some "
+        "GPIOs high; it is not an exhaustive worst-case analysis. Transient results use RMS "
+        "relative to ground and mean resistor power when usable waveforms exist; otherwise the "
+        "operating point is reported, not AC RMS. Review missing direct SPICE mappings and "
+        "unmeasured targets; a clean result does not prove real electrical safety. Run after "
+        "wiring/values are set and each change. Review warnings rather than assuming a fault "
+        "is absent merely because the simulator did not detect one.",
         {},
         [],
     ),
@@ -194,8 +200,10 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "set_spec",
         "Set what the circuit must do, as measurable targets. Replaces the previous spec; pass an "
         "empty array to clear it. Each target needs a component_id and a quantity: 'voltage' "
-        "(volts from the pin to ground, needs 'pin') or 'current' / 'power' (resistors only). "
-        "Give min, max or both. electrical_check reports the targets that are missed.",
+        "(volts from the pin to ground, needs 'pin') or 'current' / 'power' (resistors and the incandescent lamp). "
+        "Give min, max or both. electrical_check reports missed or unmeasured targets. "
+        "Voltage is pin-to-ground, not differential; in transient mode voltage/current are "
+        "RMS and resistor power is mean power, otherwise they use the DC operating point.",
         {
             "targets": {
                 "type": "array",

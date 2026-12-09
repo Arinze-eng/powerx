@@ -205,23 +205,34 @@ type RatingConstraints = Partial<Pick<PartRatings, 'vMax' | 'iMax' | 'pMax'>>;
  * words competing for a text-relevance score. Only unambiguous `<number><unit>`
  * tokens are consumed; anything else stays in the text query.
  */
+// Prefixes are case-sensitive: mA is milliamps, while kV is kilovolts.
+// Avoid consuming part numbers or package sizes as ratings.
+const RATING_TOKEN =
+  /(?<![\w.])(\d+(?:\.\d+)?)\s*(kV|kA|kW|mV|mA|mW|volts?|amps?|watts?|V|A|W)\b/gi;
+
 function extractRatingConstraints(query: string): RatingConstraints {
   const wanted: RatingConstraints = {};
-  for (const match of query.matchAll(/(\d+(?:\.\d+)?)\s*(v|volts?|a|amps?|w|watts?)\b/gi)) {
-    const value = Number(match[1]);
+  for (const match of query.matchAll(RATING_TOKEN)) {
+    const unit = match[2]!;
+    // A lowercase m is milli, not mega. Reject ambiguous upper-case M rather
+    // than interpret 1MV as 1mV and suggest a severely underrated part.
+    if (unit[0] === 'M' && unit.length === 2) continue;
+    const scale = unit[0] === 'k' || unit[0] === 'K' ? 1000 : unit[0] === 'm' ? 0.001 : 1;
+    const base = (scale === 1 ? unit : unit.slice(1)).toLowerCase();
+    const value = Number(match[1]) * scale;
     if (!Number.isFinite(value) || value <= 0) continue;
-    const unit = match[2].toLowerCase();
-    const key = unit.startsWith('v') ? 'vMax' : unit.startsWith('a') ? 'iMax' : 'pMax';
-    // Keep the strictest requirement per dimension.
+    const key = base.startsWith('v') ? 'vMax' : base.startsWith('a') ? 'iMax' : 'pMax';
     wanted[key] = Math.max(wanted[key] ?? 0, value);
   }
   return wanted;
 }
 
-/** Remove the tokens extractRatingConstraints already honoured. */
+/** Remove only rating tokens honoured by the parser. */
 function stripRatingTokens(query: string): string {
   return query
-    .replace(/\d+(?:\.\d+)?\s*(?:v|volts?|a|amps?|w|watts?)\b/gi, ' ')
+    .replace(RATING_TOKEN, (token, _number: string, unit: string) =>
+      unit[0] === 'M' && unit.length === 2 ? token : ' ',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -301,7 +312,18 @@ function listParts(args: Record<string, unknown>): ToolOutcome {
   return ok({
     query,
     ...(category ? { category } : {}),
-    ...(Object.keys(wanted).length ? { filtered_by: wanted, exact_matches: rated.length } : {}),
+    ...(Object.keys(wanted).length
+      ? {
+          filtered_by: wanted,
+          exact_matches: rated.length,
+          ...(rated.length === 0
+            ? {
+                rating_fallback:
+                  'No part met all requested ratings; returned candidates are not verified to meet them.',
+              }
+            : {}),
+        }
+      : {}),
     total,
     shown: parts.length,
     parts,

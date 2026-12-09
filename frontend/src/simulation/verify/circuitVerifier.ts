@@ -59,6 +59,7 @@ const CHIP_SUPPLY_PAD_RE = /^(vcc|vdd|vin|5v|3v3|3\.3v)([._]?\d+)?$/i;
 export type WarningSeverity = 'error' | 'warning';
 export type WarningCode =
   | 'solver-failed'
+  | 'hazardous-voltage'
   | 'invalid-value'
   | 'source-conflict'
   | 'unstable-solve'
@@ -437,6 +438,23 @@ export async function verifyCircuit(
   const wiredPins = wiredPinsByPart(input);
   const sourceOf = (comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null =>
     sourceInfo(comp, wiredPins.get(comp.id) ?? NO_PINS);
+
+  // A simulator is not a mains-safety assessment. Flag high-voltage sources
+  // before solving (a short or solver failure must not hide the risk). This is
+  // deliberately a warning threshold, not a claim that lower voltages are safe.
+  for (const comp of input.components) {
+    const source = sourceOf(comp);
+    if (!source || source.volts < 50) continue;
+    const wired = wiredPins.get(comp.id) ?? NO_PINS;
+    if (!source.posPins.some((pin) => wired.has(pin))) continue;
+    warnings.push({
+      severity: 'warning',
+      code: 'hazardous-voltage',
+      componentId: comp.id,
+      metric: source.volts,
+      message: `Source ${comp.id} is configured for up to ${formatVolts(source.volts)}. High voltage can cause fatal shock, burns, or fire. Simulation does not verify insulation, isolation, grounding, protection, enclosure, component ratings, or wiring safety. Do not connect a physical circuit based on simulation alone; have a qualified electrician or engineer review it.`,
+    });
+  }
 
   // ── Board over-voltage (graph-based, no solve) ─────────────────────────
   // Runs BEFORE the solve so it still reports even when an external source on
@@ -1095,6 +1113,29 @@ export async function verifyCircuit(
       (!!config.ratingsOf &&
         input.components.some((c) => config.ratingsOf!(c.metadataId) !== undefined)),
   );
+  if (input.analysis.kind === 'tran' && input.analysis.timeVarying && !moving) {
+    warnings.push({
+      severity: 'warning',
+      code: 'solver-failed',
+      message: 'The AC transient could not be evaluated; peak voltage, RMS current and average power checks may be incomplete. Do not treat this as a safe wiring result.',
+    });
+  }
+
+  // Step-up converters and transformer secondaries can exceed every source
+  // setpoint. This supplemental reference-to-ground check is a warning, not
+  // a complete test for all hazardous differential or floating voltages.
+  const observedPeak = Math.max(
+    moving?.maxNetVolts ?? 0,
+    ...Object.values(solve.nodeVoltages).filter(Number.isFinite).map(Math.abs),
+  );
+  if (observedPeak >= 50 && !warnings.some((warning) => warning.code === 'hazardous-voltage')) {
+    warnings.push({
+      severity: 'warning',
+      code: 'hazardous-voltage',
+      metric: observedPeak,
+      message: `The simulation observed up to ${formatVolts(observedPeak)} relative to its reference. High voltage can cause fatal shock, burns, or fire. A simulation cannot establish physical safety, isolation, grounding, protection, or ratings; consult a qualified electrician or engineer before connecting hardware.`,
+    });
+  }
 
   // ── Rule 1: short circuit / power source overload ──────────────────────
   // Every voltage source (battery / signal-generator / power-supply, and a
@@ -1402,10 +1443,15 @@ export async function verifyCircuit(
     }
     for (const sp of rating.supplyPins) {
       const net = pinNetMap.get(`${comp.id}:${sp.name}`);
-      if (net === undefined || net === '0') continue; // pin not wired / tied to GND
-      const sv = solve.nodeVoltages[net];
+      if (net === undefined) continue; // supply pin is not wired
+      // A supply pin at global 0 can still be overvoltage relative to a
+      // return that is below ground; always compare the two actual nets.
+      const sv = net === '0' ? 0 : solve.nodeVoltages[net];
       if (sv === undefined || !Number.isFinite(sv)) continue; // net floating / unsolved
-      const v = Math.abs(sv - gndV);
+      const opVolts = Math.abs(sv - gndV);
+      const peakVolts = moving?.supplyVolts.get(`${comp.id}:${sp.name}`);
+      const isPeak = peakVolts !== undefined && peakVolts > opVolts;
+      const v = isPeak ? peakVolts : opVolts;
       if (v > sp.absMaxVoltage) {
         warnings.push({
           severity: 'warning',
@@ -1413,7 +1459,7 @@ export async function verifyCircuit(
           componentId: comp.id,
           message: `${rating.label} ${comp.id} is seeing ${formatVolts(v)} on its ${sp.name} pin — above its ${formatVolts(
             sp.absMaxVoltage,
-          )} absolute maximum. Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or the correct supply voltage.`,
+          )} absolute maximum${isPeak ? ' at a waveform peak' : ''}. Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or the correct supply voltage.`,
           metric: v,
         });
         break; // one over-voltage warning per part is enough
@@ -1547,10 +1593,14 @@ export async function verifyCircuit(
 
 /** What a circuit with a moving source does over its window (transientReadings). */
 interface TransientReadings {
+  /** Largest measured node-to-reference magnitude over the capture, volts. */
+  maxNetVolts: number;
   /** Rated resistor id -> time-weighted mean of (V1 - V2)^2 / R, W. */
   resistorWatts: Map<string, number>;
   /** Power source id (isSupplySourceId) -> its current's RMS and peak, A. */
   sourceAmps: Map<string, { rms: number; peak: number }>;
+  /** Rated component supply-pin key -> maximum absolute voltage to its return, V. */
+  supplyVolts: Map<string, number>;
   /** Electrolytic capacitor id -> lowest and highest V(+) - V(-), V. */
   capVolts: Map<string, { min: number; max: number }>;
   /** The whole window: every net and every V source (the transistors' sense
@@ -1621,11 +1671,18 @@ async function transientReadings(
     capture = { time, nodes, branches, period: analysis.period };
   }
   const out: TransientReadings = {
+    maxNetVolts: 0,
     resistorWatts: new Map(),
     sourceAmps: new Map(),
     capVolts: new Map(),
+    supplyVolts: new Map(),
     capture,
   };
+  for (const net of built.nets) {
+    const wave = node(net);
+    const stats = wave ? spanStats(time, wave, span) : null;
+    if (stats && Number.isFinite(stats.peak)) out.maxNetVolts = Math.max(out.maxNetVolts, stats.peak);
+  }
   // The resistors as Rule 3 finds them, from their cards.
   for (const m of built.netlist.matchAll(/^R_(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/gm)) {
     const [, id, n1, n2, valStr] = m;
@@ -1637,6 +1694,18 @@ async function transientReadings(
     if (st) out.resistorWatts.set(id!, (st.rms * st.rms) / R);
   }
   for (const c of input.components) {
+    const rating = COMPONENT_RATINGS[c.metadataId];
+    if (rating) {
+      // Use the same ground fallback and pin map as the DC check, but measure
+      // the differential waveform itself, not the difference of independent
+      // peaks (which could occur at different times).
+      const pin = (p: string) => built.pinNetMap.get(`${c.id}:${p}`);
+      const gnd = rating.gndPins.map(pin).find((net) => net !== undefined) ?? '0';
+      for (const supply of rating.supplyPins) {
+        const stats = across(pin(supply.name), gnd);
+        if (stats) out.supplyVolts.set(`${c.id}:${supply.name}`, stats.peak);
+      }
+    }
     if (isSupplySourceId(c.metadataId)) {
       const samples = read(`i(v_${c.id})`);
       const st = samples ? spanStats(time, samples, span) : null;

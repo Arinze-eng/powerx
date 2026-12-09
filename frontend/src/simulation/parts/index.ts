@@ -5,6 +5,7 @@ export * from './ActiveParts';
 // semiconductors are marked self-managed (see the file header for why).
 import './ActiveParts';
 import './BasicParts';
+import './IncandescentLampPart';
 import './ComplexParts';
 import './ChipParts';
 import './SensorParts';

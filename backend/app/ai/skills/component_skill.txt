@@ -776,12 +776,17 @@ Format: id | name | category, then the description, pins and properties. Use the
   Single-channel optocoupler. CTR 80–600% (typ. 100%). Higher drive than 4N25, commonly used for MCU-to-mains isolation.
   pins: AN, CAT, COL, EMIT
   properties: none
+- incandescent-lamp-230v | Incandescent Lamp (220–240 V AC) | analog
+  Educational incandescent lamp for 220–240 V AC, nominally 230 V RMS. Pins 1 and 2 are non-polar. The hot-filament resistance is (230 V)² divided by the selected wattage; the glow follows solved electrical power. No cold-start inrush, thermal lag or failure model. Simulation does not validate real-world mains safety.
+  pins: 1, 2
+  properties:
+    - wattage (string, default 60, one of 15|25|40|60|75|100): Nominal power at 230 V RMS.
 - power-supply | Regulated Power Supply | analog
   Bench DC/AC power supply with a current limit. It holds its voltage (constant voltage, about 10 mΩ output resistance) until the load asks for more than the current limit, then…
   pins: SIG, GND
   properties:
     - mode (string, default dc, one of dc|ac): DC for fixed rails, AC for sine waveform output
-    - voltage (number, default 5): Output voltage in V (DC mode) or peak amplitude (AC mode)
+    - voltage (number, default 5): Output voltage in V (DC mode) or peak amplitude in V (AC mode). A 220 V RMS sine needs about 311 V peak; do not enter 220 as peak if 220 V RMS is intended.
     - frequency (number, default 50): Frequency in Hz (AC mode only)
     - currentLimit (number, default 1): Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its…
 - reg-7805 | 7805 (+5V Linear Regulator) | analog

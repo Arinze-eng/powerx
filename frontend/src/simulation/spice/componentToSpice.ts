@@ -33,6 +33,7 @@ import {
   ldrResistance,
 } from './ldrModel';
 import { flagProperty } from '../../utils/flagProperty';
+import { lampResistance } from '../parts/incandescentModel';
 import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseSource, type RgbLedChannel } from '../rgbLed';
 
 export interface SpiceEmission {
@@ -932,6 +933,19 @@ const MAPPERS: Record<string, Mapper> = {
     if (!pins) return null;
     const henries = parseValueWithUnits(comp.properties.value, 1e-3);
     return emitInductor(comp, pins, henries);
+  },
+
+  // Non-polar incandescent filament, approximated by its rated hot resistance.
+  // A sense source exposes actual filament current for AC RMS visualisation.
+  'incandescent-lamp-230v': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '1', '2');
+    if (!pins) return null;
+    const mid = `${comp.id}_sense_mid`;
+    return {
+      cards: [`V_${comp.id}_sense ${pins[0]} ${mid} DC 0`,
+        `R_${comp.id} ${mid} ${pins[1]} ${spiceNumber(lampResistance(comp.properties.wattage))}`],
+      modelsUsed: new Set(),
+    };
   },
 
   // LEDs (colored)

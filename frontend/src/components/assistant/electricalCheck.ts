@@ -9,12 +9,15 @@
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { buildInputFromStore } from '../../simulation/spice/storeAdapter';
 import { buildNetlist } from '../../simulation/spice/NetlistBuilder';
+import { isSpiceMapped } from '../../simulation/spice/componentToSpice';
 import {
   buildPreflightSnapshot,
   preflightHasSubject,
 } from '../../simulation/verify/verifyFromStore';
 import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { parseResistance } from '../../simulation/verify/circuitVerifier';
+import { senseBranchKey } from '../../simulation/spice/branchKey';
+import { lampResistance } from '../../simulation/parts/incandescentModel';
 import { readSpan, spanStats, subtract } from '../../simulation/spice/waveformStats';
 import type { ElectricalSolveResult, TimeWaveforms } from '../../simulation/spice/types';
 import {
@@ -63,20 +66,31 @@ function resistorFlows(netlist: string, solve: ElectricalSolveResult): Map<strin
     if (id.endsWith('_sense') || id.endsWith('_load') || id.endsWith('_esr')) continue;
     const R = parseResistance(valStr);
     if (!Number.isFinite(R) || R <= 0) continue;
-    const v1 = netVolts(solve, n1) ?? 0;
-    const v2 = netVolts(solve, n2) ?? 0;
+    const v1 = netVolts(solve, n1);
+    const v2 = netVolts(solve, n2);
+    if (v1 === null || v2 === null) continue;
     const dv = v1 - v2;
     out.set(id, { current_a: dv / R, power_w: (dv * dv) / R });
   }
   return out;
 }
 
-function unsolved(reason: string, spec: SpecTarget[]): CheckReport {
+const SAFETY_LIMITATION =
+  'Simulation and electrical checks are not proof of real electrical safety; model coverage, isolation, protection, thermal behavior and component ratings require independent qualified review.';
+
+type AssistantCheckReport = CheckReport & { safety_limitation: string };
+
+function unsolved(
+  reason: string,
+  spec: SpecTarget[],
+  findings: Finding[] = [],
+): AssistantCheckReport {
   return {
     solved: false,
     converged: false,
     reason,
-    findings: [],
+    findings,
+    safety_limitation: SAFETY_LIMITATION,
     parts: [],
     branch_currents_a: {},
     design_locked: isDesignLocked(),
@@ -87,7 +101,7 @@ function unsolved(reason: string, spec: SpecTarget[]): CheckReport {
 }
 
 /** Runs the check on the live circuit. Never throws. */
-export async function runElectricalCheck(): Promise<CheckReport> {
+export async function runElectricalCheck(): Promise<AssistantCheckReport> {
   const spec = getSpec();
   try {
     const sim = useSimulatorStore.getState();
@@ -95,10 +109,31 @@ export async function runElectricalCheck(): Promise<CheckReport> {
       return unsolved('nothing to analyse yet. Place a board or a supply part and wire it.', spec);
     }
 
+    const modelFindings: Finding[] = sim.components
+      .filter((c) => !isSpiceMapped(c.metadataId))
+      .map((c) => ({
+        severity: 'warning' as const,
+        code: 'no-direct-spice-mapping',
+        component_id: c.id,
+        message: `${c.metadataId} has no direct SPICE mapping; it may use another simulation mechanism. Do not assume its electrical behavior was checked.`,
+      }));
     const result = await verifyCircuitFromStore({ captureWaveforms: true });
+    const findings: Finding[] = [...(result?.errors ?? []), ...(result?.warnings ?? [])].map(
+      (w) => ({
+        severity: w.severity,
+        code: w.code,
+        ...(w.componentId ? { component_id: w.componentId } : {}),
+        message: w.message,
+      }),
+    );
+    findings.push(...modelFindings);
     const solve = result?.solve;
-    if (!result || !solve) {
-      return unsolved('the solver returned no result for this circuit.', spec);
+    if (!result || !solve || !solve.converged) {
+      return unsolved(
+        solve ? 'the solver did not converge.' : 'the solver returned no result for this circuit.',
+        spec,
+        findings.slice(0, FINDINGS_CAP),
+      );
     }
 
     // The same netlist the solve used, to map pins to nets and find resistor cards.
@@ -116,15 +151,6 @@ export async function runElectricalCheck(): Promise<CheckReport> {
       analysis: { kind: 'op' },
     });
     const waves = result.timeWaveforms;
-
-    const findings: Finding[] = [...result.errors, ...result.warnings]
-      .slice(0, FINDINGS_CAP)
-      .map((w) => ({
-        severity: w.severity,
-        code: w.code,
-        ...(w.componentId ? { component_id: w.componentId } : {}),
-        message: w.message,
-      }));
 
     // Wired pins of one part, by part id.
     const pinsOf = new Map<string, PartReading['pins']>();
@@ -177,6 +203,23 @@ export async function runElectricalCheck(): Promise<CheckReport> {
           }
         }
       }
+      if (c.metadataId === 'incandescent-lamp-230v') {
+        // The filament's resistor uses an internal sense node, which is not
+        // included in the external node waveform map. Measure the current
+        // through the sense source instead of inventing a missing waveform.
+        const key = senseBranchKey(c.id);
+        const resistance = lampResistance(c.properties.wattage);
+        const current = solve.branchCurrents[key];
+        if (typeof current === 'number' && Number.isFinite(current)) {
+          reading.current_a = current;
+          reading.power_w = current * current * resistance;
+        }
+        const currentStats = waves ? waveformStats(waves, waves.branches.get(key)) : null;
+        if (currentStats) {
+          reading.current_rms_a = currentStats.rms;
+          reading.power_mean_w = currentStats.rms ** 2 * resistance;
+        }
+      }
       parts.push(reading);
     }
 
@@ -191,23 +234,35 @@ export async function runElectricalCheck(): Promise<CheckReport> {
         if (!net) return { value: null, reason: `pin ${t.pin} is not wired` };
         const transientRms =
           waves && net ? waveformStats(waves, waveformNet(waves, net))?.rms : undefined;
-        const v = transientRms ?? netVolts(solve, net);
-        return v === null ? { value: null, reason: 'no solved value on that net' } : { value: v };
+        const v = waves ? transientRms : netVolts(solve, net);
+        return v == null
+          ? {
+              value: null,
+              reason: waves
+                ? 'no usable transient waveform on that net'
+                : 'no solved value on that net',
+            }
+          : { value: v };
       }
-      const flow = flows.get(t.component_id);
-      if (!flow)
-        return { value: null, reason: 'only resistors can be measured for current or power' };
       const part = parts.find((p) => p.id === t.component_id);
-      if (t.quantity === 'current')
-        return { value: Math.abs(part?.current_rms_a ?? flow.current_a) };
-      return { value: part?.power_mean_w ?? flow.power_w };
+      if (waves) {
+        const value = t.quantity === 'current' ? part?.current_rms_a : part?.power_mean_w;
+        return value === undefined
+          ? { value: null, reason: 'no usable transient current/power waveform for this part' }
+          : { value };
+      }
+      const value = t.quantity === 'current' ? part?.current_a : part?.power_w;
+      return value === undefined
+        ? { value: null, reason: 'no measurable DC current or power for this part' }
+        : { value: t.quantity === 'current' ? Math.abs(value) : value };
     };
 
     return {
       solved: true,
       converged: solve.converged,
       measurement_mode: waves ? 'transient-rms' : 'dc-operating-point',
-      findings,
+      findings: findings.slice(0, FINDINGS_CAP),
+      safety_limitation: SAFETY_LIMITATION,
       parts,
       branch_currents_a: Object.fromEntries(branchEntries),
       design_locked: isDesignLocked(),

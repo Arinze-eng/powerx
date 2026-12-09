@@ -43,6 +43,7 @@ async function listParts(args: Record<string, unknown>) {
     shown: number;
     filtered_by?: Record<string, number>;
     exact_matches?: number;
+    rating_fallback?: string;
     parts: { id: string; name: string; ratings?: Record<string, number> }[];
   };
 }
@@ -85,6 +86,19 @@ describe('list_parts understands power ratings', () => {
     const result = await listParts({ query: 'resistor 900000v' });
     expect(result.exact_matches).toBe(0);
     expect(result.parts.length, 'falls back to ranked results').toBeGreaterThan(0);
+  });
+
+  it('understands kV and mA without confusing an uppercase mega prefix', async () => {
+    const kv = await listParts({ query: 'mosfet 1.2kV 500mA' });
+    expect(kv.filtered_by).toMatchObject({ vMax: 1200, iMax: 0.5 });
+    const ambiguous = await listParts({ query: 'mosfet 1MV' });
+    expect(ambiguous.filtered_by).toBeUndefined();
+  });
+
+  it('explicitly labels non-matching fallback candidates', async () => {
+    const result = await listParts({ query: 'resistor 900000v' });
+    expect(result.exact_matches).toBe(0);
+    expect(result.rating_fallback).toMatch(/not verified/i);
   });
 
   it('filters by category, including the aliases a power user reaches for', async () => {
