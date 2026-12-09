@@ -125,7 +125,7 @@ def test_bundle_unavailable_while_capability_is_off(client, monkeypatch):
 def test_bundle_requires_sign_in(client):
     client.state['user'] = None
     r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 401 and r.json()['code'] == 'sign_in_required'
+    assert r.status_code == 403 and r.json()['code'] == 'sign_in_required'
 
 
 def test_paid_user_is_refused_the_bundle(client, monkeypatch):

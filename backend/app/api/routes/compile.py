@@ -1802,7 +1802,7 @@ async def esp32_browser_bundle(user_id: str | None = Depends(_resolve_caller)):
             "success": False, "error": "The browser ESP32 compiler is not available in this build.",
             "code": "browser_compiler_unavailable"})
     if not user_id:
-        return JSONResponse(status_code=401, headers=no_store, content={
+        return JSONResponse(status_code=403, headers=no_store, content={
             "success": False, "error": "Sign in to download the browser compiler.",
             "code": "sign_in_required"})
     try:
