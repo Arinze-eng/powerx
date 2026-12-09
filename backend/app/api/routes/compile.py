@@ -31,7 +31,8 @@ from app.services.espidf_compiler import espidf_compiler
 from app.auth import db as auth_db
 from app.auth import routes as auth_routes
 from app.billing import service as billing_service
-from app.ai import compiler_settings
+from app.ai import build_capabilities, compiler_settings
+from app.services import esp32_bundle
 
 logger = logging.getLogger(__name__)
 
@@ -906,9 +907,24 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
 
     Non-ESP32 boards return immediately, preserving free Arduino and Raspberry
     Pi/RP2040 compilation.
+
+    Entitled (paid) users always compile on the server, whatever the admin's
+    location setting is. Everyone else is refused: 409 when the browser compiler
+    is the active location (they must compile locally, see the bundle endpoint),
+    otherwise 402 for the paid plan.
     """
     if not request.board_fqbn.lower().startswith("esp32:"):
         return None
+    if user_id:
+        try:
+            if await billing_service.has_entitlement(user_id):
+                return None
+        except RuntimeError:
+            logger.exception("[compile] entitlement lookup failed")
+            return JSONResponse(
+                status_code=503,
+                content={"success": False, "error": "ESP32 access is temporarily unavailable."},
+            )
     try:
         location = await compiler_settings.esp32_compile_location()
     except HTTPException:
@@ -920,26 +936,15 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
                 "code": "esp32_compiler_setting_unavailable",
             },
         )
-    if location != "server":
-        # The server must not build ESP32 while the admin has chosen another compiler.
+    if location == "browser":
         return JSONResponse(
             status_code=409,
             content={
                 "success": False,
-                "error": "ESP32 compilation is set to the browser compiler, which is not served by this endpoint.",
+                "error": "ESP32 compilation for this account runs in the browser. This endpoint does not serve it.",
                 "code": "esp32_browser_compiler_required",
             },
         )
-    if user_id:
-        try:
-            if await billing_service.has_entitlement(user_id):
-                return None
-        except RuntimeError:
-            logger.exception("[compile] entitlement lookup failed")
-            return JSONResponse(
-                status_code=503,
-                content={"success": False, "error": "ESP32 access is temporarily unavailable."},
-            )
     return JSONResponse(
         status_code=402,
         content={
@@ -1781,6 +1786,58 @@ async def compile_status(job_id: str):
         < build_queue.STANDARD_THRESHOLD,
         gallery=job.get("gallery"),
     )
+
+
+@router.get("/esp32-browser-bundle")
+async def esp32_browser_bundle(user_id: str | None = Depends(_resolve_caller)):
+    """Short-lived download URL for the browser ESP32 compiler archive.
+
+    Only for signed-in accounts that are NOT entitled to server compile, and
+    only while the admin's location is `browser`. Paid accounts get 403 and keep
+    the server path. The client verifies the returned SHA-256 before use.
+    """
+    no_store = {"Cache-Control": "no-store"}
+    if not build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
+        return JSONResponse(status_code=409, headers=no_store, content={
+            "success": False, "error": "The browser ESP32 compiler is not available in this build.",
+            "code": "browser_compiler_unavailable"})
+    if not user_id:
+        return JSONResponse(status_code=401, headers=no_store, content={
+            "success": False, "error": "Sign in to download the browser compiler.",
+            "code": "sign_in_required"})
+    try:
+        if await billing_service.has_entitlement(user_id):
+            return JSONResponse(status_code=403, headers=no_store, content={
+                "success": False, "error": "This account compiles ESP32 on the server.",
+                "code": "esp32_server_compile_entitled"})
+    except RuntimeError:
+        logger.exception("[compile] entitlement lookup failed (bundle)")
+        return JSONResponse(status_code=503, headers=no_store, content={
+            "success": False, "error": "ESP32 access is temporarily unavailable.",
+            "code": "esp32_entitlement_unavailable"})
+    try:
+        location = await compiler_settings.esp32_compile_location()
+    except HTTPException:
+        return JSONResponse(status_code=503, headers=no_store, content={
+            "success": False, "error": "ESP32 compiler setting is temporarily unavailable.",
+            "code": "esp32_compiler_setting_unavailable"})
+    if location != "browser":
+        return JSONResponse(status_code=409, headers=no_store, content={
+            "success": False, "error": "The browser ESP32 compiler is not enabled.",
+            "code": "esp32_browser_compiler_not_enabled"})
+    try:
+        url = esp32_bundle.presigned_bundle_url(esp32_bundle.r2_config_from_env())
+    except Exception:  # noqa: BLE001 - BundleUnavailable or a signing error; never leak details
+        logger.exception("[compile] could not sign the browser compiler bundle URL")
+        return JSONResponse(status_code=503, headers=no_store, content={
+            "success": False, "error": "The browser compiler download is temporarily unavailable.",
+            "code": "esp32_bundle_unavailable"})
+    return JSONResponse(status_code=200, headers=no_store, content={
+        "url": url,
+        "sha256": esp32_bundle.BUNDLE_SHA256,
+        "sizeBytes": esp32_bundle.BUNDLE_BYTES,
+        "expiresInSeconds": esp32_bundle.URL_TTL_SECONDS,
+    })
 
 
 @router.get("/setup-status")

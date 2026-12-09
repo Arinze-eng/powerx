@@ -133,6 +133,9 @@ def test_esp32_location_reads_stored_browser_only_with_capability(env, monkeypat
 
 def test_esp32_compile_gate_follows_location(env, monkeypatch):
     _, _, pool = env
+    async def not_paid(_user_id):
+        return False
+    monkeypatch.setattr(compile_routes.billing_service, 'has_entitlement', not_paid)
     esp32 = CompileRequest(code='void setup(){}', board_fqbn='esp32:esp32:esp32')
     uno = CompileRequest(code='void setup(){}', board_fqbn='arduino:avr:uno')
 

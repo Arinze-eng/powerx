@@ -31,3 +31,6 @@ cryptography>=42.0
 
 # Auth: shared Postgres account system (signup/signin/recovery/admin).
 asyncpg>=0.29
+
+# Browser ESP32 compiler bundle: presigned Cloudflare R2 download URL (app/services/esp32_bundle.py).
+boto3>=1.34
