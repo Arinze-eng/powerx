@@ -109,6 +109,7 @@ def test_esp32_requires_access_and_accepts_entitled_user(monkeypatch):
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(request, "user-1"))
     assert refusal is not None
     assert refusal.status_code == 402
+    assert refusal.body and b"monthly" in refusal.body
 
     monkeypatch.setattr(compile_routes.billing_service, "has_entitlement", has_access)
     assert asyncio.run(compile_routes._esp32_compile_refusal(request, "user-1")) is None

@@ -127,6 +127,7 @@ export const authApi = {
         recoveryConfirmed: boolean;
         credits: number;
         esp32CompileAccess: boolean;
+        esp32CompileExpiresAt: string | null;
       }[];
       stats: { total: number; blocked: number; active7: number };
       viewer: string;

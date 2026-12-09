@@ -44,6 +44,7 @@ export interface CreditWallet {
   dailyFreeCredits: number;
   freeCreditsResetAt: string;
   esp32CompileAccess: boolean;
+  esp32CompileExpiresAt: string | null;
 }
 
 export const creditsApi = {
@@ -82,7 +83,7 @@ export const creditsApi = {
       body: JSON.stringify({ credits, note }),
     }),
   adminGrantEsp32: (userId: string, note: string) =>
-    request<{ esp32CompileAccess: boolean }>(
+    request<{ esp32CompileAccess: boolean; esp32CompileExpiresAt: string | null }>(
       `/admin/entitlements/users/${encodeURIComponent(userId)}/esp32`,
       {
         method: 'POST',
@@ -90,7 +91,7 @@ export const creditsApi = {
       },
     ),
   adminRevokeEsp32: (userId: string) =>
-    request<{ esp32CompileAccess: boolean }>(
+    request<{ esp32CompileAccess: boolean; esp32CompileExpiresAt: string | null }>(
       `/admin/entitlements/users/${encodeURIComponent(userId)}/esp32`,
       {
         method: 'DELETE',

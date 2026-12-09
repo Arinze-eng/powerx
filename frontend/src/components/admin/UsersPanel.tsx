@@ -23,6 +23,7 @@ type AdminUser = {
   recoveryConfirmed: boolean;
   credits: number;
   esp32CompileAccess: boolean;
+  esp32CompileExpiresAt: string | null;
 };
 
 type AdminPayment = Awaited<ReturnType<typeof creditsApi.adminPayments>>['payments'][number];
@@ -187,17 +188,33 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
     setNotice('');
     try {
       if (u.esp32CompileAccess) {
-        await creditsApi.adminRevokeEsp32(u.id);
+        const result = await creditsApi.adminRevokeEsp32(u.id);
         setUsers((prev) =>
-          prev.map((x) => (x.id === u.id ? { ...x, esp32CompileAccess: false } : x)),
+          prev.map((x) =>
+            x.id === u.id
+              ? {
+                  ...x,
+                  esp32CompileAccess: result.esp32CompileAccess,
+                  esp32CompileExpiresAt: result.esp32CompileExpiresAt,
+                }
+              : x,
+          ),
         );
         setNotice(`Revoked ESP32 compile access from ${u.email}.`);
       } else {
-        await creditsApi.adminGrantEsp32(u.id, 'Manual admin ESP32 access grant');
+        const result = await creditsApi.adminGrantEsp32(u.id, 'Manual admin ESP32 access grant');
         setUsers((prev) =>
-          prev.map((x) => (x.id === u.id ? { ...x, esp32CompileAccess: true } : x)),
+          prev.map((x) =>
+            x.id === u.id
+              ? {
+                  ...x,
+                  esp32CompileAccess: result.esp32CompileAccess,
+                  esp32CompileExpiresAt: result.esp32CompileExpiresAt,
+                }
+              : x,
+          ),
         );
-        setNotice(`Granted ESP32 compile access to ${u.email}.`);
+        setNotice(`Granted one month of ESP32 compile access to ${u.email}.`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update ESP32 access.');
@@ -286,7 +303,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
               <th>Last seen</th>
               <th>Recovery</th>
               <th>Credits</th>
-              <th>ESP32</th>
+              <th>ESP32 · 30 days</th>
               <th>Grant</th>
               <th></th>
             </tr>
@@ -319,7 +336,11 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                   >
                     {u.esp32CompileAccess ? 'Revoke' : 'Grant'}
                   </button>
-                  <div className="users-muted">{u.esp32CompileAccess ? 'unlocked' : 'locked'}</div>
+                  <div className="users-muted">
+                    {u.esp32CompileAccess && u.esp32CompileExpiresAt
+                      ? `until ${new Date(u.esp32CompileExpiresAt).toLocaleDateString()}`
+                      : 'locked'}
+                  </div>
                 </td>
                 <td className="users-actions">
                   <input

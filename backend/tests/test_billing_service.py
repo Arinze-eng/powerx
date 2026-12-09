@@ -22,6 +22,7 @@ def test_only_exact_pack_amounts_are_credited():
 
 def test_esp32_plan_is_separate_from_ai_credit_packs():
     assert service.ESP32_COMPILE_PRICE_NGN == 15000
+    assert service.ESP32_ACCESS_DURATION.days == 30
     assert service.package_for_amount(service.ESP32_COMPILE_PRICE_NGN) is None
 
 

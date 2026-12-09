@@ -109,10 +109,18 @@ export function CreditsPage() {
         </p>
         <section className="credits-esp32">
           <p className="credits-eyebrow">ESP32 COMPILE PLAN</p>
-          <h2>Unlock ESP32 compilation · ₦15,000 one time</h2>
+          <h2>Unlock ESP32 compilation · ₦15,000 per month</h2>
           <p className="credits-copy">
             This plan unlocks manual and AI-assisted ESP32 compilation. Arduino and Raspberry Pi
             compilation remains free.
+          </p>
+          <p className="credits-copy">
+            ESP32 access:{' '}
+            <strong>
+              {wallet?.esp32CompileAccess
+                ? `active until ${new Date(wallet.esp32CompileExpiresAt ?? '').toLocaleDateString()}`
+                : 'not active'}
+            </strong>
           </p>
           {packs?.plans?.[0] && (
             <a
@@ -126,7 +134,7 @@ export function CreditsPage() {
                 )
               }
             >
-              Pay ₦15,000 for ESP32 access
+              Pay ₦15,000 for one month of ESP32 access
             </a>
           )}
           <div className="credits-requery">

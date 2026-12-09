@@ -1,7 +1,8 @@
 .users-panel {
   margin-top: 24px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #111a20;
+  color: #e5edf2;
+  border: 1px solid #2a3b45;
   border-radius: 10px;
   padding: 18px 20px;
 }
@@ -21,7 +22,7 @@
 
 .users-muted {
   margin: 0;
-  color: #64748b;
+  color: #9eb0ba;
   font-size: 13px;
 }
 
@@ -32,7 +33,9 @@
 
 .users-tools input {
   padding: 8px 10px;
-  border: 1px solid #cbd5e1;
+  color: #e5edf2;
+  background: #0b1318;
+  border: 1px solid #40545f;
   border-radius: 7px;
   font-size: 13px;
   min-width: 240px;
@@ -52,21 +55,21 @@
 .users-table th {
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid #e2e8f0;
-  color: #475569;
+  border-bottom: 1px solid #2a3b45;
+  color: #b8c7cf;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .users-table td {
   padding: 9px 10px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid #24343d;
   vertical-align: top;
 }
 
 .users-table tr.is-blocked td {
-  background: #fef2f2;
-  color: #7f1d1d;
+  background: #321c20;
+  color: #fecaca;
 }
 
 .users-email {
@@ -78,9 +81,9 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
   letter-spacing: 0.06em;
-  background: #eef2ff;
-  color: #312e81;
-  border: 1px dashed #6366f1;
+  background: #20254b;
+  color: #c7d2fe;
+  border: 1px dashed #818cf8;
   border-radius: 6px;
   padding: 4px 8px;
   display: inline-block;
@@ -97,13 +100,13 @@
 }
 
 .users-role--admin {
-  background: #ede9fe;
-  color: #5b21b6;
+  background: #312e5f;
+  color: #ddd6fe;
 }
 
 .users-role--user {
-  background: #f1f5f9;
-  color: #475569;
+  background: #26343c;
+  color: #cbd5e1;
 }
 
 .users-actions {
@@ -113,8 +116,9 @@
 
 .users-btn {
   padding: 5px 10px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
+  color: #dbe7ed;
+  border: 1px solid #40545f;
+  background: #1a2931;
   border-radius: 6px;
   font-size: 12px;
   cursor: pointer;
@@ -140,7 +144,9 @@
 .credits-grant-input {
   width: 82px;
   padding: 5px 6px;
-  border: 1px solid #cbd5e1;
+  color: #e5edf2;
+  background: #0b1318;
+  border: 1px solid #40545f;
   border-radius: 6px;
   font: inherit;
   font-size: 12px;
@@ -160,19 +166,19 @@
 
 .users-empty {
   text-align: center;
-  color: #94a3b8;
+  color: #8195a1;
   padding: 24px !important;
 }
 
 .users-error {
-  color: #dc2626;
+  color: #fca5a5;
   font-size: 13px;
 }
 
 .users-audit {
   margin-top: 14px;
   font-size: 13px;
-  color: #475569;
+  color: #b8c7cf;
 }
 
 .users-audit ul {

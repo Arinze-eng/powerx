@@ -889,7 +889,7 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
         status_code=402,
         content={
             "success": False,
-            "error": "ESP32 compilation requires the ₦15,000 ESP32 compile plan or an administrator grant.",
+            "error": "ESP32 compilation requires an active ₦15,000 monthly ESP32 plan or an administrator grant.",
             "code": "esp32_entitlement_required",
             "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
         },

@@ -27,6 +27,7 @@ PAYMENT_URL = os.environ.get("FLW_PAYMENT_URL", "https://flutterwave.com/pay/b85
 ESP32_PLAN_ID = "esp32-compile"
 ESP32_COMPILE_PRICE_NGN = 15_000
 ESP32_ENTITLEMENT = "esp32_compile"
+ESP32_ACCESS_DURATION = timedelta(days=30)
 
 # Every signed-in user gets this many AI credits per UTC day, on top of paid
 # credits. The admin can change the amount; it lives in the shared app_settings
@@ -91,6 +92,7 @@ async def ensure_schema() -> None:
                     payment_transaction_id TEXT UNIQUE,
                     granted_by UUID REFERENCES users(id) ON DELETE SET NULL,
                     active BOOLEAN NOT NULL DEFAULT TRUE,
+                    expires_at TIMESTAMPTZ,
                     note TEXT NOT NULL DEFAULT '',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -110,7 +112,15 @@ async def ensure_schema() -> None:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
             """)
-            await conn.execute("CREATE INDEX IF NOT EXISTS powerx_entitlements_user_idx ON powerx_entitlements(user_id, entitlement, active)")
+            await conn.execute("ALTER TABLE powerx_entitlements ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
+            # Convert legacy lifetime grants to one month from their original grant.
+            await conn.execute(
+                """UPDATE powerx_entitlements
+                   SET expires_at = COALESCE(updated_at, created_at) + $1::interval
+                   WHERE expires_at IS NULL""",
+                ESP32_ACCESS_DURATION,
+            )
+            await conn.execute("CREATE INDEX IF NOT EXISTS powerx_entitlements_user_idx ON powerx_entitlements(user_id, entitlement, active, expires_at)")
             await conn.execute("CREATE INDEX IF NOT EXISTS powerx_entitlement_audit_created_idx ON powerx_entitlement_audit(created_at DESC)")
         _schema_ready = True
 
@@ -184,9 +194,10 @@ async def wallet(user_id: str) -> dict[str, Any]:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used,
-                      EXISTS(SELECT 1 FROM powerx_entitlements e
-                             WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active)
-                             AS esp32_compile_access
+                      (SELECT e.expires_at FROM powerx_entitlements e
+                       WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active
+                         AND e.expires_at > now()
+                       LIMIT 1) AS esp32_compile_expires_at
                FROM users u WHERE u.id = $1::uuid""",
             user_id,
             ESP32_ENTITLEMENT,
@@ -200,7 +211,10 @@ async def wallet(user_id: str) -> dict[str, Any]:
         "freeCredits": free,
         "dailyFreeCredits": quota,
         "freeCreditsResetAt": next_utc_midnight(today).isoformat(),
-        "esp32CompileAccess": bool(row["esp32_compile_access"]),
+        "esp32CompileAccess": row["esp32_compile_expires_at"] is not None,
+        "esp32CompileExpiresAt": row["esp32_compile_expires_at"].isoformat()
+        if row["esp32_compile_expires_at"]
+        else None,
     }
 
 
@@ -210,10 +224,27 @@ async def has_entitlement(user_id: str, entitlement: str = ESP32_ENTITLEMENT) ->
     if pool is None:
         raise RuntimeError("Account database is not configured")
     return bool(await pool.fetchval(
-        "SELECT EXISTS(SELECT 1 FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active)",
+        "SELECT EXISTS(SELECT 1 FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active AND expires_at > now())",
         user_id,
         entitlement,
     ))
+
+
+async def entitlement_status(user_id: str, entitlement: str = ESP32_ENTITLEMENT) -> dict[str, Any]:
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    row = await pool.fetchrow(
+        "SELECT expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active",
+        user_id,
+        entitlement,
+    )
+    expires_at = row["expires_at"] if row else None
+    return {
+        "active": bool(expires_at and expires_at > datetime.now(timezone.utc)),
+        "expiresAt": expires_at.isoformat() if expires_at else None,
+    }
 
 
 async def _grant_entitlement_conn(
@@ -226,21 +257,34 @@ async def _grant_entitlement_conn(
     note: str = "",
 ) -> bool:
     existing = await conn.fetchrow(
-        "SELECT active, payment_transaction_id FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 FOR UPDATE",
+        "SELECT active, payment_transaction_id, expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 FOR UPDATE",
         user_id,
         ESP32_ENTITLEMENT,
     )
     if existing and existing["active"] and (
-        not payment_transaction_id or existing["payment_transaction_id"] == payment_transaction_id
+        existing["payment_transaction_id"] == payment_transaction_id
+        or (
+            not payment_transaction_id
+            and existing["expires_at"]
+            and existing["expires_at"] > datetime.now(timezone.utc)
+        )
     ):
         return False
+    now = datetime.now(timezone.utc)
+    current_expiry = existing["expires_at"] if existing else None
+    expires_at = (
+        current_expiry + ESP32_ACCESS_DURATION
+        if existing and existing["active"] and current_expiry and current_expiry > now
+        else now + ESP32_ACCESS_DURATION
+    )
     await conn.execute(
-        """INSERT INTO powerx_entitlements(user_id, entitlement, source, payment_transaction_id, granted_by, active, note)
-           VALUES($1::uuid, $2, $3, $4, $5::uuid, TRUE, $6)
+        """INSERT INTO powerx_entitlements(user_id, entitlement, source, payment_transaction_id, granted_by, active, expires_at, note)
+           VALUES($1::uuid, $2, $3, $4, $5::uuid, TRUE, $6, $7)
            ON CONFLICT (user_id, entitlement) DO UPDATE SET source = EXCLUDED.source,
              payment_transaction_id = COALESCE(EXCLUDED.payment_transaction_id, powerx_entitlements.payment_transaction_id),
-             granted_by = EXCLUDED.granted_by, active = TRUE, note = EXCLUDED.note, updated_at = now()""",
-        user_id, ESP32_ENTITLEMENT, source, payment_transaction_id, actor_id, note[:240],
+             granted_by = EXCLUDED.granted_by, active = TRUE, expires_at = EXCLUDED.expires_at,
+             note = EXCLUDED.note, updated_at = now()""",
+        user_id, ESP32_ENTITLEMENT, source, payment_transaction_id, actor_id, expires_at, note[:240],
     )
     await conn.execute(
         """INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, payment_transaction_id, note)

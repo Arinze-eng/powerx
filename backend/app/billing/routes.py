@@ -45,7 +45,7 @@ async def credit_packs() -> dict[str, Any]:
         ],
         "plans": [{
             "id": service.ESP32_PLAN_ID,
-            "label": "ESP32 compile access",
+            "label": "ESP32 compile access (30 days)",
             "amount_ngn": service.ESP32_COMPILE_PRICE_NGN,
             "paymentUrl": service.PAYMENT_URL,
         }],
@@ -166,7 +166,11 @@ async def admin_grant_esp32(
         await service.grant_esp32_access(user_id, admin["id"], body.note.strip() or "Admin ESP32 access grant")
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
-    return {"esp32CompileAccess": True}
+    status = await service.entitlement_status(user_id)
+    return {
+        "esp32CompileAccess": status["active"],
+        "esp32CompileExpiresAt": status["expiresAt"],
+    }
 
 
 @router.delete("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_auth_enabled)])
@@ -178,4 +182,4 @@ async def admin_revoke_esp32(
         await service.revoke_esp32_access(user_id, admin["id"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
-    return {"esp32CompileAccess": False}
+    return {"esp32CompileAccess": False, "esp32CompileExpiresAt": None}
