@@ -52,6 +52,12 @@ export interface AdminEndpoint {
 }
 
 export type ExecutionLocation = 'browser' | 'server';
+export type CompilerLocation = 'server' | 'browser';
+
+export interface CompilerSettings {
+  compiler_location: CompilerLocation;
+  browser_available: boolean;
+}
 
 export interface AdminSettings {
   model: string;
@@ -159,6 +165,9 @@ export function adminSignOut(): void {
 
 export const adminApi = {
   config: () => adminRequest<AdminConfig>('GET', '/config'),
+  compilerSettings: () => adminRequest<CompilerSettings>('GET', '/compiler-settings'),
+  updateCompilerSettings: (compiler_location: CompilerLocation) =>
+    adminRequest<CompilerSettings>('PUT', '/compiler-settings', { compiler_location }),
   updateSettings: (patch: Partial<AdminSettings>) =>
     adminRequest<AdminConfig>('PUT', '/settings', patch),
   createEndpoint: (name: string, base_url: string) =>

@@ -1,0 +1,10 @@
+'use strict';
+// Uses an installed puppeteer-core; supply paths as env vars if not at sandbox defaults.
+const puppeteer=require(process.env.PUPPETEER_CORE || '/vercel/runtimes/node24/lib/node_modules/hyperframes/node_modules/puppeteer-core');
+const assert=require('node:assert/strict');
+const path=require('node:path'),fs=require('node:fs');
+const profile=path.join(__dirname,'.browser-profile');
+const executablePath=process.env.CHROME || '/home/vercel-sandbox/.cache/puppeteer/chrome/linux-159.0.8154.59/chrome-linux64/chrome';
+(async()=>{let browser;try{browser=await puppeteer.launch({headless:true,executablePath,userDataDir:profile,args:['--no-sandbox','--disable-dev-shm-usage']});console.log('browser',await browser.version());const page=await browser.newPage();page.on('pageerror',e=>console.log('PAGE ERROR',e.message));await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'load'});
+const sources=['void setup(){pinMode(2, OUTPUT);}\nvoid loop(){digitalWrite(2,HIGH); delay(1000); digitalWrite(2,LOW); delay(1000);}','void setup(){pinMode(4, OUTPUT);}\nvoid loop(){digitalWrite(4,HIGH); delay(333); digitalWrite(4,LOW); delay(777);}','void setup( { this is invalid; }\nvoid loop() {}'];let hashes=[];
+for(let i=0;i<sources.length;i++){await page.$eval('#source',(e,s)=>e.value=s,sources[i]);await page.click('#build');await page.waitForFunction(()=>!document.querySelector('#build').disabled,{timeout:240000});const result=await page.$eval('#status',e=>e.textContent);console.log('case',i+1, result);if(i<2){assert.match(result,/\nld\nELF \d+ bytes; SHA-256 [a-f0-9]{64}/);assert.equal(await page.$eval('#download',e=>e.hidden),false);hashes.push(result.match(/SHA-256 ([a-f0-9]{64})/)[1])}else{assert.match(result,/\[cc1plus\]/);assert.match(result,/error:/);assert(!result.includes('\nas\n'));}}assert.notEqual(...hashes);console.log('PASS');}finally{if(browser)await browser.close();fs.rmSync(profile,{recursive:true,force:true});}})().catch(e=>{console.error(e.stack||e);process.exitCode=1});

@@ -1,0 +1,7 @@
+# Experimental compiler location foundation
+
+`GET` and `PUT /api/admin/compiler-settings` require the existing admin bearer token. The setting is stored in its own PostgreSQL singleton table, independently of assistant execution. An absent row means `server`. PostgreSQL is required; reads and writes report an error if unavailable. Initial schema creation needs CREATE permission; runtime needs SELECT, INSERT and UPDATE. The browser value is rejected with 409 and an unsupported stored browser value is reported as unavailable. A PUT of `server` can recover that state.
+
+This release **does not route compilation according to this setting** and does not disable server toolchains or change billing/access checks. Browser compilation is unavailable, regardless of runtime environment variables. There is deliberately no enable flag yet: enabling a nonexistent compiler would create a misleading and unsafe control.
+
+Before introducing a build-time enable flag, a future change must integrate and validate the actual browser ESP32 compiler and assets, ensure the server and frontend agree on the same immutable build capability across all replicas, enforce the setting at every relevant compile entry point with fail-closed behavior and existing authorization/billing intact, and test upgrades, rollbacks and mixed deployments. Only then may the flag permit browser activation; ordinary builds must continue to default to server. Never treat an environment variable or the presence of a PostgreSQL row as proof that a working compiler exists.
