@@ -404,56 +404,55 @@ async def entitlements_for(user_id: str) -> dict[str, dict[str, Any]]:
     return out
 
 
-async def charge_ai_call(user_id: str) -> tuple[str, int]:
-    """Reserve one credit before an AI request; return ledger ref and total credits left.
-
-    Today's free allowance is spent first. Paid credits are only touched once the
-    free allowance for the current UTC day is gone. The user row is locked for the
-    whole transaction so concurrent requests cannot overspend either pool.
-    """
-    await ensure_schema()
-    reference = "ai:" + uuid.uuid4().hex
+async def _charge_ai_call_in_transaction(conn: Any, user_id: str, reference: str) -> tuple[str, int]:
+    """Charge using the caller's transaction; caller must initialize the schema."""
     today = utc_today()
+    row = await conn.fetchrow(
+        "SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid FOR UPDATE",
+        user_id,
+    )
+    if not row:
+        raise LookupError("User not found")
+    quota = await _daily_quota(conn)
+    paid = int(row["credits"] or 0)
+    free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
+    if free > 0:
+        used_today = int(row["powerx_daily_used"] or 0) if row["powerx_daily_day"] == today else 0
+        await conn.execute(
+            "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = $3 WHERE id = $1::uuid",
+            user_id,
+            today,
+            used_today + 1,
+        )
+        source = SOURCE_DAILY
+        note = "AI assistant request (daily free credit)"
+        remaining = free - 1 + paid
+    elif paid > 0:
+        await conn.execute("UPDATE users SET credits = credits - 1 WHERE id = $1::uuid", user_id)
+        source = SOURCE_PAID
+        note = "AI assistant request"
+        remaining = paid - 1
+    else:
+        raise ValueError(
+            "No credits remaining. Your free daily credits reset at midnight UTC, or buy a credit pack."
+        )
+    await conn.execute(
+        "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, -1, 'ai_use', $2, $3, $4)",
+        user_id,
+        reference,
+        note,
+        source,
+    )
+    return reference, remaining
+
+
+async def charge_ai_call(user_id: str) -> tuple[str, int]:
+    """Reserve one credit in its own transaction, preserving the public API."""
+    await ensure_schema()
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
-            row = await conn.fetchrow(
-                "SELECT credits, powerx_daily_day, powerx_daily_used FROM users WHERE id = $1::uuid FOR UPDATE",
-                user_id,
-            )
-            if not row:
-                raise LookupError("User not found")
-            quota = await _daily_quota(conn)
-            paid = int(row["credits"] or 0)
-            free = free_credits_left(quota, row["powerx_daily_day"], int(row["powerx_daily_used"] or 0), today)
-            if free > 0:
-                used_today = int(row["powerx_daily_used"] or 0) if row["powerx_daily_day"] == today else 0
-                await conn.execute(
-                    "UPDATE users SET powerx_daily_day = $2, powerx_daily_used = $3 WHERE id = $1::uuid",
-                    user_id,
-                    today,
-                    used_today + 1,
-                )
-                source = SOURCE_DAILY
-                note = "AI assistant request (daily free credit)"
-                remaining = free - 1 + paid
-            elif paid > 0:
-                await conn.execute("UPDATE users SET credits = credits - 1 WHERE id = $1::uuid", user_id)
-                source = SOURCE_PAID
-                note = "AI assistant request"
-                remaining = paid - 1
-            else:
-                raise ValueError(
-                    "No credits remaining. Your free daily credits reset at midnight UTC, or buy a credit pack."
-                )
-            await conn.execute(
-                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, -1, 'ai_use', $2, $3, $4)",
-                user_id,
-                reference,
-                note,
-                source,
-            )
-            return reference, remaining
+            return await _charge_ai_call_in_transaction(conn, user_id, "ai:" + uuid.uuid4().hex)
 
 
 async def refund_ai_call(user_id: str, reference: str) -> None:
@@ -473,7 +472,9 @@ async def refund_ai_call(user_id: str, reference: str) -> None:
                 reference,
                 user_id,
             )
-            if original and original["source"] == SOURCE_DAILY:
+            if not original:
+                raise ValueError("Original AI charge not found for this account.")
+            if original["source"] == SOURCE_DAILY:
                 charged_day = original["created_at"].astimezone(timezone.utc).date()
                 # Only give the free credit back if the counter is still on the day it was spent.
                 await conn.execute(

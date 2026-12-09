@@ -12,9 +12,9 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.ai import auth, client as client_mod, context as context_mod, limits
+from app.ai import auth, client as client_mod, context as context_mod, execution_settings, limits
 from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service, has_images
@@ -59,6 +59,14 @@ class SettingsBody(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     system_prompt: str | None = Field(default=None, max_length=8000)
     rate_limit_per_minute: int | None = Field(default=None, ge=1, le=10_000)
+    execution_location: Literal["browser", "server"] | None = None
+
+    @field_validator("execution_location", mode="before")
+    @classmethod
+    def execution_location_must_not_be_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("execution_location must be browser or server")
+        return value
 
 
 class EndpointCreate(BaseModel):
@@ -129,7 +137,8 @@ def _key_cooldown(service, key_id: int, model_ids: list[int]) -> tuple[float, st
     return remaining, (pool.last_error((best, key_id)) if remaining > 0 else None)
 
 
-def _config_view(service) -> dict[str, Any]:
+async def _config_view(service) -> dict[str, Any]:
+    location = await execution_settings.get_execution_location()
     store = service.store
     endpoints = store.list_endpoints()
     models = store.list_models()
@@ -142,7 +151,7 @@ def _config_view(service) -> dict[str, Any]:
             key["last_error"] = error
     legacy = store.legacy_model()
     return {
-        "settings": store.get_settings(),
+        "settings": {**store.get_settings(), "execution_location": location},
         "endpoints": endpoints,
         "models": models,
         # The single model id from before the models list. It serves requests only while the list is empty.
@@ -171,7 +180,7 @@ async def admin_session() -> dict[str, bool]:
 
 @admin_router.get("/config", dependencies=[Depends(require_admin)])
 async def admin_config() -> dict[str, Any]:
-    return _config_view(get_service())
+    return await _config_view(get_service())
 
 
 @admin_router.put("/settings", dependencies=[Depends(require_admin)])
@@ -180,15 +189,22 @@ async def admin_settings(body: SettingsBody) -> dict[str, Any]:
     values = {k: v for k, v in body.model_dump().items() if v is not None}
     if "model" in values:
         values["model"] = values["model"].strip()
+    location = values.pop("execution_location", None)
+    # Check or write PostgreSQL before changing unrelated SQLite settings.
+    if location is None:
+        await execution_settings.get_execution_location()
+    else:
+        await execution_settings.set_execution_location(location)
     service.store.update_settings(values)
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.post("/endpoints", dependencies=[Depends(require_admin)])
 async def admin_create_endpoint(body: EndpointCreate) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     service.store.create_endpoint(body.name.strip(), _normalise_base_url(body.base_url))
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.get("/endpoints/{endpoint_id}/models", dependencies=[Depends(require_admin)])
@@ -219,6 +235,7 @@ async def admin_list_endpoint_models(endpoint_id: int) -> dict[str, list[str]]:
 
 @admin_router.patch("/endpoints/{endpoint_id}", dependencies=[Depends(require_admin)])
 async def admin_patch_endpoint(endpoint_id: int, body: EndpointPatch) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     fields = body.model_dump(exclude_unset=True)
     if "base_url" in fields and fields["base_url"] is not None:
@@ -227,11 +244,12 @@ async def admin_patch_endpoint(endpoint_id: int, body: EndpointPatch) -> dict[st
         fields["name"] = fields["name"].strip()
     if not service.store.update_endpoint(endpoint_id, fields):
         raise HTTPException(status_code=404, detail="Endpoint not found.")
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.delete("/endpoints/{endpoint_id}", dependencies=[Depends(require_admin)])
 async def admin_delete_endpoint(endpoint_id: int) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     key_ids = [k["id"] for ep in service.store.list_endpoints() if ep["id"] == endpoint_id for k in ep["keys"]]
     model_ids = [m["id"] for m in service.store.list_models() if m["endpoint_id"] == endpoint_id]
@@ -240,20 +258,22 @@ async def admin_delete_endpoint(endpoint_id: int) -> dict[str, Any]:
     service.pool.forget(key_ids)
     for model_id in model_ids:
         service.pool.forget_model(model_id)
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.post("/endpoints/{endpoint_id}/keys", dependencies=[Depends(require_admin)])
 async def admin_create_key(endpoint_id: int, body: KeyCreate) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     if not service.store.endpoint_exists(endpoint_id):
         raise HTTPException(status_code=404, detail="Endpoint not found.")
     service.store.create_key(endpoint_id, body.key.strip(), body.label.strip())
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.patch("/keys/{key_id}", dependencies=[Depends(require_admin)])
 async def admin_patch_key(key_id: int, body: KeyPatch) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     fields = body.model_dump(exclude_unset=True)
     if "label" in fields and fields["label"] is not None:
@@ -262,20 +282,22 @@ async def admin_patch_key(key_id: int, body: KeyPatch) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Key not found.")
     if fields.get("enabled") is False:
         service.pool.forget([key_id])
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.delete("/keys/{key_id}", dependencies=[Depends(require_admin)])
 async def admin_delete_key(key_id: int) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     if not service.store.delete_key(key_id):
         raise HTTPException(status_code=404, detail="Key not found.")
     service.pool.forget([key_id])
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.post("/models", dependencies=[Depends(require_admin)])
 async def admin_create_model(body: ModelCreate) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     _check_endpoint(service, body.endpoint_id)
     service.store.create_model(
@@ -285,11 +307,12 @@ async def admin_create_model(body: ModelCreate) -> dict[str, Any]:
         body.reasoning,
         body.enabled,
     )
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.patch("/models/{model_row_id}", dependencies=[Depends(require_admin)])
 async def admin_patch_model(model_row_id: int, body: ModelPatch) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     fields = body.model_dump(exclude_unset=True)
     if "model_id" in fields and fields["model_id"] is not None:
@@ -301,16 +324,17 @@ async def admin_patch_model(model_row_id: int, body: ModelPatch) -> dict[str, An
     service.store.update_model(model_row_id, fields)
     # Cooldowns on this model's routes belong to the old settings. Start them clean.
     service.pool.forget_model(model_row_id)
-    return _config_view(service)
+    return await _config_view(service)
 
 
 @admin_router.delete("/models/{model_row_id}", dependencies=[Depends(require_admin)])
 async def admin_delete_model(model_row_id: int) -> dict[str, Any]:
+    await execution_settings.get_execution_location()
     service = get_service()
     if not service.store.delete_model(model_row_id):
         raise HTTPException(status_code=404, detail="Model not found.")
     service.pool.forget_model(model_row_id)
-    return _config_view(service)
+    return await _config_view(service)
 
 
 class KeyTestBody(BaseModel):
@@ -665,10 +689,13 @@ async def assistant_skill(user: dict[str, Any] = Depends(require_user)) -> dict[
 
 
 @assistant_router.get("/capabilities", dependencies=[Depends(require_auth_enabled)])
-async def assistant_capabilities(user: dict[str, Any] = Depends(require_user)) -> dict[str, bool]:
-    """What the browser may offer. `vision` says whether an enabled model can take image input."""
+async def assistant_capabilities(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    """What the browser may offer, including the effective task execution location."""
     service = get_service()
-    return {"vision": any(r.vision for r in service.routes())}
+    return {
+        "vision": any(r.vision for r in service.routes()),
+        "execution_location": await execution_settings.get_execution_location(),
+    }
 
 
 @assistant_router.post("/complete", dependencies=[Depends(require_auth_enabled)])
