@@ -88,10 +88,14 @@ export const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
 /** The `vcc_rail` node named anywhere in a card: as a terminal or inside V(). */
 const VCC_RAIL_TOKEN = /\bvcc_rail\b/;
 
-/** metadataId prefixes of components that must NOT be auto-canonicalized
- *  by the pin-name regex (their pins are just probe labels). */
+/** These models use the actual voltage between their terminals. A named
+ * return may sit above/below circuit ground, and a named supply may float. */
+const EXPLICIT_POWER_PINS = new Set([
+  'ic-ina180a1', 'ic-tps22919', 'ic-mcp100-300', 'ic-icl7660',
+]);
+
 function skipCanonicalization(metadataId: string): boolean {
-  return metadataId.startsWith('instr-');
+  return metadataId.startsWith('instr-') || EXPLICIT_POWER_PINS.has(metadataId);
 }
 
 /**
@@ -1463,6 +1467,7 @@ function stackedSourceGrounds(
   const sources: Array<{ pos: string; gnd: string }> = [];
   const hints: string[] = [];
   for (const comp of components) {
+    if (skipCanonicalization(comp.metadataId)) continue;
     for (const pin of ['GND', 'gnd', 'VSS', 'VEE']) {
       const key = pinKey(comp.id, pin);
       if (wired.has(key) && GROUND_PIN_RE.test(pin)) hints.push(key);

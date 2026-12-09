@@ -350,4 +350,39 @@ export const POWER_PART_GEOMETRY: Record<string, PowerPartGeometry> = {
     pins: { '+': { x: 120, y: 24 }, '−': { x: 120, y: 56 } },
     source: 'Original KiCad-aligned SVG artwork (Device:Battery convention)',
   },
+  'ic-lm317': {
+    viewBox: [0, 0, 120, 74],
+    pins: { 'IN': { x: 0, y: 35 }, 'OUT': { x: 0, y: 56 }, 'ADJ': { x: 120, y: 35 } },
+    source: 'Original PowerX artwork; KiCad reference Regulator_Linear:LM317_TO-220',
+  },
+  'ic-tl431': {
+    viewBox: [0, 0, 120, 74],
+    pins: { 'K': { x: 0, y: 35 }, 'A': { x: 0, y: 56 }, 'REF': { x: 120, y: 35 } },
+    source: 'Original PowerX artwork; KiCad reference Reference_Voltage:TL431DBZ',
+  },
+  'ic-lm4040-2v5': {
+    viewBox: [0, 0, 120, 53],
+    pins: { 'K': { x: 0, y: 35 }, 'A': { x: 120, y: 35 } },
+    source: 'Original PowerX artwork; KiCad reference Reference_Voltage:LM4040DBZ-2.5',
+  },
+  'ic-ina180a1': {
+    viewBox: [0, 0, 120, 95],
+    pins: { 'IN+': { x: 0, y: 35 }, 'IN-': { x: 0, y: 56 }, 'VS': { x: 0, y: 77 }, 'OUT': { x: 120, y: 35 }, 'GND': { x: 120, y: 56 } },
+    source: 'Original PowerX artwork; KiCad reference Amplifier_Current:INA180A1',
+  },
+  'ic-tps22919': {
+    viewBox: [0, 0, 120, 74],
+    pins: { 'VIN': { x: 0, y: 35 }, 'VOUT': { x: 0, y: 56 }, 'ON': { x: 120, y: 35 }, 'GND': { x: 120, y: 56 } },
+    source: 'Original PowerX artwork; KiCad reference Power_Management:TPS22919DCK',
+  },
+  'ic-mcp100-300': {
+    viewBox: [0, 0, 120, 74],
+    pins: { 'VDD': { x: 0, y: 35 }, 'VSS': { x: 0, y: 56 }, 'RESET': { x: 120, y: 35 } },
+    source: 'Original PowerX artwork; KiCad reference Power_Supervisor:MCP100-300D',
+  },
+  'ic-icl7660': {
+    viewBox: [0, 0, 120, 116],
+    pins: { 'V+': { x: 0, y: 35 }, 'VOUT': { x: 0, y: 56 }, 'GND': { x: 0, y: 77 }, 'CAP+': { x: 0, y: 98 }, 'CAP-': { x: 120, y: 35 }, 'LV': { x: 120, y: 56 }, 'OSC': { x: 120, y: 77 }, 'NC': { x: 120, y: 98 } },
+    source: 'Original PowerX artwork; KiCad reference Regulator_SwitchedCapacitor:ICL7660',
+  },
 };

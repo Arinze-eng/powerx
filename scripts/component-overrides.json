@@ -4152,6 +4152,133 @@
         "analog",
         "48v"
       ]
+    },
+    {
+      "id": "ic-lm317",
+      "tagName": "velxio-ic-lm317",
+      "name": "LM317 Adjustable Linear Regulator",
+      "category": "analog",
+      "description": "Adjustable positive regulator: an external resistor divider sets the output. Behavioral model includes input headroom and current limiting; not a thermal or stability model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "ldo",
+        "linear regulator",
+        "adjustable regulator",
+        "feedback"
+      ]
+    },
+    {
+      "id": "ic-tl431",
+      "tagName": "velxio-ic-tl431",
+      "name": "TL431 Adjustable Shunt Reference",
+      "category": "analog",
+      "description": "Programmable shunt reference: sinks cathode current in response to its REF-to-anode voltage. Use a series feed resistor. Educational DC model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "shunt reference",
+        "voltage reference",
+        "feedback",
+        "shunt regulator"
+      ]
+    },
+    {
+      "id": "ic-lm4040-2v5",
+      "tagName": "velxio-ic-lm4040-2v5",
+      "name": "LM4040-2.5 Shunt Reference",
+      "category": "analog",
+      "description": "Fixed 2.5 V shunt reference with a load-dependent knee. Connect a current-limiting resistor in series with the supply. Educational DC model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "power",
+        "analog",
+        "shunt reference",
+        "voltage reference",
+        "2.5v",
+        "precision reference"
+      ]
+    },
+    {
+      "id": "ic-ina180a1",
+      "tagName": "velxio-ic-ina180a1",
+      "name": "INA180A1 Current-Sense Amplifier",
+      "category": "analog",
+      "description": "20 V/V current-sense amplifier for use across an external shunt. Its analog output depends on the differential input and supply rails. Educational DC model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "tags": [
+        "power",
+        "analog",
+        "current sense",
+        "current sensor",
+        "shunt amplifier",
+        "high side",
+        "low side"
+      ]
+    },
+    {
+      "id": "ic-tps22919",
+      "tagName": "velxio-ic-tps22919",
+      "name": "TPS22919 Load Switch",
+      "category": "analog",
+      "description": "Active-high load switch that passes its input rail to the output when enabled. Educational steady-state model, not a fault or timing model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "power",
+        "analog",
+        "load switch",
+        "power distribution",
+        "high side",
+        "enable"
+      ]
+    },
+    {
+      "id": "ic-mcp100-300",
+      "tagName": "velxio-ic-mcp100-300",
+      "name": "MCP100-300 Voltage Supervisor",
+      "category": "analog",
+      "description": "Supply supervisor with an active-low reset near the nominal 2.93 V trip point. Educational model; models a nominal reset delay, not a precision timing reference.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "power",
+        "analog",
+        "voltage supervisor",
+        "brownout",
+        "reset",
+        "power on reset"
+      ]
+    },
+    {
+      "id": "ic-icl7660",
+      "tagName": "velxio-ic-icl7660",
+      "name": "ICL7660 Charge-Pump Inverter",
+      "category": "analog",
+      "description": "Switched-capacitor inverter. Wire an external flying capacitor across CAP+ and CAP− and a reservoir capacitor from ground to VOUT. Educational switching model.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 8,
+      "tags": [
+        "power",
+        "analog",
+        "charge pump",
+        "negative rail",
+        "switched capacitor",
+        "voltage inverter"
+      ]
     }
 ],
   "led": {
