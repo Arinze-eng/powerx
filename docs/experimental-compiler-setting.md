@@ -18,6 +18,12 @@ With the constant `True` (only in a release that ships a validated browser compi
 - ESP32 compile requests (`POST /api/compile` and `POST /api/compile/start`) are refused with 409 `esp32_browser_compiler_required` while the stored location is `browser`. Non-ESP32 boards are never affected. Paid entitlement checks are unchanged for `server`.
 - If the setting cannot be read, ESP32 compile requests fail closed with 503 `esp32_compiler_setting_unavailable`. Without PostgreSQL (auth disabled) the location is `server`.
 
+## Verified in a real browser
+
+`frontend/src/services/browserEsp32/__tests__/real-local-browser.cjs` passed on Google Chrome 157 with the local archive (`/tmp/powerx-wasm-assets/esp32wasm.tar`, SHA-256 `ce2bdd62…aad5e1`). Two different sketches compiled to 16,136,248-byte Xtensa ELFs, a corrupted archive was rejected before any tool loaded, a syntax error was reported from cc1plus, and the test server received only GET requests with no source or archive upload. Reproduce with `ESP32_ARCHIVE=… PUPPETEER_CORE=… CHROME=… VITE_MODULE=… TEST_OPFS=1 node frontend/src/services/browserEsp32/__tests__/real-local-browser.cjs`. The test uses `--no-sandbox`, which is for the isolated sandbox only.
+
+This shows the pipeline works. It does not show that users can reach it: the bundle is not hosted, and the POC accepts only single-file, Arduino.h-only sketches.
+
 ## Not yet done
 
 The frontend does not yet route ESP32 compiles to the browser compiler when the setting is `browser`. The browser POC accepts only a single `sketch.ino`, and the editor sends multi-file projects, so routing would break them. Server-side enforcement is the gate that matters. Browser compilation must not be enabled until that routing exists and has been tested in a real browser.
