@@ -97,7 +97,7 @@ export const assistantJobsApi = {
     return result;
   },
   checkpoint: async (id: string) => {
-    const result = await request<AssistantJobView>(`/${encodeURIComponent(id)}`);
+    const result = await request<AssistantJobView>(`/${encodeURIComponent(id)}?checkpoint=true`);
     if (!validJob(result) || result.job_id !== id || !result.workspace) throw new Error('Invalid job checkpoint.');
     return result;
   },

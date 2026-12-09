@@ -13,6 +13,13 @@ describe('assistant live synchronization', () => {
       expect(mayApplyLiveCheckpoint({ ...safe, ...patch })).toBe(false);
     }
   });
+  it('recovers the same saved project if the tab closed before autosave', () => {
+    const resumed = { ...safe, isReload: true, expectedHash: 'latest', submissionHash: 'baseline' };
+    expect(mayApplyLiveCheckpoint(resumed)).toBe(true);
+    expect(mayApplyLiveCheckpoint({ ...resumed, isReload: false })).toBe(false);
+    expect(mayApplyLiveCheckpoint({ ...resumed, currentProjectId: 'other' })).toBe(false);
+    expect(mayApplyLiveCheckpoint({ ...resumed, currentHash: 'new user edits' })).toBe(false);
+  });
   it('restores an unsaved job after reload only into an untouched empty editor', () => {
     const restored = { ...safe, originProjectId: null, currentProjectId: null, currentHash: 'blank', isReload: true, pristineEmptyEditor: true };
     expect(mayApplyLiveCheckpoint(restored)).toBe(true);

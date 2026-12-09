@@ -8,6 +8,7 @@ export interface AssistantLiveDraft {
   jobId: string | null;
   projectId: string | null;
   expectedHash: string;
+  submissionHash?: string;
 }
 
 async function key(token: string): Promise<string> {
@@ -20,7 +21,8 @@ export async function readLiveDraft(token: string): Promise<AssistantLiveDraft |
   if (!draft || typeof draft !== 'object') return null;
   const d = draft as Partial<AssistantLiveDraft>;
   if (typeof d.requestId !== 'string' || (d.jobId !== null && typeof d.jobId !== 'string') ||
-      (d.projectId !== null && typeof d.projectId !== 'string') || typeof d.expectedHash !== 'string') return null;
+      (d.projectId !== null && typeof d.projectId !== 'string') || typeof d.expectedHash !== 'string' ||
+      (d.submissionHash !== undefined && typeof d.submissionHash !== 'string')) return null;
   return d as AssistantLiveDraft;
 }
 export async function writeLiveDraft(token: string, draft: AssistantLiveDraft): Promise<void> {

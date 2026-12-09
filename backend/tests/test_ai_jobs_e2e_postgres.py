@@ -98,7 +98,8 @@ def test_real_postgres_worker_api(monkeypatch):
     assert any(x.get('tool_call_id')=='file' for x in running['messages'])
     progress=(await c.get('/jobs/'+job_id+'?progress_only=true')).json()
     assert progress['workspace'] is None and progress['messages']==[]
-    checkpoint=(await c.get('/jobs/'+job_id)).json()
+    checkpoint=(await c.get('/jobs/'+job_id+'?checkpoint=true')).json()
+    assert checkpoint['workspace_revision']==progress['workspace_revision']
     assert checkpoint['workspace']['code']=='void setup() {}'
     assert checkpoint['status']=='running'
     assert progress['events'][-1]=={'type':'tool_started','name':'compile'}

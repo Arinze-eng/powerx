@@ -351,11 +351,13 @@ async def get_by_request(request_id: str, user: dict = Depends(require_user)):
 
 
 @router.get("/{job_id}")
-async def get_job(job_id: str, user: dict = Depends(require_user), progress_only: bool = False):
+async def get_job(job_id: str, user: dict = Depends(require_user), progress_only: bool = False, checkpoint: bool = False):
     try:
         await ensure_schema()
+        fields = (_PROGRESS_FIELDS if progress_only else
+                  "*, md5(workspace::text) AS workspace_revision" if checkpoint else "*")
         row = await (await _pool()).fetchrow(
-            f"SELECT {_PROGRESS_FIELDS if progress_only else '*'} FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid",
+            f"SELECT {fields} FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid",
             job_id, str(user["id"]),
         )
     except Exception as exc:

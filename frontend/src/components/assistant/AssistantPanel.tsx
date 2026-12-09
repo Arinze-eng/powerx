@@ -486,7 +486,7 @@ export function AssistantPanel() {
         return;
       }
       try {
-        const current = await assistantJobsApi.get(id);
+        let current = await assistantJobsApi.get(id);
         if (!alive) return;
         if (getToken() !== jobOwner.current) {
           setJob(null);
@@ -495,12 +495,18 @@ export function AssistantPanel() {
           return;
         }
         const draft = liveDraft.current;
-        const revision = current.workspace_revision;
+        let revision = current.workspace_revision;
         if (draft && draft.jobId === id && revision && (liveRevision.current !== revision || isTerminalAssistantJob(current.status))) {
           const beforeVersion = useProjectStore.getState().workspaceVersion;
           // The polling response contains no full workspace while running. Fetch
           // the committed checkpoint, not an in-progress tool mutation.
           const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
+          // The worker can advance between requests; use the full checkpoint's
+          // revision and status, not those of the preceding lightweight poll.
+          if (checkpoint.workspace_revision) {
+            revision = checkpoint.workspace_revision;
+            current = checkpoint;
+          }
           if (!alive || getToken() !== jobOwner.current) return;
           const project = useProjectStore.getState();
           const sim = useSimulatorStore.getState();
@@ -510,6 +516,7 @@ export function AssistantPanel() {
             originProjectId: draft.projectId,
             currentProjectId: project.currentProject?.id ?? null,
             expectedHash: draft.expectedHash,
+            submissionHash: draft.submissionHash,
             currentHash: liveWorkspaceFingerprint(),
             workspaceVersionMatches: beforeVersion === project.workspaceVersion && project.workspaceVersion === liveVersion.current,
             isReload: recoveringLive.current,
@@ -662,9 +669,10 @@ export function AssistantPanel() {
         try {
           const workspace = { ...buildSavePayload(), active_board_id: useSimulatorStore.getState().activeBoardId };
           const requestId = crypto.randomUUID();
+          const baseline = liveWorkspaceFingerprint();
           const draft: AssistantLiveDraft = { requestId, jobId: null,
             projectId: useProjectStore.getState().currentProject?.id ?? null,
-            expectedHash: liveWorkspaceFingerprint() };
+            expectedHash: baseline, submissionHash: baseline };
           liveDraft.current = draft;
           liveVersion.current = useProjectStore.getState().workspaceVersion;
           liveRevision.current = null;
