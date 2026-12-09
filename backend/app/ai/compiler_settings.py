@@ -1,8 +1,8 @@
-"""Independent durable compiler selection; this release only supports server.
+"""Independent durable compiler selection.
 
-Do not make browser availability an environment toggle. A future release must
-first integrate and validate a browser compiler and add a build-time capability
-shared by the backend and frontend before browser selection can be enabled.
+Browser selection is allowed only when the build capability
+(app.ai.build_capabilities) is on. It is never an environment toggle. The
+capability is read at call time so tests can change it.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import asyncio
 
 from fastapi import HTTPException
 
+from app.ai import build_capabilities
 from app.auth import db
 
 _schema_ready = False
@@ -53,6 +54,8 @@ async def get_compiler_location() -> str:
             )
         if value is None:
             return 'server'
+        if value == 'browser' and build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
+            return value
         if value != 'server':
             # Never report an unsupported persisted mode as active. This also
             # detects a row written by a newer/incompatible deployment.
@@ -64,10 +67,26 @@ async def get_compiler_location() -> str:
         raise HTTPException(503, 'Compiler settings database is unavailable.') from exc
 
 
+async def esp32_compile_location() -> str:
+    """The location that governs ESP32 compile admission. Fails closed.
+
+    Without PostgreSQL (auth disabled) no setting can be stored, so the
+    server path applies. Any other failure to read the setting is a 503.
+    """
+    try:
+        pool = await db.get_pool()
+    except Exception as exc:
+        raise HTTPException(503, 'Compiler settings database is unavailable.') from exc
+    if pool is None:
+        return 'server'
+    return await get_compiler_location()
+
+
 async def set_compiler_location(value: str) -> None:
     if value == 'browser':
-        raise HTTPException(409, 'Browser compiler is not available in this build.')
-    if value != 'server':
+        if not build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
+            raise HTTPException(409, 'Browser compiler is not available in this build.')
+    elif value != 'server':
         raise ValueError('Invalid compiler location')
     try:
         await ensure_schema()

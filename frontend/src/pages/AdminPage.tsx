@@ -275,13 +275,17 @@ function CompilerSettingsCard() {
     };
   }, [loadAttempt]);
 
-  const saveServer = async () => {
+  // Browser is selectable only when this build ships the browser compiler
+  // (the backend's build capability). Server is always selectable.
+  const browserSelectable = settings?.browser_available === true;
+
+  const saveLocation = async (value: CompilerLocation) => {
     setSaving(true);
     setError(null);
     try {
-      const value = await adminApi.updateCompilerSettings('server');
-      setSettings(value);
-      setSelection(value.compiler_location);
+      const next = await adminApi.updateCompilerSettings(value);
+      setSettings(next);
+      setSelection(next.compiler_location);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -291,15 +295,20 @@ function CompilerSettingsCard() {
 
   const save = (e: FormEvent) => {
     e.preventDefault();
-    if (settings && selection === 'server' && !saving && !loading) void saveServer();
+    if (!settings || saving || loading) return;
+    if (selection === 'server' || (selection === 'browser' && browserSelectable)) {
+      void saveLocation(selection);
+    }
   };
 
   return (
     <form className="admin-card" onSubmit={save}>
       <h2>Experimental compiler location</h2>
       <p className="admin-muted">
-        Independent of PowerX task execution. This foundation does not change compilation or disable
-        the server toolchain. Browser ESP32 compilation is not available in this build.
+        Independent of PowerX task execution. Server is the default and keeps the server toolchain.{' '}
+        {browserSelectable
+          ? 'Browser ESP32 compilation is available in this build.'
+          : 'Browser ESP32 compilation is not available in this build.'}
       </p>
       {error && (
         <div className="admin-notice admin-notice--error" role="alert">
@@ -310,7 +319,7 @@ function CompilerSettingsCard() {
         <p className="admin-muted">Loading compiler settings…</p>
       ) : settings ? (
         <>
-          {settings.compiler_location === 'browser' && (
+          {settings.compiler_location === 'browser' && !browserSelectable && (
             <p className="admin-notice admin-notice--error" role="alert">
               The stored browser setting is not supported in this build. Select Server and save to
               restore the server setting.
@@ -324,15 +333,15 @@ function CompilerSettingsCard() {
               onChange={(e) => setSelection(e.target.value as CompilerLocation)}
             >
               <option value="server">Server</option>
-              <option value="browser" disabled>
-                Browser (not available)
+              <option value="browser" disabled={!browserSelectable}>
+                {browserSelectable ? 'Browser' : 'Browser (not available)'}
               </option>
             </select>
           </label>
           <button
             type="submit"
             className="admin-btn admin-btn--primary"
-            disabled={saving || selection !== 'server'}
+            disabled={saving || (selection === 'browser' && !browserSelectable)}
           >
             {saving ? 'Saving…' : 'Save compiler setting'}
           </button>
@@ -359,7 +368,7 @@ function CompilerSettingsCard() {
             type="button"
             className="admin-btn admin-btn--primary"
             disabled={saving}
-            onClick={() => void saveServer()}
+            onClick={() => void saveLocation('server')}
           >
             {saving ? 'Saving…' : 'Restore server compiler setting'}
           </button>

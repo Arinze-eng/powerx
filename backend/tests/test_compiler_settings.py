@@ -7,7 +7,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.ai import compiler_settings, routes
+from fastapi import HTTPException
+
+from app.ai import build_capabilities, compiler_settings, routes
+from app.api.routes import compile as compile_routes
+from app.api.routes.compile import CompileRequest
 
 
 class FakeConnection:
@@ -84,6 +88,70 @@ def test_admin_default_validation_and_fail_closed(env, monkeypatch):
     pool.conn.value = 'browser'
     assert client.get('/admin/compiler-settings', headers=headers).status_code == 503
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
+
+
+def test_browser_selectable_only_with_build_capability(env, monkeypatch):
+    client, headers, pool = env
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    assert client.get('/admin/compiler-settings', headers=headers).json() == {
+        'compiler_location': 'server', 'browser_available': True}
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 200
+    assert pool.conn.value == 'browser'
+    assert client.get('/admin/compiler-settings', headers=headers).json() == {
+        'compiler_location': 'browser', 'browser_available': True}
+    # A later build without the capability must not report a stored browser as active.
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
+    assert client.get('/admin/compiler-settings', headers=headers).status_code == 503
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
+    assert pool.conn.value == 'server'
+
+
+def test_esp32_location_without_database_is_server(monkeypatch):
+    async def no_pool(): return None
+    monkeypatch.setattr(compiler_settings.db, 'get_pool', no_pool)
+    assert asyncio.run(compiler_settings.esp32_compile_location()) == 'server'
+
+
+def test_esp32_location_fails_closed_on_database_error(monkeypatch):
+    async def broken(): raise RuntimeError('offline')
+    monkeypatch.setattr(compiler_settings.db, 'get_pool', broken)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(compiler_settings.esp32_compile_location())
+    assert err.value.status_code == 503
+
+
+def test_esp32_location_reads_stored_browser_only_with_capability(env, monkeypatch):
+    _, _, pool = env
+    pool.conn.value = 'browser'
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(compiler_settings.esp32_compile_location())
+    assert err.value.status_code == 503
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    assert asyncio.run(compiler_settings.esp32_compile_location()) == 'browser'
+
+
+def test_esp32_compile_gate_follows_location(env, monkeypatch):
+    _, _, pool = env
+    esp32 = CompileRequest(code='void setup(){}', board_fqbn='esp32:esp32:esp32')
+    uno = CompileRequest(code='void setup(){}', board_fqbn='arduino:avr:uno')
+
+    pool.conn.value = 'server'
+    refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, None))
+    assert refusal is not None and refusal.status_code == 402  # server path still paid
+
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    pool.conn.value = 'browser'
+    refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
+    assert refusal.status_code == 409
+    assert b'esp32_browser_compiler_required' in refusal.body
+    assert asyncio.run(compile_routes._esp32_compile_refusal(uno, None)) is None
+
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
+    refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
+    assert refusal.status_code == 503
+    assert b'esp32_compiler_setting_unavailable' in refusal.body
+    assert asyncio.run(compile_routes._esp32_compile_refusal(uno, None)) is None
 
 
 def test_database_failure_does_not_fake_default(env, monkeypatch):

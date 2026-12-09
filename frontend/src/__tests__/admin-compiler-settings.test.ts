@@ -110,8 +110,8 @@ it('explicitly restores server when a stored browser setting makes GET fail, inc
   expect(card().querySelector('[role="alert"]')).toBeNull();
 });
 
-it('never enables browser even if an incompatible response claims it is available', async () => {
-  mocks.get.mockResolvedValueOnce({ compiler_location: 'browser', browser_available: true });
+it('never enables browser when this build lacks the browser compiler, even if stored', async () => {
+  mocks.get.mockResolvedValueOnce({ compiler_location: 'browser', browser_available: false });
   await render();
   const select = card().querySelector('select')!;
   expect(select.value).toBe('browser');
@@ -155,4 +155,20 @@ it('disables both recovery actions while a restore is pending', async () => {
   expect(button('Saving').disabled).toBe(true);
   await act(async () => resolve(server));
   expect(card().querySelector('select')?.value).toBe('server');
+});
+
+it('enables browser and saves it only when this build provides the browser compiler', async () => {
+  mocks.get.mockResolvedValue({ compiler_location: 'server', browser_available: true });
+  mocks.put.mockResolvedValueOnce({ compiler_location: 'browser', browser_available: true });
+  await render();
+  const select = card().querySelector('select')!;
+  expect(select.querySelector<HTMLOptionElement>('option[value="browser"]')?.disabled).toBe(false);
+  expect(card().textContent).toContain('Browser ESP32 compilation is available in this build');
+  await act(async () => {
+    select.value = 'browser';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click(button('Save compiler setting'));
+  expect(mocks.put).toHaveBeenCalledWith('browser');
+  expect(card().querySelector('select')?.value).toBe('browser');
 });

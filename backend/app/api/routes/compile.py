@@ -31,6 +31,7 @@ from app.services.espidf_compiler import espidf_compiler
 from app.auth import db as auth_db
 from app.auth import routes as auth_routes
 from app.billing import service as billing_service
+from app.ai import compiler_settings
 
 logger = logging.getLogger(__name__)
 
@@ -908,6 +909,27 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
     """
     if not request.board_fqbn.lower().startswith("esp32:"):
         return None
+    try:
+        location = await compiler_settings.esp32_compile_location()
+    except HTTPException:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "success": False,
+                "error": "ESP32 compiler setting is temporarily unavailable.",
+                "code": "esp32_compiler_setting_unavailable",
+            },
+        )
+    if location != "server":
+        # The server must not build ESP32 while the admin has chosen another compiler.
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "error": "ESP32 compilation is set to the browser compiler, which is not served by this endpoint.",
+                "code": "esp32_browser_compiler_required",
+            },
+        )
     if user_id:
         try:
             if await billing_service.has_entitlement(user_id):

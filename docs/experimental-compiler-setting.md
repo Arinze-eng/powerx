@@ -1,7 +1,27 @@
-# Experimental compiler location foundation
+# Experimental compiler location
 
-`GET` and `PUT /api/admin/compiler-settings` require the existing admin bearer token. The setting is stored in its own PostgreSQL singleton table, independently of assistant execution. An absent row means `server`. PostgreSQL is required; reads and writes report an error if unavailable. Initial schema creation needs CREATE permission; runtime needs SELECT, INSERT and UPDATE. The browser value is rejected with 409 and an unsupported stored browser value is reported as unavailable. A PUT of `server` can recover that state.
+`GET` and `PUT /api/admin/compiler-settings` require the existing admin bearer token. The setting is stored in its own PostgreSQL singleton table, independently of assistant execution. An absent row means `server`. PostgreSQL is required; reads and writes report an error if unavailable. Initial schema creation needs CREATE permission; runtime needs SELECT, INSERT and UPDATE.
 
-This release **does not route compilation according to this setting** and does not disable server toolchains or change billing/access checks. Browser compilation is unavailable, regardless of runtime environment variables. There is deliberately no enable flag yet: enabling a nonexistent compiler would create a misleading and unsafe control.
+## Build capability
 
-Before introducing a build-time enable flag, a future change must integrate and validate the actual browser ESP32 compiler and assets, ensure the server and frontend agree on the same immutable build capability across all replicas, enforce the setting at every relevant compile entry point with fail-closed behavior and existing authorization/billing intact, and test upgrades, rollbacks and mixed deployments. Only then may the flag permit browser activation; ordinary builds must continue to default to server. Never treat an environment variable or the presence of a PostgreSQL row as proof that a working compiler exists.
+Browser selection is governed by one build-time constant, `BROWSER_ESP32_COMPILER_AVAILABLE` in `backend/app/ai/build_capabilities.py`. It is not an environment variable. The backend reports it as `browser_available` in the GET response, and the admin UI enables the Browser option only when that value is true. The frontend has no copy of the flag.
+
+With the constant `False` (the current value in this repository):
+
+- `PUT` of `browser` returns 409.
+- A stored `browser` value is reported as unavailable (503). A `PUT` of `server` recovers that state.
+- ESP32 compile requests are not affected by the setting. The server toolchain is still used.
+
+With the constant `True` (only in a release that ships a validated browser compiler):
+
+- `PUT` of `browser` is accepted and stored.
+- ESP32 compile requests (`POST /api/compile` and `POST /api/compile/start`) are refused with 409 `esp32_browser_compiler_required` while the stored location is `browser`. Non-ESP32 boards are never affected. Paid entitlement checks are unchanged for `server`.
+- If the setting cannot be read, ESP32 compile requests fail closed with 503 `esp32_compiler_setting_unavailable`. Without PostgreSQL (auth disabled) the location is `server`.
+
+## Not yet done
+
+The frontend does not yet route ESP32 compiles to the browser compiler when the setting is `browser`. The browser POC accepts only a single `sketch.ino`, and the editor sends multi-file projects, so routing would break them. Server-side enforcement is the gate that matters. Browser compilation must not be enabled until that routing exists and has been tested in a real browser.
+
+## Before setting the capability to `True`
+
+A future change must integrate and validate the actual browser ESP32 compiler and its assets, and serve them from the same deployment. It must also ensure the server and frontend agree on the same immutable build capability across all replicas, route ESP32 compiles according to the setting, and test upgrades, rollbacks and mixed deployments. Never treat an environment variable or the presence of a PostgreSQL row as proof that a working compiler exists.
