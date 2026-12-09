@@ -30,7 +30,11 @@ import { boardSeatedOnSocketPad } from '../PinTrace';
 /** The slice of the simulator store the pre-flight reads. */
 export interface PreflightState {
   components: Array<{ id: string; metadataId: string; properties: Record<string, unknown> }>;
-  wires: Array<{ id: string; start: { componentId: string; pinName: string }; end: { componentId: string; pinName: string } }>;
+  wires: Array<{
+    id: string;
+    start: { componentId: string; pinName: string };
+    end: { componentId: string; pinName: string };
+  }>;
   boards: Array<{ id: string; boardKind: string }>;
 }
 
@@ -85,7 +89,11 @@ export function buildPreflightSnapshot(state: PreflightState): PreflightSnapshot
       ...buildInputFromStore({
         components: state.components,
         wires: bareWires,
-        boards: state.boards.map((b) => ({ id: b.id, boardKind: b.boardKind as BoardKind, pinStates: {} })),
+        boards: state.boards.map((b) => ({
+          id: b.id,
+          boardKind: b.boardKind as BoardKind,
+          pinStates: {},
+        })),
       }),
       analysis: { kind: 'op' },
     });
@@ -168,14 +176,20 @@ export function preflightHasSubject(state: Pick<PreflightState, 'components' | '
   return state.boards.length > 0 || state.components.some((c) => isSupplySourceId(c.metadataId));
 }
 
-export async function verifyCircuitFromStore(): Promise<VerificationResult | null> {
+export async function verifyCircuitFromStore(
+  options: { captureWaveforms?: boolean } = {},
+): Promise<VerificationResult | null> {
   try {
     const sim = useSimulatorStore.getState();
     // Skip if the circuit has not got anything analysable on it yet.
     if (!preflightHasSubject(sim)) return null;
 
     const { snap, synthesizedPins } = buildPreflightSnapshot({
-      components: sim.components.map((c) => ({ id: c.id, metadataId: c.metadataId, properties: c.properties })),
+      components: sim.components.map((c) => ({
+        id: c.id,
+        metadataId: c.metadataId,
+        properties: c.properties,
+      })),
       wires: sim.wires,
       boards: sim.boards.map((b) => ({ id: b.id, boardKind: b.boardKind })),
     });
@@ -185,7 +199,9 @@ export async function verifyCircuitFromStore(): Promise<VerificationResult | nul
     const result = await verifyCircuit(input, {
       synthesizedPins,
       ratingsOf: ratedPartFromRegistry,
-      socketSeatedPad: (componentId, pinName) => boardSeatedOnSocketPad(sim, componentId, pinName) !== null,
+      captureWaveforms: options.captureWaveforms,
+      socketSeatedPad: (componentId, pinName) =>
+        boardSeatedOnSocketPad(sim, componentId, pinName) !== null,
     });
     // Concise outcome log: verification failing silently in production is
     // hard to spot otherwise (the rules read 0 A when currents are missing).

@@ -44,15 +44,20 @@ export interface PartReading {
   kind: 'board' | 'component';
   type: string;
   /** Pins that are wired. Unwired pins are not listed. */
-  pins: Record<string, { net: string; volts: number | null }>;
+  pins: Record<string, { net: string; volts: number | null; rms_volts?: number }>;
   /** Resistors only: current through it and power in it, from the solve. */
   current_a?: number;
   power_w?: number;
+  /** Resistor readings over the steady periodic transient window, when present. */
+  current_rms_a?: number;
+  power_mean_w?: number;
 }
 
 export interface CheckReport {
   solved: boolean;
   converged: boolean;
+  /** Transient AC measurements use RMS and mean-power statistics. */
+  measurement_mode?: 'dc-operating-point' | 'transient-rms';
   /** Why the circuit could not be solved, when `solved` is false. */
   reason?: string;
   findings: Finding[];
@@ -156,7 +161,9 @@ function finiteOrUndefined(v: unknown): number | undefined | typeof NaN {
  * quantity, at least one bound, and a pin for voltage. Returns the cleaned
  * targets or the first problem found.
  */
-export function parseSpec(raw: unknown): { ok: true; targets: SpecTarget[] } | { ok: false; error: string } {
+export function parseSpec(
+  raw: unknown,
+): { ok: true; targets: SpecTarget[] } | { ok: false; error: string } {
   if (!Array.isArray(raw)) return { ok: false, error: 'targets must be an array.' };
   if (raw.length > SPEC_MAX_TARGETS)
     return { ok: false, error: `At most ${SPEC_MAX_TARGETS} spec targets.` };
@@ -171,7 +178,8 @@ export function parseSpec(raw: unknown): { ok: true; targets: SpecTarget[] } | {
     const quantity = String(entry.quantity ?? '') as SpecQuantity;
     if (!QUANTITIES.includes(quantity))
       return { ok: false, error: `targets[${i}].quantity must be voltage, current or power.` };
-    const pin = entry.pin === undefined || entry.pin === null ? undefined : String(entry.pin).trim();
+    const pin =
+      entry.pin === undefined || entry.pin === null ? undefined : String(entry.pin).trim();
     if (quantity === 'voltage' && !pin)
       return { ok: false, error: `targets[${i}]: voltage needs a pin (volts to ground).` };
     const min = finiteOrUndefined(entry.min);
@@ -267,7 +275,11 @@ function round(v: number, digits: number): number {
  * What to tell the model after a check, or null when there is nothing to fix:
  * no errors, no warnings and every spec target met.
  */
-export function designFeedback(report: CheckReport, round: number, maxRounds: number): string | null {
+export function designFeedback(
+  report: CheckReport,
+  round: number,
+  maxRounds: number,
+): string | null {
   const errors = report.findings.filter((f) => f.severity === 'error');
   const warnings = report.findings.filter((f) => f.severity === 'warning');
   const misses = report.spec_misses;
@@ -284,14 +296,16 @@ export function designFeedback(report: CheckReport, round: number, maxRounds: nu
   if (!report.solved) {
     lines.push(`The circuit could not be solved: ${report.reason ?? 'unknown reason'}.`);
   }
-  for (const f of errors) lines.push(`ERROR [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
-  for (const f of warnings) lines.push(`WARNING [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
+  for (const f of errors)
+    lines.push(`ERROR [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
+  for (const f of warnings)
+    lines.push(`WARNING [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
   for (const m of misses) lines.push(`SPEC MISS: ${m.message}`);
   lines.push(
     report.design_locked
       ? 'The design is locked by the user. Do not change it. Explain the issues and what you would change.'
       : 'Fix these with the tools (set_property, add_component, add_wire, remove_wire, ...). ' +
-        'Then call electrical_check again. Stop when the errors are gone, the warnings are explained, and the spec is met.',
+          'Then call electrical_check again. Stop when the errors are gone, the warnings are explained, and the spec is met.',
   );
   return lines.join('\n');
 }
@@ -301,7 +315,8 @@ export function summarizeIssues(report: CheckReport): string[] {
   const out: string[] = [];
   if (!report.solved && report.reason) out.push(report.reason);
   for (const f of report.findings) if (f.severity === 'error') out.push(`${f.code}: ${f.message}`);
-  for (const f of report.findings) if (f.severity === 'warning') out.push(`${f.code}: ${f.message}`);
+  for (const f of report.findings)
+    if (f.severity === 'warning') out.push(`${f.code}: ${f.message}`);
   for (const m of report.spec_misses) out.push(m.message);
   return out;
 }

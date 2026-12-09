@@ -23,7 +23,12 @@
  * single solver-error warning and the rest of the rules are skipped.
  */
 import { lineGaps } from '../line/requestLine';
-import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
+import {
+  GROUND_PIN_RE,
+  buildNetlist,
+  connectionPairs,
+  sanitizeSpiceId,
+} from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
@@ -96,11 +101,15 @@ export interface VerificationResult {
   componentsChecked: number;
   /** The full solve result, surfaced so callers can do extra checks. */
   solve?: ElectricalSolveResult;
+  /** Periodic transient capture, only populated for callers that request it. */
+  timeWaveforms?: TimeWaveforms;
 }
 
 // ── Rule thresholds (overridable per call) ────────────────────────────────
 
 export interface VerifierConfig {
+  /** Include the moving-source capture in the result for measurement tools. */
+  captureWaveforms?: boolean;
   /** Source current above this is flagged as a probable short circuit (A). */
   shortCircuitAmps: number;
   /** LED forward current above this is flagged as overcurrent (A). */
@@ -139,7 +148,6 @@ export interface VerifierConfig {
   socketSeatedPad?: (componentId: string, pinName: string) => boolean;
 }
 
-
 export const DEFAULT_CONFIG: VerifierConfig = {
   shortCircuitAmps: 0.5,
   ledMaxAmps: 0.02,
@@ -163,9 +171,11 @@ const LED_REVERSE_RATED_VOLTS = 5;
 function stripLabel(componentId: string, metadataId: string, key: string): string {
   if (isBreadboard(metadataId)) {
     const col = /^col(\d+)([tb])$/.exec(key);
-    if (col) return `strip ${col[1]}${col[2]} of breadboard ${componentId} (column ${col[1]}, holes ${col[2] === 't' ? 'a-e' : 'f-j'})`;
+    if (col)
+      return `strip ${col[1]}${col[2]} of breadboard ${componentId} (column ${col[1]}, holes ${col[2] === 't' ? 'a-e' : 'f-j'})`;
     const rail = /^rail([tb])([pn])$/.exec(key);
-    if (rail) return `the ${rail[1] === 't' ? 'top' : 'bottom'} ${rail[2] === 'p' ? '+' : '−'} rail of breadboard ${componentId}`;
+    if (rail)
+      return `the ${rail[1] === 't' ? 'top' : 'bottom'} ${rail[2] === 'p' ? '+' : '−'} rail of breadboard ${componentId}`;
   }
   return `the internally joined pins ${key} of ${componentId}`;
 }
@@ -181,7 +191,10 @@ function pinList(pins: Array<[string, string]>): string {
   const and = (xs: string[]): string =>
     xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
   return and(
-    Array.from(byPart, ([comp, names]) => `${comp}'s ${and(names)} pin${names.length > 1 ? 's' : ''}`),
+    Array.from(
+      byPart,
+      ([comp, names]) => `${comp}'s ${and(names)} pin${names.length > 1 ? 's' : ''}`,
+    ),
   );
 }
 
@@ -418,7 +431,6 @@ export async function verifyCircuit(
   errors.push(...pinDriveConflicts);
   const fightingPins = new Set(pinDriveConflicts.map((c) => c.componentId ?? ''));
 
-
   // Every part's wired pins, by component id. The graph rules read them, and
   // so does a registered supply's reader (sourceOf): a converter whose input
   // is not wired is no source at all.
@@ -542,7 +554,8 @@ export async function verifyCircuit(
     strips ??= wireStripGraph(input);
     const graph = strips;
     const connected = (pad: string): boolean =>
-      pinWired(set, pad) && pinReachesAnotherPart(input, graph, comp.id, pad, config.socketSeatedPad);
+      pinWired(set, pad) &&
+      pinReachesAnotherPart(input, graph, comp.id, pad, config.socketSeatedPad);
     // Wired up = some pin reaches another part: a chip only seated in a
     // breadboard, nothing else wired yet, is not a mistake either.
     if (![...set].some(connected)) continue;
@@ -602,7 +615,8 @@ export async function verifyCircuit(
     ]);
     for (const wire of input.wires) {
       for (const end of [wire.start, wire.end]) {
-        if (end.componentId === board.id && VCC_PIN_RE.test(end.pinName)) supplyPins.add(end.pinName);
+        if (end.componentId === board.id && VCC_PIN_RE.test(end.pinName))
+          supplyPins.add(end.pinName);
       }
     }
     for (const pin of supplyPins) {
@@ -621,8 +635,12 @@ export async function verifyCircuit(
   for (const comp of input.components) {
     const pins = twoTerminalPins(comp.metadataId);
     if (!pins) continue;
-    const n0 = pinNetMap.get(`${comp.id}:${pins[0]}`) ?? (pins[0] === '−' ? pinNetMap.get(`${comp.id}:-`) : undefined);
-    const n1 = pinNetMap.get(`${comp.id}:${pins[1]}`) ?? (pins[1] === '−' ? pinNetMap.get(`${comp.id}:-`) : undefined);
+    const n0 =
+      pinNetMap.get(`${comp.id}:${pins[0]}`) ??
+      (pins[0] === '−' ? pinNetMap.get(`${comp.id}:-`) : undefined);
+    const n1 =
+      pinNetMap.get(`${comp.id}:${pins[1]}`) ??
+      (pins[1] === '−' ? pinNetMap.get(`${comp.id}:-`) : undefined);
     if (n0 !== undefined && n1 !== undefined && n0 === n1) {
       warnings.push({
         severity: 'warning',
@@ -723,9 +741,8 @@ export async function verifyCircuit(
         // gate cannot power the drain rail). For RETURN reachability every
         // pin joins: voltage-driven inputs (BJT base, MOSFET gate) are
         // legitimate signal sinks and must not read as broken loops.
-        const groups = comp && opts.power
-          ? conductionGroups(comp.metadataId, [...pins])
-          : [[...pins]]; // boards and unknown entities conduct across all pins
+        const groups =
+          comp && opts.power ? conductionGroups(comp.metadataId, [...pins]) : [[...pins]]; // boards and unknown entities conduct across all pins
         for (const group of groups) {
           let anchor: string | undefined;
           for (const pinName of group) {
@@ -811,7 +828,9 @@ export async function verifyCircuit(
     const flaggedUnpowered = new Set<string>();
     for (const comp of input.components) {
       if (skipForAudit(comp)) continue;
-      const rated = new Set(COMPONENT_RATINGS[comp.metadataId]?.supplyPins.map((p) => p.name) ?? []);
+      const rated = new Set(
+        COMPONENT_RATINGS[comp.metadataId]?.supplyPins.map((p) => p.name) ?? [],
+      );
       const pins = wiredPins.get(comp.id);
       if (!pins) continue;
       for (const pinName of pins) {
@@ -1072,7 +1091,9 @@ export async function verifyCircuit(
   const moving = await transientReadings(
     input,
     // Rule 7 reads the whole window when the circuit has a rated part.
-    !!config.ratingsOf && input.components.some((c) => config.ratingsOf!(c.metadataId) !== undefined),
+    config.captureWaveforms ||
+      (!!config.ratingsOf &&
+        input.components.some((c) => config.ratingsOf!(c.metadataId) !== undefined)),
   );
 
   // ── Rule 1: short circuit / power source overload ──────────────────────
@@ -1132,7 +1153,7 @@ export async function verifyCircuit(
     const ratedLimit = isPsu ? undefined : sourceOf(src)?.limitAmps;
     const threshold = isPsu
       ? Math.max(MIN_SUPPLY_LIMIT_A, readValueField(src, 'currentLimit'))
-      : ratedLimit ?? config.shortCircuitAmps;
+      : (ratedLimit ?? config.shortCircuitAmps);
     const over = isPsu
       ? i >= threshold * (1 - 1e-3)
       : ratedLimit !== undefined
@@ -1145,7 +1166,14 @@ export async function verifyCircuit(
       // The rail check gives way off the rails and for a supply that powers a
       // board through its input, so a load that clips the supply still blocks.
       const onRail = isPsu
-        ? supplyOnRailWarning(src, threshold, branchCurrents[branchKey(`v_${src.id}`)] ?? 0, rails, pinNetMap, input)
+        ? supplyOnRailWarning(
+            src,
+            threshold,
+            branchCurrents[branchKey(`v_${src.id}`)] ?? 0,
+            rails,
+            pinNetMap,
+            input,
+          )
         : null;
       if (onRail) {
         warnings.push(onRail);
@@ -1262,7 +1290,9 @@ export async function verifyCircuit(
     const comNet = pinNetMap.get(`${rgb.id}:COM`);
     const commonAnode =
       comNet !== undefined &&
-      RGB_LED_CHANNELS.some((c) => netlist.includes(`\n${rgbLedSenseSource(rgb.id, c.pin)} ${comNet} `));
+      RGB_LED_CHANNELS.some((c) =>
+        netlist.includes(`\n${rgbLedSenseSource(rgb.id, c.pin)} ${comNet} `),
+      );
     for (const ch of RGB_LED_CHANNELS) {
       const key = rgbLedSenseKey(rgb.id, ch.pin);
       const what = `RGB LED ${rgb.id}'s ${ch.colour} channel`;
@@ -1431,14 +1461,20 @@ export async function verifyCircuit(
     if (posNet === undefined || negNet === undefined) continue; // not fully wired
     const vPos = posNet === '0' ? 0 : solve.nodeVoltages[posNet];
     const vNeg = negNet === '0' ? 0 : solve.nodeVoltages[negNet];
-    if (vPos === undefined || vNeg === undefined || !Number.isFinite(vPos) || !Number.isFinite(vNeg)) {
+    if (
+      vPos === undefined ||
+      vNeg === undefined ||
+      !Number.isFinite(vPos) ||
+      !Number.isFinite(vNeg)
+    ) {
       continue; // a terminal net is floating / unsolved
     }
     // A moving source: the highest and the lowest voltage over its window.
     const wave = moving?.capVolts.get(c.id);
     const highest = Math.max(vPos - vNeg, wave?.max ?? -Infinity);
     const lowest = Math.min(vPos - vNeg, wave?.min ?? Infinity);
-    const peakNote = wave && (wave.max > vPos - vNeg || wave.min < vPos - vNeg) ? ' at its peak' : '';
+    const peakNote =
+      wave && (wave.max > vPos - vNeg || wave.min < vPos - vNeg) ? ' at its peak' : '';
     const rating = parseVolts(c.properties.voltage) ?? 25;
     if (highest > rating) {
       warnings.push({
@@ -1483,7 +1519,12 @@ export async function verifyCircuit(
         timeWaveforms: moving?.capture ?? undefined,
       });
       if (!reading) continue;
-      for (const f of transistorFindings(comp.id, part, reading, flagProperty(comp.properties?.heatsink))) {
+      for (const f of transistorFindings(
+        comp.id,
+        part,
+        reading,
+        flagProperty(comp.properties?.heatsink),
+      )) {
         warnings.push({
           severity: 'warning',
           code: `transistor-over${f.rule}` as WarningCode,
@@ -1500,6 +1541,7 @@ export async function verifyCircuit(
     warnings,
     componentsChecked: input.components.length,
     solve,
+    ...(moving?.capture ? { timeWaveforms: moving.capture } : {}),
   };
 }
 
@@ -1526,7 +1568,10 @@ interface TransientReadings {
  * circuit, and when the transient cannot be built or solved: the
  * operating-point checks still run.
  */
-async function transientReadings(input: BuildNetlistInput, withCapture = false): Promise<TransientReadings | null> {
+async function transientReadings(
+  input: BuildNetlistInput,
+  withCapture = false,
+): Promise<TransientReadings | null> {
   const analysis = input.analysis;
   if (analysis.kind !== 'tran' || !analysis.timeVarying) return null;
   let built: ReturnType<typeof buildNetlist>;
@@ -1550,7 +1595,11 @@ async function transientReadings(input: BuildNetlistInput, withCapture = false):
   const span = readSpan(time, analysis.period);
   if (!span) return null;
   const node = (net: string | undefined): number[] | null =>
-    net === undefined ? null : net === '0' ? new Array<number>(time.length).fill(0) : read(`v(${net})`);
+    net === undefined
+      ? null
+      : net === '0'
+        ? new Array<number>(time.length).fill(0)
+        : read(`v(${net})`);
   const across = (a: string | undefined, b: string | undefined) => {
     const va = node(a);
     const vb = node(b);
@@ -1571,7 +1620,12 @@ async function transientReadings(input: BuildNetlistInput, withCapture = false):
     }
     capture = { time, nodes, branches, period: analysis.period };
   }
-  const out: TransientReadings = { resistorWatts: new Map(), sourceAmps: new Map(), capVolts: new Map(), capture };
+  const out: TransientReadings = {
+    resistorWatts: new Map(),
+    sourceAmps: new Map(),
+    capVolts: new Map(),
+    capture,
+  };
   // The resistors as Rule 3 finds them, from their cards.
   for (const m of built.netlist.matchAll(/^R_(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/gm)) {
     const [, id, n1, n2, valStr] = m;
@@ -1695,7 +1749,9 @@ function sourceInfo(
     posPins: [...info.posPins],
     volts: Math.abs(info.volts),
     ...(info.negPins ? { negPins: [...info.negPins] } : {}),
-    ...(typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? { limitAmps: limit } : {}),
+    ...(typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+      ? { limitAmps: limit }
+      : {}),
   };
 }
 
@@ -1710,9 +1766,10 @@ function builtInSourceInfo(comp: BuildNetlistInput['components'][number]): Suppl
   }
   if (id === 'signal-generator') {
     const off = readValueField(comp, 'offset');
-    const amp = String(comp.properties.waveform ?? 'sine').toLowerCase() === 'dc'
-      ? 0
-      : readValueField(comp, 'amplitude');
+    const amp =
+      String(comp.properties.waveform ?? 'sine').toLowerCase() === 'dc'
+        ? 0
+        : readValueField(comp, 'amplitude');
     return { posPins: ['SIG', '+'], volts: Math.abs(off) + Math.abs(amp) };
   }
   return null;
@@ -1785,7 +1842,15 @@ export function parseResistance(raw: string): number {
   const base = parseFloat(m[1]);
   const suffix = m[2];
   const mult =
-    suffix === 'k' || suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'g' || suffix === 'G' ? 1e9 : suffix === 'm' ? 1e-3 : 1;
+    suffix === 'k' || suffix === 'K'
+      ? 1e3
+      : suffix === 'M'
+        ? 1e6
+        : suffix === 'g' || suffix === 'G'
+          ? 1e9
+          : suffix === 'm'
+            ? 1e-3
+            : 1;
   return base * mult;
 }
 
@@ -1935,21 +2000,27 @@ function supplyOnRailWarning(
     return net !== undefined && rails.fold(net) === railNet;
   };
   const at =
-    nearestBoardPin(input, (onPos ? posPins : negPins).map((p) => `${src.id}:${p}`), onRail) ??
-    firstBoardPin(input, onRail);
+    nearestBoardPin(
+      input,
+      (onPos ? posPins : negPins).map((p) => `${src.id}:${p}`),
+      onRail,
+    ) ?? firstBoardPin(input, onRail);
   const board = at ? input.boards.find((b) => b.id === at.boardId) : undefined;
   const pinName = at?.pinName;
 
   // A pin where the board takes its power in: the netlist holds it at the
   // rail the MCU runs from, which is not what a supply there does.
-  const runsFrom = board && pinName !== undefined && !rail.input ? board.powerInputs?.[pinName] : undefined;
+  const runsFrom =
+    board && pinName !== undefined && !rail.input ? board.powerInputs?.[pinName] : undefined;
   if (board && pinName !== undefined && runsFrom) {
     const range = `${v(runsFrom.min)} to ${v(runsFrom.max)}`;
     const where = `the ${pinName} pin of ${board.id}, its power input (it runs from ${range})`;
     const held =
       `the simulation runs ${board.id} from its own ${v(rail.volts)} and holds that pin there, so the supply ` +
       `sits at its ${amps} current limit and its own current reading means nothing`;
-    const absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    const absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find(
+      (p) => p.name === pinName,
+    )?.absMaxVoltage;
     const setIt = `Set it between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
     let message: string;
     if (!onPos) {
@@ -1960,7 +2031,9 @@ function supplyOnRailWarning(
         `Switch it to DC, between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
     } else if (set > runsFrom.max) {
       const harm =
-        absMax !== undefined && set > absMax ? `, and above its ${v(absMax)} maximum, which would likely damage it` : '';
+        absMax !== undefined && set > absMax
+          ? `, and above its ${v(absMax)} maximum, which would likely damage it`
+          : '';
       message =
         `Power supply ${src.id} is set to ${v(set)} and wired to ${where}: ${v(set)} is above that range${harm}; ` +
         `${held}. ${setIt}`;
@@ -1984,9 +2057,16 @@ function supplyOnRailWarning(
   let absMax: number | undefined;
   if (board && pinName !== undefined) {
     where = `the ${pinName} pin of ${board.id}, ${holder}`;
-    absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find(
+      (p) => p.name === pinName,
+    )?.absMaxVoltage;
     // A 3.3 V board takes power in on its VIN / 5V side.
-    if (!rail.input && board.auxVolts !== undefined && board.auxVolts > board.vcc && board.auxPinNames?.length) {
+    if (
+      !rail.input &&
+      board.auxVolts !== undefined &&
+      board.auxVolts > board.vcc &&
+      board.auxPinNames?.length
+    ) {
       const pins = board.auxPinNames.filter((p) => !/\.\d+$/.test(p));
       inputHint = `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board`;
     }
@@ -2197,7 +2277,9 @@ function describeSourceCard(
     if (body === id || body.startsWith(`${id}_`)) {
       const role = comp.metadataId.startsWith('reg-')
         ? 'output (VOUT)'
-        : comp.metadataId.startsWith('battery') || comp.metadataId === 'power-supply' || comp.metadataId === 'signal-generator'
+        : comp.metadataId.startsWith('battery') ||
+            comp.metadataId === 'power-supply' ||
+            comp.metadataId === 'signal-generator'
           ? 'output'
           : comp.metadataId.startsWith('instr-')
             ? 'sense terminal'
@@ -2254,7 +2336,10 @@ export function findSourceConflicts(
 
 /** How a part that powers a net holds it, for findPinDriveConflicts.
  *  `wired` is the part's wired pins (sourceInfo). */
-function heldLevel(part: BuildNetlistInput['components'][number], wired: ReadonlySet<string>): string {
+function heldLevel(
+  part: BuildNetlistInput['components'][number],
+  wired: ReadonlySet<string>,
+): string {
   const v = (x: number) => formatQuantity(x, 'V');
   if (part.metadataId === 'power-supply') {
     const set = readValueField(part, 'voltage');
@@ -2309,7 +2394,11 @@ export function findPinDriveConflicts(
         const part = input.components.find((c) => c.id === partId);
         if (!part) continue;
         reported.add(partId);
-        const pinCard: SourceCard = { name: `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`, a: net, b: '0' };
+        const pinCard: SourceCard = {
+          name: `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`,
+          a: net,
+          b: '0',
+        };
         const pin = describeSourceCard(pinCard, input, synthesizedPins).text;
         const who = `${part.metadataId} ${part.id}`;
         const own = `${who} ${part.metadataId.startsWith('reg-') ? 'output (VOUT)' : 'output'}`;
@@ -2333,7 +2422,6 @@ export function findPinDriveConflicts(
   return out;
 }
 
-
 // ── Raspberry Pi header buses ─────────────────────────────────────────────
 
 /** Header boards of the Pi family; the Pico and the UNIHIKER are not. */
@@ -2341,13 +2429,46 @@ const PI_HEADER_KIND = /^raspberry-pi-(zero|1|2|3|4|5)\b/;
 
 /** 40-pin header position -> BCM GPIO, for wires that name the pin by number. */
 const PI_HEADER_GPIO: Record<string, number> = {
-  '3': 2, '5': 3, '7': 4, '8': 14, '10': 15, '11': 17, '12': 18, '13': 27, '15': 22,
-  '16': 23, '18': 24, '19': 10, '21': 9, '22': 25, '23': 11, '24': 8, '26': 7, '27': 0,
-  '28': 1, '29': 5, '31': 6, '32': 12, '33': 13, '35': 19, '36': 16, '37': 26, '38': 20,
+  '3': 2,
+  '5': 3,
+  '7': 4,
+  '8': 14,
+  '10': 15,
+  '11': 17,
+  '12': 18,
+  '13': 27,
+  '15': 22,
+  '16': 23,
+  '18': 24,
+  '19': 10,
+  '21': 9,
+  '22': 25,
+  '23': 11,
+  '24': 8,
+  '26': 7,
+  '27': 0,
+  '28': 1,
+  '29': 5,
+  '31': 6,
+  '32': 12,
+  '33': 13,
+  '35': 19,
+  '36': 16,
+  '37': 26,
+  '38': 20,
   '40': 21,
 };
 const PI_ALIAS_GPIO: Record<string, number> = {
-  SDA: 2, SDA1: 2, SCL: 3, SCL1: 3, MOSI: 10, MISO: 9, SCLK: 11, SCK: 11, CE0: 8, CE1: 7,
+  SDA: 2,
+  SDA1: 2,
+  SCL: 3,
+  SCL1: 3,
+  MOSI: 10,
+  MISO: 9,
+  SCLK: 11,
+  SCK: 11,
+  CE0: 8,
+  CE1: 7,
 };
 
 /** The BCM number a Pi pin name refers to, or null for power / ground. */
@@ -2392,7 +2513,9 @@ const SPI_ROLE: Record<'clock' | 'mosi' | 'miso', BusRole> = {
  *   - chip selects and the 1-Wire data line are never checked: any GPIO can
  *     drive a CS by hand, and config.txt moves the w1 pin.
  */
-export function piBusPinWarnings(input: Pick<BuildNetlistInput, 'boards' | 'components' | 'wires'>): CircuitWarning[] {
+export function piBusPinWarnings(
+  input: Pick<BuildNetlistInput, 'boards' | 'components' | 'wires'>,
+): CircuitWarning[] {
   const piBoards = new Set(
     input.boards.filter((b) => PI_HEADER_KIND.test(b.boardKind ?? '')).map((b) => b.id),
   );

@@ -15,7 +15,8 @@ import {
 } from '../../simulation/verify/verifyFromStore';
 import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { parseResistance } from '../../simulation/verify/circuitVerifier';
-import type { ElectricalSolveResult } from '../../simulation/spice/types';
+import { readSpan, spanStats, subtract } from '../../simulation/spice/waveformStats';
+import type { ElectricalSolveResult, TimeWaveforms } from '../../simulation/spice/types';
 import {
   evaluateSpec,
   getSpec,
@@ -29,6 +30,16 @@ import {
 const FINDINGS_CAP = 30;
 const PARTS_CAP = 80;
 const BRANCH_CAP = 20;
+
+function waveformStats(waves: TimeWaveforms | undefined, values: number[] | undefined) {
+  if (!waves || !values) return null;
+  const span = readSpan(waves.time, waves.period);
+  return span ? spanStats(waves.time, values, span) : null;
+}
+
+function waveformNet(waves: TimeWaveforms, net: string): number[] | undefined {
+  return net === '0' ? new Array<number>(waves.time.length).fill(0) : waves.nodes.get(net);
+}
 
 /** Voltage of a net, 0 on ground. null when the solver gave no value. */
 function netVolts(solve: ElectricalSolveResult, net: string): number | null {
@@ -81,13 +92,10 @@ export async function runElectricalCheck(): Promise<CheckReport> {
   try {
     const sim = useSimulatorStore.getState();
     if (!preflightHasSubject(sim)) {
-      return unsolved(
-        'nothing to analyse yet. Place a board or a supply part and wire it.',
-        spec,
-      );
+      return unsolved('nothing to analyse yet. Place a board or a supply part and wire it.', spec);
     }
 
-    const result = await verifyCircuitFromStore();
+    const result = await verifyCircuitFromStore({ captureWaveforms: true });
     const solve = result?.solve;
     if (!result || !solve) {
       return unsolved('the solver returned no result for this circuit.', spec);
@@ -107,6 +115,7 @@ export async function runElectricalCheck(): Promise<CheckReport> {
       ...buildInputFromStore(snap),
       analysis: { kind: 'op' },
     });
+    const waves = result.timeWaveforms;
 
     const findings: Finding[] = [...result.errors, ...result.warnings]
       .slice(0, FINDINGS_CAP)
@@ -125,7 +134,12 @@ export async function runElectricalCheck(): Promise<CheckReport> {
       const id = key.slice(0, sep);
       const pin = key.slice(sep + 1);
       const bucket = pinsOf.get(id) ?? {};
-      bucket[pin] = { net, volts: netVolts(solve, net) };
+      const rms = waves ? waveformStats(waves, waveformNet(waves, net))?.rms : undefined;
+      bucket[pin] = {
+        net,
+        volts: netVolts(solve, net),
+        ...(rms !== undefined ? { rms_volts: rms } : {}),
+      };
       pinsOf.set(id, bucket);
     }
 
@@ -138,13 +152,32 @@ export async function runElectricalCheck(): Promise<CheckReport> {
     for (const c of sim.components) {
       if (parts.length >= PARTS_CAP) break;
       const flow = flows.get(c.id);
-      parts.push({
+      const reading: PartReading = {
         id: c.id,
         kind: 'component',
         type: c.metadataId,
         pins: pinsOf.get(c.id) ?? {},
         ...(flow ? { current_a: flow.current_a, power_w: flow.power_w } : {}),
-      });
+      };
+      if (waves && flow) {
+        const resistor = new RegExp(
+          `^R_${escapeRegExp(c.id)}\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)`,
+          'm',
+        ).exec(netlist);
+        if (resistor) {
+          const resistance = parseResistance(resistor[3]!);
+          const va = waveformNet(waves, resistor[1]!);
+          const vb = waveformNet(waves, resistor[2]!);
+          if (resistance > 0 && va && vb) {
+            const voltageStats = waveformStats(waves, subtract(va, vb));
+            if (voltageStats) {
+              reading.current_rms_a = voltageStats.rms / resistance;
+              reading.power_mean_w = (voltageStats.rms * voltageStats.rms) / resistance;
+            }
+          }
+        }
+      }
+      parts.push(reading);
     }
 
     const branchEntries = Object.entries(solve.branchCurrents)
@@ -156,18 +189,24 @@ export async function runElectricalCheck(): Promise<CheckReport> {
       if (t.quantity === 'voltage') {
         const net = t.pin ? pinNetMap.get(`${t.component_id}:${t.pin}`) : undefined;
         if (!net) return { value: null, reason: `pin ${t.pin} is not wired` };
-        const v = netVolts(solve, net);
+        const transientRms =
+          waves && net ? waveformStats(waves, waveformNet(waves, net))?.rms : undefined;
+        const v = transientRms ?? netVolts(solve, net);
         return v === null ? { value: null, reason: 'no solved value on that net' } : { value: v };
       }
       const flow = flows.get(t.component_id);
-      if (!flow) return { value: null, reason: 'only resistors can be measured for current or power' };
-      if (t.quantity === 'current') return { value: Math.abs(flow.current_a) };
-      return { value: flow.power_w };
+      if (!flow)
+        return { value: null, reason: 'only resistors can be measured for current or power' };
+      const part = parts.find((p) => p.id === t.component_id);
+      if (t.quantity === 'current')
+        return { value: Math.abs(part?.current_rms_a ?? flow.current_a) };
+      return { value: part?.power_mean_w ?? flow.power_w };
     };
 
     return {
       solved: true,
       converged: solve.converged,
+      measurement_mode: waves ? 'transient-rms' : 'dc-operating-point',
       findings,
       parts,
       branch_currents_a: Object.fromEntries(branchEntries),
@@ -178,4 +217,8 @@ export async function runElectricalCheck(): Promise<CheckReport> {
   } catch (err) {
     return unsolved(err instanceof Error ? err.message : 'the check failed.', spec);
   }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
