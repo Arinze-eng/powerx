@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 import socket
@@ -27,10 +29,31 @@ logger = logging.getLogger(__name__)
 class ConnectionManager:
     def __init__(self):
         self.active_connections: dict[str, WebSocket] = {}
+        # Includes holders and waiters, so an entry cannot disappear while
+        # another coroutine is about to use it. Idle client IDs are removed.
+        self._client_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def serialized(self, client_id: str):
+        entry = self._client_locks.get(client_id)
+        lock, refs = entry if entry is not None else (asyncio.Lock(), 0)
+        self._client_locks[client_id] = (lock, refs + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            # No await in this bookkeeping: waiters and cancellation cannot
+            # create two locks for the same ID on this event loop.
+            _, refs = self._client_locks[client_id]
+            if refs == 1:
+                del self._client_locks[client_id]
+            else:
+                self._client_locks[client_id] = (lock, refs - 1)
 
     async def connect(self, websocket: WebSocket, client_id: str):
         await websocket.accept()
-        self.active_connections[client_id] = websocket
+        async with self.serialized(client_id):
+            self.active_connections[client_id] = websocket
 
     def disconnect(self, client_id: str):
         self.active_connections.pop(client_id, None)
@@ -60,7 +83,11 @@ async def simulation_websocket(websocket: WebSocket, client_id: str):
             logger.debug('[%s] serial_output uart=%s len=%d: %r', client_id, data.get('uart', 0), len(text), text[:80])
         payload = json.dumps({'type': event_type, 'data': data})
         try:
-            await manager.send(client_id, payload)
+            # A callback retained by a superseded guest must not emit into
+            # its replacement's socket. Do not acquire the client lock here:
+            # extensions may await this callback while already holding it.
+            if manager.active_connections.get(client_id) is websocket:
+                await websocket.send_text(payload)
         except Exception as _send_exc:
             logger.debug('[%s] qemu_callback send failed (%s): %s', client_id, event_type, _send_exc)
 
@@ -96,16 +123,17 @@ async def simulation_websocket(websocket: WebSocket, client_id: str):
                 'stm32_serial_input', 'stm32_sensor_attach', 'stm32_sensor_update',
                 'stm32_sensor_detach', 'stm32_bus_map', 'stm32_bus_attrs',
             ):
-                handled = await dispatch_ws_sim_message(
-                    websocket, client_id, msg_type, msg_data, qemu_callback,
-                )
-                if not handled and msg_type in ('start_pi', 'start_stm32'):
-                    # No extension installed: say so instead of going quiet.
-                    # Silence here reads as a hung Run button — the user gets
-                    # no error, no serial output and no stop. Only the two
-                    # start messages answer; the rest of the lane's traffic
-                    # would just repeat the same line.
-                    await qemu_callback('error', {'message': PRO_BOARD_MESSAGE})
+                # Ownership can change while this message waits. Check it
+                # only after acquiring the same lock used by connect/cleanup.
+                async with manager.serialized(client_id):
+                    if manager.active_connections.get(client_id) is not websocket:
+                        continue
+                    handled = await dispatch_ws_sim_message(
+                        websocket, client_id, msg_type, msg_data, qemu_callback,
+                    )
+                    if not handled and msg_type in ('start_pi', 'start_stm32'):
+                        # Only start messages answer when the extension is absent.
+                        await qemu_callback('error', {'message': PRO_BOARD_MESSAGE})
 
             # ── ESP32 lifecycle ──────────────────────────────────────────
             elif msg_type == 'start_esp32':
@@ -349,23 +377,21 @@ async def simulation_websocket(websocket: WebSocket, client_id: str):
                     )
 
     except WebSocketDisconnect:
-        # Guard: only clean up if this coroutine still owns the connection for client_id.
-        # A newer simulation_websocket may have already connected and replaced us.
-        if manager.active_connections.get(client_id) is websocket:
-            manager.disconnect(client_id)
-            # Tear down whatever an extension started for this client (a Pi
-            # guest is a real QEMU child holding 1-2 GB, so this must run).
-            await dispatch_ws_sim_disconnect(client_id)
-            await esp_lib_manager.stop_instance(client_id)
-            esp_qemu_manager.stop_instance(client_id)
-        else:
-            logger.info('[%s] old WS session ended; newer session is active — skipping cleanup', client_id)
+        pass
     except Exception as exc:
         logger.error('WebSocket error for %s: %s', client_id, exc)
-        if manager.active_connections.get(client_id) is websocket:
-            manager.disconnect(client_id)
-            # Tear down whatever an extension started for this client (a Pi
-            # guest is a real QEMU child holding 1-2 GB, so this must run).
-            await dispatch_ws_sim_disconnect(client_id)
-            await esp_lib_manager.stop_instance(client_id)
-            esp_qemu_manager.stop_instance(client_id)
+    finally:
+        # Hold the same lock through teardown: otherwise a new socket can
+        # register/start while an old disconnect hook is still stopping it.
+        async with manager.serialized(client_id):
+            if manager.active_connections.get(client_id) is websocket:
+                manager.disconnect(client_id)
+                try:
+                    await dispatch_ws_sim_disconnect(client_id)
+                finally:
+                    try:
+                        await esp_lib_manager.stop_instance(client_id)
+                    finally:
+                        esp_qemu_manager.stop_instance(client_id)
+            else:
+                logger.info('[%s] old WS session ended; newer session is active — skipping cleanup', client_id)

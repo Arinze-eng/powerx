@@ -899,6 +899,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
 
     console.log(`[RP2040] Binary size: ${bytes.length} bytes`);
     this.flashCopy = bytes;
+    // A board may have previously run MicroPython. The new MCU has an
+    // Arduino UART console, not the old MCU's USB CDC device. Leaving the
+    // mode set sends input to that discarded device, suppresses UART0 output,
+    // and makes reset rebuild the wrong firmware mode.
+    this.micropythonMode = false;
+    this.usbCDC = null;
 
     this.initMCU(bytes);
     console.log('[RP2040] CPU initialized with bootrom, UART, I2C, SPI, GPIO');

@@ -6,17 +6,18 @@
  */
 
 import { useEditorStore } from '../../store/useEditorStore';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { getBoardBridge, useSimulatorStore } from '../../store/useSimulatorStore';
 import { useCompileProgressStore } from '../../store/useCompileProgressStore';
-import { runEditorCommand } from '../../lib/editorCommands';
+import { hasEditorCommand, runEditorCommand } from '../../lib/editorCommands';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { createComponentFromMetadata } from '../DynamicComponent';
 import { calculatePinPosition } from '../../utils/pinPositionCalculator';
+import { readPinInfo } from '../../utils/readPinInfo';
 import { boardPinPosition } from '../../utils/boardGeometry';
 import { collectComponentObstacles, routeAroundObstacles } from '../../utils/wireAutoRoute';
 import { autoWireColor } from '../../utils/wireUtils';
 import { generateUUID } from '../../utils/uuid';
-import { BOARD_KIND_LABELS, isKnownBoardKind, type BoardKind } from '../../types/board';
+import { BOARD_KIND_LABELS, isKnownBoardKind, isPiBoardKind, type BoardKind } from '../../types/board';
 import type { ComponentMetadata, PartRatings } from '../../types/component-metadata';
 import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
@@ -111,11 +112,32 @@ function findPart(componentId: string) {
   return useSimulatorStore.getState().components.find((c) => c.id === componentId);
 }
 
+function pinInfoOf(componentId: string): Array<{ name: string; description?: string }> {
+  return (
+    readPinInfo<{ name: string; description?: string }>(document.getElementById(componentId)) ?? []
+  );
+}
+
 function pinNamesOf(componentId: string): string[] {
-  const el = document.getElementById(componentId) as
-    | (HTMLElement & { pinInfo?: Array<{ name: string }> })
-    | null;
-  return (el?.pinInfo ?? []).map((p) => p.name);
+  return pinInfoOf(componentId).map((p) => p.name);
+}
+
+/** Store the actual pin name, not an alias accepted only by the geometry
+ * calculator: the wiring audit and simulation consume the saved endpoint. */
+function canonicalPinName(componentId: string, name: string): string | null {
+  const pins = pinInfoOf(componentId);
+  if (!pins.length || pins.some((pin) => pin.name === name)) return name;
+  // Ground labels on the same board identify ground pads. GPIO aliases are
+  // only safe when the element explicitly supplies the GPIO mapping. In
+  // particular, D13 and GP13 can be different physical Pico pins; never
+  // infer their equivalence from a shared number or a drawing fallback.
+  if (name === 'GND' && pins.some((pin) => pin.name === 'GND.1')) return 'GND.1';
+  const gp = name.match(/^GP(\d+)$/);
+  if (gp) {
+    const described = pins.find((pin) => pin.description === `GPIO${Number(gp[1])}`);
+    if (described) return described.name;
+  }
+  return null;
 }
 
 function pinPosition(componentId: string, pinName: string): { x: number; y: number } | null {
@@ -512,13 +534,13 @@ function removePart(args: Record<string, unknown>): ToolOutcome {
 
 async function addWire(args: Record<string, unknown>): Promise<ToolOutcome> {
   const fromId = String(args.from_component_id ?? '');
-  const fromPin = String(args.from_pin ?? '');
+  let fromPin = String(args.from_pin ?? '');
   const toId = String(args.to_component_id ?? '');
-  const toPin = String(args.to_pin ?? '');
+  let toPin = String(args.to_pin ?? '');
   if (!fromId || !fromPin || !toId || !toPin)
     return fail('from_component_id, from_pin, to_component_id and to_pin are required.');
-  if (fromId === toId && fromPin === toPin) return fail('A wire needs two different pins.');
-
+  // Pin elements may mount asynchronously, so resolve first and only then
+  // translate aliases to the actual names the mounted elements expose.
   const a = await resolvePin(fromId, fromPin);
   if (!a)
     return fail(
@@ -529,6 +551,14 @@ async function addWire(args: Record<string, unknown>): Promise<ToolOutcome> {
     return fail(
       `Cannot find pin "${toPin}" on "${toId}". Pins: ${pinNamesOf(toId).slice(0, 40).join(', ') || 'unknown'}`,
     );
+
+  const canonicalFrom = canonicalPinName(fromId, fromPin);
+  const canonicalTo = canonicalPinName(toId, toPin);
+  if (!canonicalFrom || !canonicalTo)
+    return fail('Ambiguous pin alias. Use an exact pin name from the board or component pin list.');
+  fromPin = canonicalFrom;
+  toPin = canonicalTo;
+  if (fromId === toId && fromPin === toPin) return fail('A wire needs two different pins.');
 
   const s = useSimulatorStore.getState();
   const obstacles = collectComponentObstacles(s.components, [fromId, toId]);
@@ -624,79 +654,185 @@ function setSpec(args: Record<string, unknown>): ToolOutcome {
 
 type CompileWait = { ok: true; success: boolean; startedAt: number } | { ok: false; error: string };
 
+// A command can be preparing work before it publishes progress. Keep its lock
+// even after the caller times out, until a board result is actually observed.
+const pendingAssistantCompiles = new Set<string>();
+// A stopped board can retain an old piBooted flag until disconnect settles.
+const stalePiBootFlags = new Set<string>();
+
 /** Resolves when the compile started by `runEditorCommand` finishes. */
-function waitForCompile(since: number): Promise<CompileWait> {
+function waitForCompile(boardId: string, start: () => void): Promise<CompileWait> {
   return new Promise((resolve) => {
     let started = false;
+    const previous = useCompileProgressStore.getState().entries[boardId];
     let settled = false;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     let hardTimer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribe: (() => void) | undefined;
 
-    const settle = (value: CompileWait) => {
+    const settle = (value: CompileWait, definitive = true) => {
       if (settled) return;
       settled = true;
       if (startTimer) clearTimeout(startTimer);
       if (hardTimer) clearTimeout(hardTimer);
-      unsubscribe?.();
+      if (definitive) {
+        unsubscribe?.();
+        pendingAssistantCompiles.delete(boardId);
+      }
       resolve(value);
     };
 
     const check = (state: ReturnType<typeof useCompileProgressStore.getState>) => {
-      for (const entry of Object.values(state.entries)) {
-        if (entry.startedAt < since) continue;
-        started = true;
-        if (entry.outcome !== null) {
+      const entry = state.entries[boardId];
+      if (!entry || entry === previous) return;
+      started = true;
+      if (entry.outcome !== null) {
+        if (settled) {
+          unsubscribe?.();
+          pendingAssistantCompiles.delete(boardId);
+        } else {
           settle({ ok: true, success: entry.outcome === 'success', startedAt: entry.startedAt });
-          return;
         }
       }
     };
 
     unsubscribe = useCompileProgressStore.subscribe(check);
+    try {
+      start();
+    } catch (err) {
+      settle({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not start compilation.',
+      });
+      return;
+    }
     check(useCompileProgressStore.getState());
     if (settled) return;
 
     startTimer = setTimeout(() => {
       if (!started)
-        settle({ ok: false, error: 'The compile did not start. Check that a board is active.' });
+        settle(
+          { ok: false, error: 'No board compile progress was observed. The request may still be preparing or may not have started; do not retry while its status is unknown. Check the toolbar and console.' },
+          false,
+        );
     }, COMPILE_START_TIMEOUT_MS);
     hardTimer = setTimeout(
       () =>
-        settle({
-          ok: false,
-          error: `The compile did not finish within ${COMPILE_TIMEOUT_MS / 1000} seconds.`,
-        }),
+        settle(
+          {
+            ok: false,
+            error: `No compile result was observed within ${COMPILE_TIMEOUT_MS / 1000} seconds. The build may still be running; check the toolbar and console before retrying.`,
+          },
+          false,
+        ),
       COMPILE_TIMEOUT_MS,
     );
   });
 }
 
 async function compile(): Promise<ToolOutcome> {
-  const since = Date.now();
-  runEditorCommand('sim.compile');
-  const result = await waitForCompile(since);
+  const sim = useSimulatorStore.getState();
+  const board = sim.boards.find((b) => b.id === sim.activeBoardId);
+  if (!board) return fail('No active board.');
+  // The toolbar prepares chips before it publishes board progress. That phase
+  // has no shared completion signal, so this tool cannot safely track or retry it.
+  if (sim.components.some((part) => part.metadataId === 'custom-chip'))
+    return fail('Custom-chip preparation cannot be tracked by this tool. Use the toolbar and check its status before retrying.');
+  if (isPiBoardKind(board.boardKind)) {
+    return ok({
+      board_id: board.id,
+      success: true,
+      compiled: false,
+      message: 'This Raspberry Pi runs Python directly; no board compilation was performed.',
+    });
+  }
+  // The toolbar does not publish progress for this asynchronous path. Do not
+  // claim success or wait for a progress entry that will never exist.
+  if (board.languageMode === 'micropython')
+    return fail(
+      'MicroPython loading cannot be tracked by this tool. Use Run or the toolbar to load it.',
+    );
+  if (!hasEditorCommand('sim.compile'))
+    return fail('Compile is unavailable: editor command is not registered.');
+  if (pendingAssistantCompiles.has(board.id))
+    return fail('A previous compile request is still pending or its status is unknown. Check the toolbar and console; do not retry yet.');
+  if (useCompileProgressStore.getState().entries[board.id]?.outcome === null)
+    return fail('A compile for the active board is already in progress.');
+  pendingAssistantCompiles.add(board.id);
+  const result = await waitForCompile(board.id, () => runEditorCommand('sim.compile'));
   if (!result.ok) return fail(result.error);
-  if (result.success) return ok({ success: true, errors: [] });
-  return ok({ success: false, errors: compileErrorsSince(result.startedAt) });
+  if (result.success) return ok({ board_id: board.id, success: true, errors: [] });
+  return ok({
+    board_id: board.id,
+    success: false,
+    errors: compileErrorsSince(result.startedAt, board.id),
+  });
 }
 
 async function startSimulation(): Promise<ToolOutcome> {
+  const sim = useSimulatorStore.getState();
+  const board = sim.boards.find((b) => b.id === sim.activeBoardId);
+  if (!board) return fail('No active board.');
+  const isPi = isPiBoardKind(board.boardKind);
+  const piResult = (current: typeof board | undefined, already: boolean): ToolOutcome => {
+    const running = !!current?.running;
+    // piBooted means a Linux shell is ready, NOT that the user script ran.
+    if (!current?.piBooted) stalePiBootFlags.delete(board.id);
+    const bridgeConnected = current?.engineMode !== 'instant' && !!getBoardBridge(board.id)?.connected;
+    const ready = running && bridgeConnected && !!current?.piBooted && !stalePiBootFlags.has(board.id);
+    return ok({
+      board_id: board.id,
+      running,
+      start_requested: true,
+      ...(already ? { already_running: true } : {}),
+      engine_mode: current?.engineMode ?? 'unknown',
+      pi_ready: ready,
+      bridge_connected: bridgeConnected,
+      code_execution_confirmed: false,
+      message: ready
+        ? 'The Pi Linux shell is ready; script execution has not been confirmed.'
+        : current?.engineMode === 'instant'
+          ? 'Instant engine start was requested; code execution has not been confirmed.'
+          : running
+            ? 'The Pi start was requested; bridge connection and guest boot are not yet confirmed.'
+            : 'The Pi has not started yet; check the simulator console.',
+    });
+  };
+  if (board.running)
+    return isPi ? piResult(board, true) : ok({ board_id: board.id, running: true, already_running: true });
+  if (!hasEditorCommand('sim.run'))
+    return fail('Run is unavailable: editor command is not registered.');
+  // A non-Pi Run can auto-compile, including unobservable chip preparation.
+  if (!isPi && sim.components.some((part) => part.metadataId === 'custom-chip'))
+    return fail('Run may start untrackable custom-chip preparation. Use the toolbar and check its status before retrying.');
+  if (!isPi && (pendingAssistantCompiles.has(board.id) || useCompileProgressStore.getState().entries[board.id]?.outcome === null))
+    return fail('A compile is pending or its status is unknown. Check the toolbar before starting another build.');
+  if (isPi && board.piBooted) stalePiBootFlags.add(board.id);
   runEditorCommand('sim.run');
-  const running = await waitUntil(() => useSimulatorStore.getState().running, 4000);
+  const running = await waitUntil(
+    () => !!useSimulatorStore.getState().boards.find((b) => b.id === board.id)?.running,
+    4000,
+  );
+  if (isPi) return piResult(useSimulatorStore.getState().boards.find((b) => b.id === board.id), false);
   return ok(
     running
-      ? { running: true }
+      ? { board_id: board.id, running: true }
       : {
+          board_id: board.id,
           running: false,
-          hint: 'Not running. Compile the sketch first and check that a board is active.',
+          hint: 'The board has not started yet. Check compilation and the simulator console.',
         },
   );
 }
 
 async function stopSimulation(): Promise<ToolOutcome> {
+  if (!hasEditorCommand('sim.stop'))
+    return fail('Stop is unavailable: editor command is not registered.');
   runEditorCommand('sim.stop');
-  const stopped = await waitUntil(() => !useSimulatorStore.getState().running, 3000);
+  const stopped = await waitUntil(() => {
+    const sim = useSimulatorStore.getState();
+    return !sim.running && !sim.boards.some((board) => board.running);
+  }, 3000);
   return ok({ running: !stopped });
 }
 
@@ -704,7 +840,7 @@ function readSerial(args: Record<string, unknown>): ToolOutcome {
   const requested = Number(args.max_chars);
   const limit =
     Number.isFinite(requested) && requested > 0
-      ? Math.min(Math.floor(requested), SERIAL_CAP)
+      ? Math.max(1, Math.min(Math.floor(requested), SERIAL_CAP))
       : 2000;
   const text = useSimulatorStore.getState().serialOutput;
   return ok({ serial: text.slice(-limit), truncated: text.length > limit });

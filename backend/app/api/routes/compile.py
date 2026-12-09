@@ -26,7 +26,7 @@ from app.core.hooks import (
 )
 from app.services import build_queue
 from app.services import espidf_compiler as espidf_compiler_module
-from app.services.arduino_cli import ArduinoCLIService
+from app.services.arduino_cli import ArduinoCLIService, python_without_arduino_source
 from app.services.espidf_compiler import espidf_compiler
 from app.auth import db as auth_db
 from app.auth import routes as auth_routes
@@ -686,10 +686,10 @@ class CompileRequest(BaseModel):
     board_fqbn: str = "arduino:avr:uno"
     # Optional: associate this compile with a project for analytics
     project_id: str | None = None
-    # Optional: the editor's BoardKind (e.g. 'badger-2350'). Purely for
-    # analytics — several distinct boards can share one FQBN (the Pimoroni
-    # RP2350 boards all compile as rpipico2), and only the kind can tell
-    # them apart. Rides into the metric hook's `extra`.
+    # Optional: the editor's BoardKind (e.g. 'badger-2350'). Used for
+    # analytics, and to reject full Raspberry Pi Linux boards at this Arduino
+    # firmware endpoint. Several distinct boards can share one FQBN (the
+    # Pimoroni RP2350 boards all compile as rpipico2).
     board_kind: str | None = None
     # Optional: gallery example the workspace was loaded from. Analytics
     # only ("which examples get compiled most"); rides in `extra` too.
@@ -890,10 +890,51 @@ def _with_hardware_decided(request: CompileRequest) -> CompileRequest:
     return request.model_copy(update={"for_hardware": hardware})
 
 
+_LINUX_PI_KINDS = frozenset({
+    "raspberry-pi-zero", "raspberry-pi-1", "raspberry-pi-2",
+    "raspberry-pi-3", "raspberry-pi-4", "raspberry-pi-5",
+})
+
+
 def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
-    """Normalise the multi-file vs legacy single-file request bodies."""
+    """Validate the target and normalise multi-file vs legacy requests.
+
+    This runs before async dedup/cache lookup as well as sync compilation:
+    a full Pi request must never receive a cached Arduino firmware result.
+    """
+    if request.board_kind in _LINUX_PI_KINDS or request.board_fqbn in _LINUX_PI_KINDS:
+        raise HTTPException(
+            status_code=422,
+            detail="Full Raspberry Pi Linux boards are not supported by the Arduino "
+                   "firmware compile endpoint. Run their programs on the Pi/Linux guest; "
+                   "Raspberry Pi Pico is a separate RP2040 microcontroller target.",
+        )
+    # Match the platform AND board ID, not just the RP2040 architecture.
+    # Arduino's Mbed core also supports the original Pico (but does not
+    # define a Pico W target). The optional fourth component is menu options.
+    pico_targets = {
+        "raspberry-pi-pico": {("rp2040", "rp2040", "rpipico"),
+                              ("arduino", "mbed_rp2040", "pico")},
+        "pi-pico-w": {("rp2040", "rp2040", "rpipicow")},
+    }
+    if request.board_kind in pico_targets:
+        parts = request.board_fqbn.split(":")
+        if tuple(parts[:3]) not in pico_targets[request.board_kind]:
+            raise HTTPException(
+                status_code=422,
+                detail="Raspberry Pi Pico board kind and Arduino FQBN do not match. "
+                       "Select the FQBN for the requested Pico or Pico W.",
+            )
     if request.files:
-        return [{"name": f.name, "content": f.content} for f in request.files]
+        files = [{"name": f.name, "content": f.content} for f in request.files]
+        if (arduino_cli._is_rp2040_board(request.board_fqbn)
+                and python_without_arduino_source(files)):
+            raise HTTPException(
+                status_code=422,
+                detail="Python files cannot be compiled by the Arduino toolchain. "
+                       "Use an Arduino sketch for Pico or run Python on the target.",
+            )
+        return files
     if request.code is not None:
         return [{"name": "sketch.ino", "content": request.code}]
     raise HTTPException(
@@ -1170,15 +1211,22 @@ async def _run_compile(
         )
 
     # AVR, RP2040, and ESP32 fallback: use arduino-cli
-    core_status = await arduino_cli.ensure_core_for_board(request.board_fqbn)
+    # Agent preflight is advisory only: core availability can change before
+    # the queued compile runs. Enforce the no-install policy at the point
+    # that would otherwise install it. The request marker only restricts
+    # behavior; entitlement and admission gates still apply to every caller.
+    if request.initiated_by == "agent":
+        core_status = await arduino_cli.ensure_core_for_board(
+            request.board_fqbn, allow_install=False,
+        )
+    else:
+        core_status = await arduino_cli.ensure_core_for_board(request.board_fqbn)
     core_log = core_status.get("log", "")
     if core_status.get("needed") and not core_status.get("installed"):
-        return CompileResponse(
-            success=False,
-            stdout="",
-            stderr=core_log,
-            error=f"Failed to install required core: {core_status.get('core_id')}",
-        )
+        error = (f"Background compile requires an already-installed core: {core_status.get('core_id')}"
+                 if request.initiated_by == "agent"
+                 else f"Failed to install required core: {core_status.get('core_id')}")
+        return CompileResponse(success=False, stdout="", stderr=core_log, error=error)
 
     # AVR / RP2040 / ATTiny path. `board_options` is accepted for API
     # symmetry but currently ignored — those toolchains don't expose the

@@ -33,6 +33,14 @@ def _looks_like_missing_header(stderr: str | None) -> bool:
     return bool(stderr and _MISSING_HEADER_RE.search(stderr))
 
 
+def python_without_arduino_source(files: list[dict[str, str]]) -> bool:
+    """Python alone must not become the synthetic empty Arduino sketch."""
+    names = [f["name"] for f in files]
+    return any(n.lower().endswith(".py") for n in names) and not any(
+        n.endswith((".ino", ".c", ".cpp", ".S")) for n in names
+    )
+
+
 # ── arduino-cli error humanizer ──────────────────────────────────────────────
 # arduino-cli reports failures in two shapes: plain text on stderr, or (when
 # invoked with --format json) a JSON object {"error": "...", "warnings": [...]}
@@ -541,8 +549,9 @@ class ArduinoCLIService:
     # mis-route (e.g. an FQBN that mentions both vendors).
     ON_DEMAND_CORES: dict[str, str] = {
         "ATTinyCore:avr": "ATTinyCore:avr",
-        "rp2040": "rp2040:rp2040",
+        # mbed_rp2040 contains "rp2040": test the specific core first.
         "mbed_rp2040": "arduino:mbed_rp2040",
+        "rp2040": "rp2040:rp2040",
         "esp32": "esp32:esp32",
     }
 
@@ -709,9 +718,11 @@ class ArduinoCLIService:
                 return False  # unknown: let the caller try to install
         return core_id in self._installed_cores
 
-    async def ensure_core_for_board(self, fqbn: str) -> dict:
+    async def ensure_core_for_board(self, fqbn: str, *, allow_install: bool = True) -> dict:
         """
-        Auto-install the core required by a board FQBN if not present.
+        Auto-install a missing core unless allow_install is False.
+        With allow_install=False, neither index registration nor core installation
+        is started, regardless of concurrent changes to the installed-core cache.
         Returns status dict with install log.
         """
         core_id = self._core_id_for_fqbn(fqbn)
@@ -721,6 +732,9 @@ class ArduinoCLIService:
 
         if self._is_core_installed(core_id):
             return {"needed": False, "installed": True, "core_id": core_id, "log": ""}
+
+        if not allow_install:
+            return {"needed": True, "installed": False, "core_id": core_id, "log": ""}
 
         # The service is built when compile.py is imported, which is before an
         # overlay's register_extra_core() runs - so __init__'s URL pass never
@@ -925,6 +939,16 @@ class ArduinoCLIService:
         print(f"\n=== Starting compilation ===")
         print(f"Board: {board_fqbn}")
         print(f"Files: {[f['name'] for f in files]}")
+
+        # A Python-only project is not an Arduino sketch. The fallback below
+        # creates an empty .ino for C/C++ projects; without this check a Python
+        # script can silently compile into unrelated empty firmware.
+        if self._is_rp2040_board(board_fqbn) and python_without_arduino_source(files):
+            return {
+                "success": False, "stdout": "", "stderr": "",
+                "error": "Python files cannot be compiled by the Arduino toolchain. "
+                         "Use an Arduino sketch for Pico or run Python on the target.",
+            }
 
         # Serve an identical previous build instead of paying for the compiler
         # again. The key covers every input that changes the emitted bytes, and
