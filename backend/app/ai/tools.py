@@ -187,7 +187,8 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "electrical_check",
         "Check a preflight snapshot of the live circuit and report available errors, warnings, "
         "wired pin voltages, resistor current/power, and spec misses. The snapshot forces some "
-        "GPIOs high; it is not an exhaustive worst-case analysis. Transient results use RMS "
+        "GPIOs high; it is not an exhaustive worst-case analysis, and the settled AC capture may "
+        "omit startup spikes. Transient results use RMS "
         "relative to ground and mean resistor power when usable waveforms exist; otherwise the "
         "operating point is reported, not AC RMS. Review missing direct SPICE mappings and "
         "unmeasured targets; a clean result does not prove real electrical safety. Run after "

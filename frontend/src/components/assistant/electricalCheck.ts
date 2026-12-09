@@ -76,7 +76,7 @@ function resistorFlows(netlist: string, solve: ElectricalSolveResult): Map<strin
 }
 
 const SAFETY_LIMITATION =
-  'Simulation and electrical checks are not proof of real electrical safety; model coverage, isolation, protection, thermal behavior and component ratings require independent qualified review.';
+  'Simulation and electrical checks are not proof of real electrical safety; the settled AC window may omit startup spikes, and model coverage, isolation, protection, thermal behavior and component ratings require independent qualified review.';
 
 type AssistantCheckReport = CheckReport & { safety_limitation: string };
 

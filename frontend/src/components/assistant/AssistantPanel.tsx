@@ -472,7 +472,7 @@ export function AssistantPanel() {
             const feedback = designFeedback(report, fixRounds, MAX_FIX_ROUNDS);
             if (!feedback) {
               if (report.solved && wasChanged) {
-                push({ kind: 'notice', text: 'Electrical check passed: no errors or warnings.' });
+                push({ kind: 'notice', text: 'Modeled electrical checks found no errors or warnings in the analyzed snapshot. This does not establish physical safety; startup spikes and other hazards may not be covered.' });
               }
             } else {
               const issues = summarizeIssues(report);

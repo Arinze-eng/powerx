@@ -61,6 +61,7 @@ describe('assistant electrical check limitations', () => {
     ]);
     expect(report.spec_misses[0]?.value).toBeNull();
     expect(report.safety_limitation).toMatch(/not proof of real electrical safety/i);
+    expect(report.safety_limitation).toMatch(/startup spikes/i);
   });
 
   it('does not use a non-converged solve to pass a target', async () => {
