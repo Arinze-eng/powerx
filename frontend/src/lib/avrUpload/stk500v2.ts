@@ -102,7 +102,9 @@ export async function programStk500v2(
   await sync(link);
   let entered = false;
   try {
-    await exchange(link, [CMD_ENTER_PROGMODE_ISP, 200, 100, 25, 32, 0, 0, 0, 0, 0, 0, 0], CMD_TIMEOUT_MS, 'enter programming mode');
+    // Parameters per AVR068: timeout, stab delay, exe delay, synch loops, byte delay,
+    // poll value, poll index, then the ISP enable command bytes cmd1..cmd4 (0xAC 0x53 0 0).
+    await exchange(link, [CMD_ENTER_PROGMODE_ISP, 200, 100, 25, 32, 0, 0, 0, 0xac, 0x53, 0, 0], CMD_TIMEOUT_MS, 'enter programming mode');
     entered = true;
     const sig: number[] = [];
     for (let index = 0; index < 3; index++) {
