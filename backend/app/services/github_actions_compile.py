@@ -3,7 +3,7 @@
 This path is opt-in through ``CompileRequest.compile_backend`` and requires a
 server-side fine-grained GitHub token with Actions read/write access. The token
 never reaches the browser; source files are sent only to the selected private
-or public repository's workflow dispatch input.
+repository's workflow dispatch input.
 """
 from __future__ import annotations
 
@@ -77,6 +77,9 @@ async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
     # does not follow redirects by default, so without this the response body
     # is not a ZIP and zipfile raises the misleading "File is not a zip file".
     async with httpx.AsyncClient(timeout=45, follow_redirects=True) as client:
+        repo = await _request(client, "GET", f"{_API}/repos/{_REPO}")
+        if repo.json().get("private") is not True:
+            raise GitHubActionsCompileError("ESP32 source can only be sent to a private builder repository.")
         await _request(client, "POST", workflow_url, json={"ref": _REF, "inputs": dispatch_input})
         run = None
         while time.time() - started < _MAX_S:

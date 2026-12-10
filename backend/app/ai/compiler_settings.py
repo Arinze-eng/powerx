@@ -1,17 +1,12 @@
-"""Independent durable compiler selection.
-
-Browser selection is allowed only when the build capability
-(app.ai.build_capabilities) is on. It is never an environment toggle. The
-capability is read at call time so tests can change it.
-"""
+"""Durable ESP32 compiler selection. The legacy `browser` value means GitHub Actions."""
 from __future__ import annotations
 
 import asyncio
 
 from fastapi import HTTPException
 
-from app.ai import build_capabilities
 from app.auth import db
+from app.services import github_actions_compile
 
 _schema_ready = False
 _schema_lock = asyncio.Lock()
@@ -54,14 +49,10 @@ async def get_compiler_location() -> str:
             )
         if value is None:
             return 'server'
-        if value == 'browser' and build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
-            return value
-        if value == 'browser':
-            # Older deployments may have persisted this mode. It is not active
-            # in this build; show the usable server setting and allow recovery.
-            return 'server'
-        if value != 'server':
+        if value not in ('server', 'browser'):
             raise HTTPException(503, 'Stored compiler setting is not available in this build.')
+        # Do not silently fall back to local builds when a configured remote
+        # route becomes unavailable. Admission returns a configuration error.
         return value
     except HTTPException:
         raise
@@ -86,8 +77,8 @@ async def esp32_compile_location() -> str:
 
 async def set_compiler_location(value: str) -> None:
     if value == 'browser':
-        if not build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
-            raise HTTPException(409, 'Browser compiler is not available in this build.')
+        if not github_actions_compile.enabled():
+            raise HTTPException(409, 'ESP32 GitHub Actions compilation is not configured on this server.')
     elif value != 'server':
         raise ValueError('Invalid compiler location')
     try:

@@ -56,7 +56,9 @@ export type CompilerLocation = 'server' | 'browser';
 
 export interface CompilerSettings {
   compiler_location: CompilerLocation;
+  /** Legacy API field: the ESP32 GitHub Actions runner is configured. */
   browser_available: boolean;
+  raspberry_pi_actions_configured?: boolean;
 }
 
 export interface AdminSettings {

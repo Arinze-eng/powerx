@@ -6,6 +6,8 @@ import json
 import time
 import zipfile
 
+import pytest
+
 from app.services import github_actions_compile as service
 
 
@@ -32,6 +34,7 @@ class FakeClient:
         self.result = result
         self.calls = []
         self.run_id = 123
+        self.private = True
 
     async def __aenter__(self):
         return self
@@ -41,6 +44,8 @@ class FakeClient:
 
     async def request(self, method, url, headers, **kwargs):
         self.calls.append((method, url, kwargs))
+        if url.endswith('/repos/owner/private-builds'):
+            return Response(200, {'private': self.private})
         if method == 'POST':
             return Response(204)
         if url.endswith('/runs'):
@@ -83,8 +88,8 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     )
 
     assert output == result
-    assert [method for method, _url, _kwargs in fake.calls] == ['POST', 'GET', 'GET', 'GET', 'GET']
-    dispatch = fake.calls[0][2]['json']
+    assert [method for method, _url, _kwargs in fake.calls] == ['GET', 'POST', 'GET', 'GET', 'GET', 'GET']
+    dispatch = fake.calls[1][2]['json']
     decoded = json.loads(gzip.decompress(base64.b64decode(dispatch['inputs']['request_b64'])))
     assert decoded['board_fqbn'].startswith('esp32:')
     assert decoded['language'] == 'espidf'
@@ -92,3 +97,14 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     assert decoded['spiffs_files'][0]['content_b64'] == 'aGVsbG8='
     assert dispatch['inputs']['job_id'] == 'job-1'
     assert client_kwargs['follow_redirects'] is True
+
+
+def test_public_builder_is_rejected_before_dispatch(monkeypatch):
+    fake = FakeClient({})
+    fake.private = False
+    monkeypatch.setattr(service, '_REPO', 'owner/private-builds')
+    monkeypatch.setenv('POWERX_GITHUB_ACTIONS_TOKEN', 'test-token')
+    monkeypatch.setattr(service.httpx, 'AsyncClient', lambda **kwargs: fake)
+    with pytest.raises(service.GitHubActionsCompileError, match='private builder'):
+        asyncio.run(service.compile({'files': [{'name': 'private.ino', 'content': 'private source'}]}, 'job-1'))
+    assert [method for method, _, _ in fake.calls] == ['GET']

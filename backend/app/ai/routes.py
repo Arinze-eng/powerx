@@ -14,13 +14,15 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.ai import auth, build_capabilities, client as client_mod, compiler_settings, context as context_mod, execution_settings, limits
+from app.ai import auth, client as client_mod, compiler_settings, context as context_mod, execution_settings, limits
 from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service, has_images
 from app.ai.store import KeyRef
 from app.ai.tools import SKILL_TOOL_NAME, TOOL_NAMES, skill_read, tools_for_mode
 from app.auth.routes import require_auth_enabled, require_user
+from app.services import github_actions_compile
+from app.services.raspberry_pi_compiler import raspberry_pi_compiler
 from app.billing import service as billing_service
 
 admin_router = APIRouter()
@@ -206,7 +208,9 @@ async def admin_settings(body: SettingsBody) -> dict[str, Any]:
 @admin_router.get("/compiler-settings", dependencies=[Depends(require_admin)])
 async def admin_get_compiler_settings() -> dict[str, Any]:
     return {"compiler_location": await compiler_settings.get_compiler_location(),
-            "browser_available": build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE}
+            # Compatibility field: this setting controls remote Actions, not the downloadable bundle.
+            "browser_available": github_actions_compile.enabled(),
+            "raspberry_pi_actions_configured": raspberry_pi_compiler.configured}
 
 
 @admin_router.put("/compiler-settings", dependencies=[Depends(require_admin)])

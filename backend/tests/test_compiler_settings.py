@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from fastapi import HTTPException
 
-from app.ai import build_capabilities, compiler_settings, routes
+from app.ai import compiler_settings, routes
+from app.services import github_actions_compile
 from app.api.routes import compile as compile_routes
 from app.api.routes.compile import CompileRequest
 
@@ -67,35 +68,37 @@ def env(monkeypatch):
 @pytest.fixture(autouse=True)
 def configured_jwt_secret(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", "test-only-configured-secret")
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: False)
+    monkeypatch.setattr(routes.raspberry_pi_compiler, 'token', '')
 
 
 def test_admin_default_validation_and_fail_closed(env, monkeypatch):
     client, headers, pool = env
     assert client.get('/admin/compiler-settings').status_code == 401
     assert client.get('/admin/compiler-settings', headers=headers).json() == {
-        'compiler_location': 'server', 'browser_available': False}
+        'compiler_location': 'server', 'browser_available': False, 'raspberry_pi_actions_configured': False}
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
     monkeypatch.setenv('ENABLE_BROWSER_COMPILER', 'true')
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
     pool.conn.value = 'browser'
-    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'server'
+    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'browser'
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
     for value in ('invalid', None, 1):
         assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': value}).status_code == 422
 
 
-def test_browser_selectable_only_with_build_capability(env, monkeypatch):
+def test_actions_selectable_only_with_configured_runner(env, monkeypatch):
     client, headers, pool = env
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: True)
     assert client.get('/admin/compiler-settings', headers=headers).json() == {
-        'compiler_location': 'server', 'browser_available': True}
+        'compiler_location': 'server', 'browser_available': True, 'raspberry_pi_actions_configured': False}
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 200
     assert pool.conn.value == 'browser'
     assert client.get('/admin/compiler-settings', headers=headers).json() == {
-        'compiler_location': 'browser', 'browser_available': True}
-    # A later build without the capability must not report a stored browser as active.
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
-    assert client.get('/admin/compiler-settings', headers=headers).json() == {'compiler_location': 'server', 'browser_available': False}
+        'compiler_location': 'browser', 'browser_available': True, 'raspberry_pi_actions_configured': False}
+    # Keep the stored choice visible instead of silently falling back to local builds.
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: False)
+    assert client.get('/admin/compiler-settings', headers=headers).json() == {'compiler_location': 'browser', 'browser_available': False, 'raspberry_pi_actions_configured': False}
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
     assert pool.conn.value == 'server'
@@ -115,12 +118,12 @@ def test_esp32_location_fails_closed_on_database_error(monkeypatch):
     assert err.value.status_code == 503
 
 
-def test_esp32_location_reads_stored_browser_only_with_capability(env, monkeypatch):
+def test_esp32_location_preserves_stored_actions_selection(env, monkeypatch):
     _, _, pool = env
     pool.conn.value = 'browser'
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
-    assert asyncio.run(compiler_settings.esp32_compile_location()) == 'server'
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: False)
+    assert asyncio.run(compiler_settings.esp32_compile_location()) == 'browser'
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: True)
     assert asyncio.run(compiler_settings.esp32_compile_location()) == 'browser'
 
 
@@ -136,14 +139,14 @@ def test_esp32_compile_gate_follows_location(env, monkeypatch):
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, None))
     assert refusal is not None and refusal.status_code == 402  # server path still paid
 
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: True)
     pool.conn.value = 'browser'
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
     assert refusal.status_code == 402
     assert b'esp32_entitlement_required' in refusal.body
     assert asyncio.run(compile_routes._esp32_compile_refusal(uno, None)) is None
 
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: False)
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
     assert refusal.status_code == 402
     assert b'esp32_entitlement_required' in refusal.body
@@ -161,7 +164,7 @@ def test_database_failure_does_not_fake_default(env, monkeypatch):
 def test_admin_browser_location_routes_compile_start_to_github_actions(env, monkeypatch):
     _, _, pool = env
     pool.conn.value = 'browser'
-    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: True)
 
     async def paid(_user_id):
         return True
@@ -238,3 +241,51 @@ def test_postgres_persistence_and_schema_isolation(monkeypatch):
             await admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_pi_configuration_is_independent_of_esp32(env, monkeypatch):
+    client, headers, _ = env
+    monkeypatch.setattr(routes.raspberry_pi_compiler, 'token', 'test-only')
+    monkeypatch.setattr(routes.raspberry_pi_compiler, 'repository', 'test/private-builder')
+    monkeypatch.setattr(routes.raspberry_pi_compiler, 'workflow', 'raspberry-pi-browser-compile.yml')
+    data = client.get('/admin/compiler-settings', headers=headers).json()
+    assert data['raspberry_pi_actions_configured'] is True
+    assert data['browser_available'] is False
+
+
+def test_stored_actions_unconfigured_does_not_fall_back_to_local(env, monkeypatch):
+    _, _, pool = env
+    pool.conn.value = 'browser'
+
+    async def paid(_user_id):
+        return True
+
+    monkeypatch.setattr(compile_routes.billing_service, 'has_entitlement', paid)
+    request = CompileRequest(code='void setup(){}', board_fqbn='esp32:esp32:esp32')
+    response = asyncio.run(compile_routes.compile_start(request, None, 'paid-user'))
+    assert response.status_code == 503
+    assert b'GitHub Actions ESP32 compilation is not configured' in response.body
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(compile_routes.compile_for_user(request, 'paid-user'))
+    assert error.value.status_code == 503
+
+
+def test_sync_esp32_actions_never_calls_local_toolchain(env, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    _, _, pool = env
+    pool.conn.value = 'browser'
+    monkeypatch.setattr(github_actions_compile, 'enabled', lambda: True)
+    monkeypatch.setattr(compile_routes.billing_service, 'has_entitlement', AsyncMock(return_value=True))
+    monkeypatch.setattr(compile_routes, '_resolve_compile_scope', AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(compile_routes, '_admit_compile', AsyncMock(return_value=(None, False, None, None)))
+    monkeypatch.setattr(compile_routes, 'record_compile', AsyncMock())
+    local = AsyncMock(side_effect=AssertionError('unexpected local compile'))
+    monkeypatch.setattr(compile_routes, '_run_compile', local)
+    runner = AsyncMock(return_value={'success': True, 'stdout': 'remote', 'stderr': ''})
+    monkeypatch.setattr(github_actions_compile, 'compile', runner)
+    request = CompileRequest(code='void setup(){}', board_fqbn='esp32:esp32:esp32')
+    result = asyncio.run(compile_routes.compile_for_user(request, 'paid-user'))
+    assert result.success and result.stdout == 'remote'
+    assert runner.await_args.args[0]['files'][0]['content'] == 'void setup(){}'
+    local.assert_not_awaited()

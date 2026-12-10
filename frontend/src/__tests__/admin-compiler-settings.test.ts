@@ -55,7 +55,7 @@ async function render() {
 }
 function card() {
   return Array.from(container.querySelectorAll('form')).find((f) =>
-    f.textContent?.includes('Experimental compiler location'),
+    f.textContent?.includes('ESP32 compiler location'),
   )!;
 }
 function button(text: string) {
@@ -71,7 +71,7 @@ it('shows unavailable browser and saves the separate server setting only', async
   const select = form.querySelector('select')!;
   expect(select.value).toBe('server');
   expect(select.querySelector('option[value="browser"]')?.disabled).toBe(true);
-  expect(form.textContent).toContain('Browser ESP32 compilation is not available');
+  expect(form.textContent).toContain('ESP32 GitHub Actions is not configured');
   await act(async () => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
@@ -116,7 +116,7 @@ it('never enables browser when this build lacks the browser compiler, even if st
   const select = card().querySelector('select')!;
   expect(select.value).toBe('browser');
   expect(select.querySelector('option[value="browser"]')?.disabled).toBe(true);
-  expect(card().textContent).toContain('stored browser setting is not supported');
+  expect(card().textContent).toContain('GitHub Actions is selected but not configured');
   expect(button('Save compiler setting').disabled).toBe(true);
   await act(async () => {
     card().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -163,7 +163,7 @@ it('enables browser and saves it only when this build provides the browser compi
   await render();
   const select = card().querySelector('select')!;
   expect(select.querySelector<HTMLOptionElement>('option[value="browser"]')?.disabled).toBe(false);
-  expect(card().textContent).toContain('Browser ESP32 compilation is available in this build');
+  expect(card().textContent).toContain('ESP32 GitHub Actions is configured');
   await act(async () => {
     select.value = 'browser';
     select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -171,4 +171,12 @@ it('enables browser and saves it only when this build provides the browser compi
   await click(button('Save compiler setting'));
   expect(mocks.put).toHaveBeenCalledWith('browser');
   expect(card().querySelector('select')?.value).toBe('browser');
+});
+
+
+it('reports Raspberry Pi Actions configuration without enabling the ESP32 runner', async () => {
+  mocks.get.mockResolvedValue({ ...server, raspberry_pi_actions_configured: true });
+  await render();
+  expect(card().textContent).toContain('Raspberry Pi uses its own GitHub Actions workflow');
+  expect(card().querySelector<HTMLOptionElement>('option[value="browser"]')?.disabled).toBe(true);
 });

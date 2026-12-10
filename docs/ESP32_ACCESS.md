@@ -37,12 +37,12 @@ payment and audit records if such an operation was used before upgrading.
 
 ## Browser and running jobs
 
-The browser compiler bundle is unavailable and the capability is reported as
-such: once downloaded, its tools cannot be revoked. This cannot invalidate
-copies already downloaded or signed URLs issued previously. A persisted browser
-setting falls back to the server in this release and can be saved as server.
-The separately authorized GitHub Actions backend remains available when
-configured.
+The downloadable browser compiler bundle remains unavailable: once downloaded,
+its tools cannot be revoked. This cannot invalidate copies already downloaded or
+signed URLs issued previously. The admin **GitHub Actions** option uses the
+separately authorized private builder when configured. For compatibility it is
+stored as `browser`; it never enables bundle downloads. Configuration failures
+are explicit rather than silently falling back to the local compiler.
 
 Queued jobs check the account and entitlement again before dispatch. ESP32 job
 status and artifacts require the submitting account and fresh authorization on

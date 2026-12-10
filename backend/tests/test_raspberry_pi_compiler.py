@@ -343,3 +343,23 @@ def test_run_created_in_the_same_second_as_the_dispatch_is_accepted() -> None:
         Client(), "job-id", since=1765354468.9,
     ))
     assert found is not None and found["id"] == 99
+
+
+@pytest.mark.parametrize("kind,fqbn,language,files", [
+    ("raspberry-pi-5", "raspberry-pi:linux:raspberry-pi-5", "python", [{"name": "main.py", "content": "print(1)"}]),
+    ("raspberry-pi-pico", "rp2040:rp2040:rpipico", "arduino", [{"name": "main.ino", "content": "void setup(){}"}]),
+])
+def test_pi_compile_backend_still_uses_its_own_workflow(monkeypatch, kind, fqbn, language, files):
+    from app.api.routes import compile as routes
+
+    remote = AsyncMock(return_value={"success": True, "stdout": "built", "stderr": ""})
+    monkeypatch.setattr(routes.raspberry_pi_compiler, "compile", remote)
+    location = AsyncMock(return_value="browser")
+    monkeypatch.setattr(routes.compiler_settings, "esp32_compile_location", location)
+    request = CompileRequest(files=files, board_fqbn=fqbn, board_kind=kind, language=language)
+    routed = asyncio.run(routes._apply_admin_compiler_location(request))
+    assert routed.compile_backend == "server"  # normal editor request; Pi dispatch happens inside it
+    result = asyncio.run(routes._run_compile(routed, files, scope=(None, None)))
+    assert result.success
+    location.assert_not_awaited()
+    assert remote.await_args.args[:4] == (files, fqbn, kind, language)

@@ -277,9 +277,8 @@ function CompilerSettingsCard() {
     };
   }, [loadAttempt]);
 
-  // Browser is selectable only when this build ships the browser compiler
-  // (the backend's build capability). Server is always selectable.
-  const browserSelectable = settings?.browser_available === true;
+  // The API keeps the legacy browser field for the hosted Actions runner.
+  const actionsSelectable = settings?.browser_available === true;
 
   const saveLocation = async (value: CompilerLocation) => {
     setSaving(true);
@@ -298,20 +297,28 @@ function CompilerSettingsCard() {
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!settings || saving || loading) return;
-    if (selection === 'server' || (selection === 'browser' && browserSelectable)) {
+    if (selection === 'server' || (selection === 'browser' && actionsSelectable)) {
       void saveLocation(selection);
     }
   };
 
   return (
     <form className="admin-card" onSubmit={save}>
-      <h2>Experimental compiler location</h2>
+      <h2>ESP32 compiler location</h2>
       <p className="admin-muted">
         Independent of PowerX task execution. Server is the default and keeps the server toolchain.{' '}
-        {browserSelectable
-          ? 'Browser ESP32 compilation is available in this build.'
-          : 'Browser ESP32 compilation is not available in this build.'}
+        {actionsSelectable
+          ? 'ESP32 GitHub Actions is configured. Builds run on GitHub, not inside the browser.'
+          : 'ESP32 GitHub Actions is not configured for this deployment.'}
       </p>
+      {settings?.raspberry_pi_actions_configured !== undefined && (
+        <p className="admin-muted">
+          Raspberry Pi uses its own GitHub Actions workflow, independent of this setting.{' '}
+          {settings.raspberry_pi_actions_configured
+            ? 'Builder settings are present; a successful build is not verified here.'
+            : 'The builder is not configured for this deployment.'}
+        </p>
+      )}
       {error && (
         <div className="admin-notice admin-notice--error" role="alert">
           {error}
@@ -321,10 +328,10 @@ function CompilerSettingsCard() {
         <p className="admin-muted">Loading compiler settings…</p>
       ) : settings ? (
         <>
-          {settings.compiler_location === 'browser' && !browserSelectable && (
+          {settings.compiler_location === 'browser' && !actionsSelectable && (
             <p className="admin-notice admin-notice--error" role="alert">
-              The stored browser setting is not supported in this build. Select Server and save to
-              restore the server setting.
+              GitHub Actions is selected but not configured. Configure the private builder, or select
+              Server and save to use the local toolchain.
             </p>
           )}
           <label className="admin-field">
@@ -335,15 +342,15 @@ function CompilerSettingsCard() {
               onChange={(e) => setSelection(e.target.value as CompilerLocation)}
             >
               <option value="server">Server</option>
-              <option value="browser" disabled={!browserSelectable}>
-                {browserSelectable ? 'Browser' : 'Browser (not available)'}
+              <option value="browser" disabled={!actionsSelectable}>
+                {actionsSelectable ? 'GitHub Actions' : 'GitHub Actions (not configured)'}
               </option>
             </select>
           </label>
           <button
             type="submit"
             className="admin-btn admin-btn--primary"
-            disabled={saving || (selection === 'browser' && !browserSelectable)}
+            disabled={saving || (selection === 'browser' && !actionsSelectable)}
           >
             {saving ? 'Saving…' : 'Save compiler setting'}
           </button>

@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
+
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator, model_validator
@@ -1038,7 +1040,7 @@ async def _apply_admin_compiler_location(request: CompileRequest) -> CompileRequ
     """
     if (
         request.compile_backend == "server"
-        and request.board_fqbn.lower().startswith("esp32:")
+        and _is_esp32_fqbn(request.board_fqbn)
     ):
         location = await compiler_settings.esp32_compile_location()
         if location == "browser":
@@ -1593,6 +1595,12 @@ async def compile_for_user(
     if refusal is not None:
         return refusal
 
+    if request.compile_backend == "github_actions":
+        if not _is_esp32_fqbn(request.board_fqbn):
+            raise HTTPException(422, "GitHub Actions mode only supports ESP32 boards.")
+        if not github_actions_compile.enabled():
+            raise HTTPException(503, "GitHub Actions ESP32 compilation is not configured on this server.")
+
     priority, _tier, cpu_nice = await _resolve_queue_priority(user_id, http_request)
     lane = build_queue.lane_for(_is_heavy_compile(request.board_fqbn))
 
@@ -1614,6 +1622,14 @@ async def compile_for_user(
             refusal = await _esp32_compile_refusal(request, user_id)
             if refusal is not None:
                 return refusal
+            if request.compile_backend == "github_actions":
+                payload = request.model_dump(mode="json")
+                payload["files"] = files
+                try:
+                    result = await github_actions_compile.compile(payload, uuid.uuid4().hex)
+                except (github_actions_compile.GitHubActionsCompileError, httpx.HTTPError) as exc:
+                    return CompileResponse(success=False, stdout="", stderr="", error=str(exc))
+                return CompileResponse(**result)
             scope_retry_allowed.set(sync_retry)
             return await _run_compile(
                 request, files, requester_id=user_id, cpu_nice=cpu_nice,
@@ -1803,7 +1819,7 @@ async def compile_start(
     _purge_expired_jobs()
 
     if request.compile_backend == "github_actions":
-        if not request.board_fqbn.lower().startswith("esp32:"):
+        if not _is_esp32_fqbn(request.board_fqbn):
             return JSONResponse(
                 status_code=422,
                 content={"detail": "GitHub Actions mode only supports ESP32 boards."},
