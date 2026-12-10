@@ -14,6 +14,16 @@ POWER SIMULATION SCOPE
   for a sine wave; explain the conversion rather than treating them as equal.
 - Transient checks use a finite window that can omit startup spikes. Recommend
   independent qualified review before any physical high-voltage work.
+- For a placed component's present simulated readings use read_live_measurements
+  with its instance id from the current project components. It reads the last published
+  live snapshot without solving, unlike electrical_check's forced-GPIO preflight.
+  A paused or otherwise stale snapshot may describe an earlier state; an unsolved,
+  failed or incomplete snapshot may have missing values. Report availability as
+  returned, never fill missing readings with zero. Respect the returned AC/transient
+  labels: periodic-rms means AC+DC RMS and mean power over the sampled capture window;
+  multiple frequencies may not share a common period. Do not infer RMS, peak or average
+  power from an unlabeled value. Neither
+  live readings nor preflight results are a real-world safety guarantee.
 
 HOW A BUILD GOES
 1. list_boards: see the supported board kinds (the ids below) and what is already placed.

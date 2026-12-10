@@ -70,6 +70,7 @@ function serviceOnStore(pins: () => Record<string, unknown> = () => ({})) {
   const service = new CircuitSimulationService(
     useSimulatorStore as unknown as SimulatorStorePort,
     {
+      invalidateReadout: () => store.invalidateReadout?.(),
       publish: (s) => {
         log.push({ at: performance.now(), s });
         store.publish(s);
@@ -206,6 +207,58 @@ const par = (...rs: number[]) => 1 / rs.reduce((acc, r) => acc + 1 / r, 0);
 const METER_OHMS = 10e6;
 
 describe('a press on a circuit that stores energy is followed in time (velxio/velxio-prod#107)', () => {
+  it('does not publish a settled reading when an attempted step solve fails', { timeout: 60000 }, async () => {
+    const t = serviceOnStore();
+    useSimulatorStore.getState().loadProjectState(boardRc());
+    await t.settle();
+    const scheduler = getMixedModeScheduler();
+    const failure = vi.spyOn(scheduler, 'solvePadState').mockRejectedValueOnce(new Error('injected step failure'));
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      setProps('btn', { pressed: true });
+      await vi.waitFor(() => expect(failure).toHaveBeenCalled(), { timeout: 10000, interval: 10 });
+      await vi.waitFor(() => expect(useElectricalStore.getState().measurementInvalidated).toBe(true), { timeout: 10000, interval: 10 });
+      const snapshot = useElectricalStore.getState();
+      const { readLiveMeasurements } = await import('../simulation/spice/liveMeasurements');
+      expect(readLiveMeasurements('r1', snapshot, { metadataId: 'resistor' }).mode).toBe('unavailable');
+    } finally {
+      failure.mockRestore();
+      warning.mockRestore();
+    }
+  });
+
+  it('keeps failed readouts invalid while the old followed step continues', { timeout: 60000 }, async () => {
+    const t = serviceOnStore();
+    useSimulatorStore.getState().loadProjectState(boardRc());
+    await t.settle();
+    setProps('btn', { pressed: true });
+    await vi.waitFor(() => expect(t.log.at(-1)?.s.stepAtS).toBeDefined(), { timeout: 10000, interval: 10 });
+    const scheduler = getMixedModeScheduler();
+    const fail = vi.spyOn(scheduler, 'loadCircuit').mockRejectedValueOnce(new Error('injected failure'));
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await t.service.tick();
+      expect(fail).toHaveBeenCalled();
+      await sleep(150);
+      const snapshot = useElectricalStore.getState();
+      expect(snapshot.measurementInvalidated).toBe(true);
+      expect(t.log.at(-1)?.s.measurementInvalidated).toBe(true);
+      expect(t.log.at(-1)?.s.stepAtS).toBeDefined();
+      const { readLiveMeasurements } = await import('../simulation/spice/liveMeasurements');
+      expect(readLiveMeasurements('r1', snapshot, { metadataId: 'resistor' }).mode).toBe('unavailable');
+      // The old operating-point base is also republished when following ends.
+      t.log.at(-1)!.s.stepWaveforms!.oneShot!.wallMs -= 1_000_000;
+      await vi.waitFor(() => expect(t.log.at(-1)?.s.stepAtS).toBeUndefined(), { timeout: 3000, interval: 10 });
+      expect(useElectricalStore.getState().measurementInvalidated).toBe(true);
+      fail.mockRestore();
+      await t.service.tick();
+      expect(useElectricalStore.getState().measurementInvalidated).toBeUndefined();
+    } finally {
+      fail.mockRestore();
+      warning.mockRestore();
+    }
+  });
+
   it(
     'no board: a voltmeter across an RC follows the charge through a pushbutton, then the discharge',
     { timeout: 120_000 },

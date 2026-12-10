@@ -187,6 +187,21 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         ["wire_id"],
     ),
     _fn(
+        "read_live_measurements",
+        "Read available simulated voltage, current and power for one placed component from the "
+        "last published live electrical snapshot, without running another solve or changing the "
+        "circuit. Use an actual component instance id from the current project context (not a "
+        "catalogue type id). The snapshot may be unsolved, incomplete, failed, paused or stale; "
+        "report unavailable values as unavailable, never as zero. Interpret AC/transient values "
+        "only according to the returned measurement's labels and availability; do not assume an "
+        "instantaneous value is RMS, peak, or average power. The periodic-rms mode means AC+DC "
+        "RMS and mean power over the sampled capture window, not necessarily a common period "
+        "for multiple frequencies. This is not electrical_check's "
+        "preflight scenario and does not establish real-world electrical safety.",
+        {"component_id": {"type": "string", "minLength": 1}},
+        ["component_id"],
+    ),
+    _fn(
         "electrical_check",
         "Check a preflight snapshot of the live circuit and report available errors, warnings, "
         "wired pin voltages, resistor current/power, and spec misses. The snapshot forces some "

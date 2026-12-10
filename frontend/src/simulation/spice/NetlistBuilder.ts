@@ -115,6 +115,8 @@ export function sanitizeSpiceId(id: string): string {
 
 export interface BuildNetlistResult {
   netlist: string;
+  /** Nets with only a synthetic DC reference to ground. */
+  floatingNets: Set<string>;
   /** "boardId:pinName" → SPICE net name, from the same UF used to build the netlist. */
   pinNetMap: Map<string, string>;
   /**
@@ -787,6 +789,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
 
   return {
     netlist: lines.join('\n'),
+    floatingNets: floating,
     pinNetMap,
     nets,
     voltageSources,

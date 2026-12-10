@@ -27,6 +27,7 @@
  *     — those bindings live in the wiring file (start.ts).
  *   - No SPICE-engine knowledge — that's in the adapters.
  */
+import { circuitReadoutSignature } from './circuitReadoutSignature';
 import { buildInputFromStore } from './storeAdapter';
 import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
@@ -61,6 +62,8 @@ export interface SimulatorStorePort {
 export interface ElectricalStorePort {
   /** Atomically write a complete solve snapshot. */
   publish(snapshot: ElectricalSnapshot): void;
+  /** Hide the readout after an exceptional solve failure, without disturbing meters. */
+  invalidateReadout?(): void;
 }
 
 /** One pad state of a publish window with its solve and its share of the
@@ -85,6 +88,15 @@ export interface SolveWindow {
 
 /** Domain-level solve result, decoupled from SolverPort details. */
 export interface ElectricalSnapshot {
+  /** Deck and canvas identity captured before this solve. */
+  circuitReadoutSignature?: string;
+  measurementNetlist?: string;
+  measurementTopology?: string;
+  floatingNets?: Set<string>;
+  /** The snapshot includes an unsplit PWM approximation or a weighted PWM mixture. */
+  measurementSynthetic?: boolean;
+  /** Solver work failed after this followed capture was made. */
+  measurementInvalidated?: boolean;
   /** SPICE net name → scalar voltage (V).  For .tran: last sample. */
   nodeVoltages: Record<string, number>;
   /** V-source name (without leading V) → scalar branch current (A). */
@@ -637,6 +649,9 @@ export class CircuitSimulationService {
    * Last loaded circuit context — what a solve's vectors are read with.
    */
   private loadedContext: {
+    circuitReadoutSignature: string;
+    measurementNetlist: string;
+    floatingNets: Set<string>;
     pinNetMap: Map<string, string>;
     nets: string[];
     voltageSources: string[];
@@ -813,6 +828,8 @@ export class CircuitSimulationService {
    * at the mean voltage its current collapses (velxio/velxio-prod#152).
    */
   private pwmPads: Array<{ index: number; duty: number; high: number }> = [];
+  /** Emitted reactive PWM pads held at their approximate mean. */
+  private unsplitPwmPads: Array<{ index: number; duty: number; high: number }> = [];
   /** The loaded deck with its pad levels blanked (deckShapeOf): a rebuild
    *  of the same shape keeps the state cache (see loadPads). */
   private deckShape: string | null = null;
@@ -986,6 +1003,7 @@ export class CircuitSimulationService {
     this.mixMemo = null;
     this.deckShape = null;
     this.pwmPads = [];
+    this.unsplitPwmPads = [];
     this.healRequests.clear();
     this.recentLevels.clear();
     if (this.memoryRebuildTimer !== null) {
@@ -1056,12 +1074,22 @@ export class CircuitSimulationService {
    *  (another press, a pad edge), and until it publishes, the curve it is
    *  leaving is not the circuit's. Pins it held and did not publish to go
    *  as they were (holdPins). */
+  private invalidateReadout(): void {
+    // A previously followed curve may continue for simulation consumers, but
+    // must not restore the old readout after a solver failure.
+    if (this.following) this.following.base = { ...this.following.base, measurementInvalidated: true };
+    this.electricalStore.invalidateReadout?.();
+  }
+
   private run(fn: () => Promise<void>): Promise<void> {
     const next = this.chain.then(async () => {
       this.busy = true;
       this.pauseFollowing();
       try {
         await fn();
+      } catch (err) {
+        this.invalidateReadout();
+        throw err;
       } finally {
         this.busy = false;
         this.releasePins();
@@ -1093,6 +1121,7 @@ export class CircuitSimulationService {
       try {
         await this.runSolve();
       } catch (err) {
+        this.invalidateReadout();
         // eslint-disable-next-line no-console
         console.warn('[circuit-sim] solve failed:', err);
       }
@@ -1193,7 +1222,7 @@ export class CircuitSimulationService {
       if (step) this.step = step;
     }
     if (follow) this.adopt(vec, !(this.step?.key === key && this.step.follow));
-    this.publish(vec, undefined, false, undefined, key);
+    this.publish(vec, undefined, false, undefined, key, undefined, this.hasUnsplitPwm(levels));
   }
 
   /**
@@ -1335,27 +1364,27 @@ export class CircuitSimulationService {
         this.solverLevels = levels.slice();
         await this.scheduler.solvePadState(changes, analysis);
         result = this.scheduler.getLastResult();
-        if (!result || result.timeAxis.length < 2) return null;
+        if (!result || result.timeAxis.length < 2) throw new Error('Step solver returned no usable transient');
+        const shortfall = transientShortfall(analysis, result.timeAxis);
+        if (shortfall) throw new Error(shortfall);
         if (run >= CircuitSimulationService.STEP_RUNS || stop >= CircuitSimulationService.STEP_MAX_S) break;
-        // A run the solver gave up on part-way gets no longer one.
-        if (transientShortfall(analysis, result.timeAxis)) break;
         const need = stepNeedsS(result, ctx.reactive, goal, stop);
         if (!(need > stop)) break;
         stop = Math.min(CircuitSimulationService.STEP_MAX_S, Math.max(1.5 * stop, 1.25 * need));
       }
     } catch (err) {
       this.solverLevels = null;
-      // eslint-disable-next-line no-console
-      console.warn('[circuit-sim] step solve failed:', err);
-      return null;
+      // Propagate the failure so callers invalidate live readouts instead of
+      // publishing a settled operating point as if the step had completed.
+      throw err;
     } finally {
       // The pin voltages follow what is published: the operating point.
       if (this.scheduler.getLastResult() !== op.result) this.scheduler.adoptResult?.(op.result);
     }
-    if (!result) return null;
+    if (!result) throw new Error('Step solver returned no result');
     // An operating-point deck's step is a capture all the same.
     const capture = this.extract(result, ctx, true).timeWaveforms;
-    if (!capture) return null;
+    if (!capture) throw new Error('Step solver returned no usable waveform');
     capture.oneShot = {
       wallMs: onset.wallMs,
       ...(onset.board !== undefined && onset.guestMs !== null && onset.guestMs !== undefined
@@ -1488,7 +1517,7 @@ export class CircuitSimulationService {
     // from the capture. Publishing none left them the last sample of the
     // wave, a DC level (velxio/velxio-prod#232).
     const capture = split ? this.splitCapture(split, solved) : undefined;
-    this.publish(latest.vec, window, latestSplit, capture, latestState.key, split ? splitMix(split, solved) : undefined);
+    this.publish(latest.vec, window, latestSplit, capture, latestState.key, split ? splitMix(split, solved) : undefined, this.hasUnsplitPwm(latestState.levels));
     return true;
   }
 
@@ -1524,6 +1553,13 @@ export class CircuitSimulationService {
     const mixed = mixCaptures(parts);
     this.mixMemo = mixed ? { parts, mixed } : null;
     return mixed;
+  }
+
+  /** Does this actual pad state still hold a reactive PWM's mean? */
+  private hasUnsplitPwm(levels: readonly number[]): boolean {
+    return this.unsplitPwmPads.some(
+      (p) => p.duty > 0 && p.duty < 1 && levels[p.index] === p.duty * p.high,
+    );
   }
 
   /**
@@ -1603,6 +1639,7 @@ export class CircuitSimulationService {
       if (this.lastStateSolveMs > this.maxStateSolveMs) this.maxStateSolveMs = this.lastStateSolveMs;
     } catch (err) {
       this.solverLevels = null;
+      this.invalidateReadout();
       // eslint-disable-next-line no-console
       console.warn('[circuit-sim] pad-state solve failed:', err);
       return null;
@@ -1736,13 +1773,14 @@ export class CircuitSimulationService {
     const index = new Map<string, number>();
     const levels: number[] = [];
     const pwm: Array<{ index: number; duty: number; high: number }> = [];
+    const unsplit: Array<{ index: number; duty: number; high: number }> = [];
     for (const board of boards) {
       for (const [pinName, state] of Object.entries(board.pins)) {
         const lower = `v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase();
         const name = emitted.get(lower);
         if (!name) continue;
-        if (state.type === 'pwm' && staticPads.has(lower)) {
-          pwm.push({ index: sources.length, duty: state.duty ?? 0, high: board.vcc });
+        if (state.type === 'pwm') {
+          (staticPads.has(lower) ? pwm : unsplit).push({ index: sources.length, duty: state.duty ?? 0, high: board.vcc });
         }
         index.set(`${board.id}|${pinName}`, sources.length);
         sources.push(name);
@@ -1753,6 +1791,7 @@ export class CircuitSimulationService {
     this.padSources = sources;
     this.padIndex = index;
     this.pwmPads = pwm;
+    this.unsplitPwmPads = unsplit;
     this.solverLevels = levels.slice();
     if (!samePads) {
       this.cache.clear();
@@ -1790,6 +1829,7 @@ export class CircuitSimulationService {
     const previousRebuildAt = this.rebuildStartedAt;
     this.rebuildStartedAt = nowMs();
     const state = this.simStore.getState();
+    const readoutSignature = circuitReadoutSignature(state);
     // Another circuit was loaded: it powers up anew, and no step of the one
     // before carries on into it.
     const rehydrated = state.hydrationSeq !== this.memoryHydrationSeq;
@@ -1827,7 +1867,7 @@ export class CircuitSimulationService {
       handoff: (key) => gateOutputLevel(seq ?? -1, key),
     };
     const built = buildNetlist(input);
-    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, staticPads, memoryCells, nodeMemoryCells } = built;
+    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, floatingNets, staticPads, memoryCells, nodeMemoryCells } = built;
     let analysis = built.analysis;
     const padNames = new Set<string>();
     for (const b of input.boards) {
@@ -1929,6 +1969,9 @@ export class CircuitSimulationService {
     if (sourcesChanged) this.healRequests.clear();
 
     this.loadedContext = {
+      circuitReadoutSignature: readoutSignature,
+      measurementNetlist: netlist,
+      floatingNets,
       pinNetMap,
       nets,
       voltageSources,
@@ -2007,7 +2050,7 @@ export class CircuitSimulationService {
       await this.publishStates([{ key, levels, ms }], { key, levels, ms: 0 }, ms);
       return;
     }
-    this.publish(vec, undefined, false, undefined, key);
+    this.publish(vec, undefined, false, undefined, key, undefined, this.hasUnsplitPwm(levels));
   }
 
   /** Every net voltage and V-source branch current of a result, and its
@@ -2066,6 +2109,7 @@ export class CircuitSimulationService {
     splitCapture?: TimeWaveforms,
     key?: string,
     mix?: ReadonlyArray<{ result: SolveResult; weight: number }>,
+    measurementApprox = false,
   ): void {
     const ctx = this.loadedContext;
     if (!ctx) return;
@@ -2086,6 +2130,11 @@ export class CircuitSimulationService {
     else if (own) this.lastTimeWaveforms = own;
     else if (vec.timeWaveforms) this.lastTimeWaveforms = vec.timeWaveforms;
     const snapshot: ElectricalSnapshot = {
+      circuitReadoutSignature: ctx.circuitReadoutSignature,
+      measurementNetlist: ctx.measurementNetlist,
+      measurementTopology: ctx.circuitReadoutSignature,
+      floatingNets: ctx.floatingNets,
+      measurementSynthetic: synthetic || measurementApprox,
       nodeVoltages: vec.nodeVoltages,
       branchCurrents: vec.branchCurrents,
       window,

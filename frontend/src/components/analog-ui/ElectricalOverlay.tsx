@@ -1,24 +1,4 @@
-/**
- * Floating SVG overlay that renders voltage labels at wire midpoints.
- * SPICE is always active; this overlay is visible whenever a solve has
- * landed. Reads voltages from `useElectricalStore.nodeVoltages` (updated
- * by the scheduler) and maps each wire to its net via the `pinNetMap` the
- * solver publishes alongside them.
- *
- * For nets with AC content (detected via `.tran` `timeWaveforms`) labels
- * show `~<RMS>` prefixed with a tilde to mark them as time-varying. A
- * summary pill in the top-left advertises DC vs AC analysis mode.
- *
- * This is a read-only, zero-interactivity layer — it sits ABOVE the wire
- * layer but below the component layer so labels remain legible without
- * blocking clicks.
- *
- * Labels are HOVER-GATED. Showing every net at once buried dense boards
- * (a 4-digit 7-segment clock draws ~40 wires, so ~40 `0uV` pills covered
- * the breadboard). A label is drawn only when the user hovers its wire,
- * or hovers a component/board that wire lands on — so pointing at a part
- * reveals every voltage around it at once. The summary pill always shows.
- */
+/** Read-only voltage labels for hovered or explicitly selected wires. */
 import { useMemo } from 'react';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
@@ -26,8 +6,11 @@ import { readSpan, spanStats } from '../../simulation/spice/waveformStats';
 import { cssVar } from '../../lib/theme';
 import { useResolvedTheme } from '../../hooks/useTheme';
 import { isSeatWire } from '../../utils/breadboardNets';
+import { getRenderedPoints } from '../../utils/wireHitDetection';
+import { circuitReadoutSignature } from '../../simulation/spice/circuitReadoutSignature';
 
 function formatV(v: number): string {
+  if (v === 0) return '0.00V';
   const abs = Math.abs(v);
   if (abs < 1e-3) return `${(v * 1e6).toFixed(0)}uV`;
   if (abs < 1) return `${(v * 1e3).toFixed(1)}mV`;
@@ -38,6 +21,8 @@ function formatV(v: number): string {
 interface ElectricalOverlayProps {
   /** Wire currently under the cursor (canvas-level hit test). */
   hoveredWireId?: string | null;
+  /** A tap/click selection also reveals this wire, including ground. */
+  selectedWireId?: string | null;
   /** Component under the cursor — reveals every wire touching it. */
   hoveredComponentId?: string | null;
   /** Board under the cursor — same, for wires landing on board pins. */
@@ -46,6 +31,7 @@ interface ElectricalOverlayProps {
 
 export function ElectricalOverlay({
   hoveredWireId = null,
+  selectedWireId = null,
   hoveredComponentId = null,
   hoveredBoardId = null,
 }: ElectricalOverlayProps = {}) {
@@ -56,8 +42,35 @@ export function ElectricalOverlay({
   const analysisMode = useElectricalStore((s) => s.analysisMode);
   const timeWaveforms = useElectricalStore((s) => s.timeWaveforms);
   const pinNetMap = useElectricalStore((s) => s.pinNetMap);
+  const measurementSynthetic = useElectricalStore((s) => s.measurementSynthetic);
+  const measurementInvalidated = useElectricalStore((s) => s.measurementInvalidated);
+  const floatingNets = useElectricalStore((s) => s.floatingNets);
+  const stepAtS = useElectricalStore((s) => s.stepAtS);
+  const solvedSignature = useElectricalStore((s) => s.circuitReadoutSignature);
 
   const wires = useSimulatorStore((s) => s.wires);
+  const components = useSimulatorStore((s) => s.components);
+  // Serial updates replace boards frequently but do not affect the netlist.
+  const boardsKey = useSimulatorStore((s) =>
+    JSON.stringify(
+      s.boards.map(({ id, boardKind, running }) => ({ id, boardKind, running: !!running })),
+    ),
+  );
+  const burntComponents = useSimulatorStore((s) => s.burntComponents);
+  const hydrationSeq = useSimulatorStore((s) => s.hydrationSeq);
+  const currentSignature = useMemo(
+    () =>
+      circuitReadoutSignature({
+        components,
+        wires,
+        boards: JSON.parse(boardsKey),
+        burntComponents,
+        hydrationSeq,
+      }),
+    [components, wires, boardsKey, burntComponents, hydrationSeq],
+  );
+  const valid = converged && !error && !measurementSynthetic && !measurementInvalidated && stepAtS === undefined && !!solvedSignature && solvedSignature === currentSignature;
+
   // The SEATED boards' ids only, as one string: the boards array itself is
   // replaced on every serial flush, and the label memo must not rebuild at
   // that rate. (An unseated board's bb wires, a Wokwi import's, keep labels.)
@@ -69,10 +82,14 @@ export function ElectricalOverlay({
   );
 
   const labels = useMemo(() => {
-    if (Object.keys(nodeVoltages).length === 0) return [];
     // The stretch the meters read (whole periods, after settling), so a wire
     // label and a voltmeter on the same net agree (velxio/velxio-prod#100).
     const span = timeWaveforms ? readSpan(timeWaveforms.time, timeWaveforms.period) : null;
+    const followingStep = stepAtS !== undefined;
+    const period = timeWaveforms?.period;
+    const periodicComplete = period !== undefined && Number.isFinite(period) && period > 0 &&
+      !!timeWaveforms && timeWaveforms.time.length >= 2 &&
+      timeWaveforms.time[timeWaveforms.time.length - 1]! - timeWaveforms.time[0]! >= period * (1 - 1e-6);
 
     // A board plugged into a breadboard owns one zero-length seat wire per
     // pin: labelling them would sprout a label on every pin of the board.
@@ -83,11 +100,30 @@ export function ElectricalOverlay({
     return wires
       .filter(
         (w) =>
-          !(isSeatWire(w) && (boardIds.has(w.start.componentId) || boardIds.has(w.end.componentId))),
+          !(
+            isSeatWire(w) &&
+            (boardIds.has(w.start.componentId) || boardIds.has(w.end.componentId))
+          ) || w.id === selectedWireId,
       )
       .map((w) => {
-        const mx = (w.start.x + w.end.x) / 2;
-        const my = (w.start.y + w.end.y) / 2;
+        // Anchor on the longest rendered segment, not the midpoint of the
+        // endpoints (which may lie far away from a routed wire).
+        const points = getRenderedPoints(w);
+        let a = points[0]!;
+        let b = points[1] ?? a;
+        let longest = -1;
+        for (let i = 1; i < points.length; i++) {
+          const p = points[i - 1]!;
+          const q = points[i]!;
+          const length = Math.abs(q.x - p.x) + Math.abs(q.y - p.y);
+          if (length > longest) {
+            a = p;
+            b = q;
+            longest = length;
+          }
+        }
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
         // Ask the solver which net this wire sits on. Re-deriving it here
         // from wires + boards looked equivalent and was not: any disagreement
         // with the netlist (an unlisted board GND pin, a wire with a length)
@@ -98,37 +134,64 @@ export function ElectricalOverlay({
           pinNetMap.get(`${w.start.componentId}:${w.start.pinName}`) ??
           pinNetMap.get(`${w.end.componentId}:${w.end.pinName}`);
         const samples = netName ? timeWaveforms?.nodes.get(netName) : undefined;
-        const stats = samples && span && timeWaveforms ? spanStats(timeWaveforms.time, samples, span) : null;
-        const ac = stats !== null && stats.max - stats.min > 1e-4;
-        const displayV = ac ? stats!.rms : netName ? nodeVoltages[netName] : undefined;
+        const stats =
+          samples && span && timeWaveforms ? spanStats(timeWaveforms.time, samples, span) : null;
+        const ac = !followingStep && stats !== null && stats.max - stats.min > 1e-4;
+        // Ground has no ngspice vector. Only infer it when a successful solve
+        // actually placed the endpoint on net 0, never from a missing vector.
+        const displayV =
+          netName === '0' && Object.keys(nodeVoltages).length > 0
+            ? 0
+            : analysisMode === 'ac' || (analysisMode === 'tran' && !followingStep && (!periodicComplete || !samples || !stats))
+              ? undefined
+              : ac
+                ? stats!.rms
+                : netName
+                  ? nodeVoltages[netName]
+                  : undefined;
         return {
           id: w.id,
           x: mx,
           y: my,
-          v: displayV,
+          v: valid && Number.isFinite(displayV) ? displayV : undefined,
           netName,
           ac,
+          instantaneous: followingStep,
+          autoReference: !!netName && netName !== '0' && !!floatingNets?.has(netName),
           // Endpoint owners, so hovering a part can reveal its wires.
           a: w.start.componentId,
           b: w.end.componentId,
         };
-      })
-      .filter((l) => l.v !== undefined && l.netName !== '0');
-  }, [wires, boardIdsKey, pinNetMap, nodeVoltages, timeWaveforms]);
+      });
+  }, [
+    wires,
+    boardIdsKey,
+    pinNetMap,
+    nodeVoltages,
+    timeWaveforms,
+    analysisMode,
+    stepAtS,
+    floatingNets,
+    valid,
+    selectedWireId,
+  ]);
 
   // Hover gate kept in its own memo so the label list above does not rebuild
   // every time the cursor moves.
   const visibleLabels = useMemo(() => {
-    if (!hoveredWireId && !hoveredComponentId && !hoveredBoardId) return [];
+    if (!hoveredWireId && !selectedWireId && !hoveredComponentId && !hoveredBoardId) return [];
     return labels.filter(
       (l) =>
-        l.id === hoveredWireId ||
-        (hoveredComponentId !== null && (l.a === hoveredComponentId || l.b === hoveredComponentId)) ||
-        (hoveredBoardId !== null && (l.a === hoveredBoardId || l.b === hoveredBoardId)),
+        l.id === selectedWireId ||
+        (l.netName !== '0' &&
+          (l.id === hoveredWireId ||
+            (hoveredComponentId !== null &&
+              (l.a === hoveredComponentId || l.b === hoveredComponentId)) ||
+            (hoveredBoardId !== null && (l.a === hoveredBoardId || l.b === hoveredBoardId)))),
     );
-  }, [labels, hoveredWireId, hoveredComponentId, hoveredBoardId]);
+  }, [labels, hoveredWireId, selectedWireId, hoveredComponentId, hoveredBoardId]);
 
-  const modeBadge = analysisMode === 'tran' ? 'AC' : 'DC';
+  const modeBadge = analysisMode === 'op' ? 'DC' : 'AC';
   // SVG attributes cannot take a CSS custom property, so the overlay resolves
   // its tokens here. `theme` is read purely to re-resolve them when the user
   // switches appearance — cssVar caches per theme.
@@ -144,11 +207,14 @@ export function ElectricalOverlay({
     }),
     [theme],
   );
-  const badgeColor = analysisMode === 'tran' ? probe.ac : probe.dcDim;
+  const badgeColor = analysisMode === 'op' ? probe.dcDim : probe.ac;
 
   const summaryLines: string[] = [];
   if (error) summaryLines.push(`Warning: ${error}`);
   else if (!converged) summaryLines.push('Warning: did not converge');
+  else if (measurementSynthetic) summaryLines.push('PWM voltage unavailable');
+  else if (stepAtS !== undefined) summaryLines.push('Step voltage unavailable');
+  else if (!valid) summaryLines.push('Awaiting current solve');
   else {
     const n = Object.keys(nodeVoltages).length;
     summaryLines.push(`${n} nets | ${solveMs.toFixed(0)} ms`);
@@ -211,32 +277,39 @@ export function ElectricalOverlay({
         </text>
       </g>
 
-      {/* Per-wire voltage labels — only for what the cursor is on */}
-      {visibleLabels.map((l) => (
-        <g key={l.id} transform={`translate(${l.x}, ${l.y})`}>
-          <rect
-            x={-22}
-            y={-9}
-            rx={3}
-            ry={3}
-            width={44}
-            height={16}
-            fill={probe.labelBg}
-            stroke={l.ac ? probe.ac : 'none'}
-            strokeWidth={l.ac ? 0.5 : 0}
-          />
-          <text
-            x={0}
-            y={4}
-            textAnchor="middle"
-            fontSize={10}
-            fontFamily="monospace"
-            fill={l.ac ? probe.ac : probe.dc}
-          >
-            {l.ac ? `~${formatV(l.v!)}` : formatV(l.v!)}
-          </text>
-        </g>
-      ))}
+      {/* Offset above the wire, away from its selection/drag handles. */}
+      {visibleLabels.map((l) => {
+        const text =
+          l.v === undefined
+            ? 'Voltage unavailable'
+            : `${formatV(l.v)} ${l.ac ? 'AC+DC RMS (sampled window)' : l.instantaneous ? 'instant' : 'DC'}${l.autoReference ? ' · auto ref' : ''}`;
+        const width = text.length * 6.2 + 12;
+        return (
+          <g key={l.id} transform={`translate(${l.x}, ${l.y - 16})`}>
+            <rect
+              x={-width / 2}
+              y={-10}
+              rx={3}
+              ry={3}
+              width={width}
+              height={18}
+              fill={probe.labelBg}
+              stroke={l.ac ? probe.ac : probe.dcDim}
+              strokeWidth={0.5}
+            />
+            <text
+              x={0}
+              y={4}
+              textAnchor="middle"
+              fontSize={10}
+              fontFamily="monospace"
+              fill={l.ac ? probe.ac : probe.dc}
+            >
+              {text}
+            </text>
+          </g>
+        );
+      })}
     </svg>
   );
 }

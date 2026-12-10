@@ -65,12 +65,16 @@ import {
 import { showConfirmDialog } from '../../store/useMessageDialogStore';
 import { scalableSvgThumbnail } from '../../utils/svgThumbnail';
 import { elementValueOf, fieldIsRead, valueFieldOf, readoutOf } from '../../simulation/spice/valueFields';
+import { formatQuantity } from '../../simulation/spice/valueParser';
 // The keybind chips and the SD Card panel keep their existing class names and
 // styles — both live in ComponentPropertyDialog.css, imported here so the old
 // dialog file can eventually retire without orphaning them.
 import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
 import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
+import { useElectricalStore } from '../../store/useElectricalStore';
+import { readLiveMeasurements, type LiveMeasurementValue } from '../../simulation/spice/liveMeasurements';
+import { measurementTopology } from '../../simulation/spice/measurementTopology';
 
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
@@ -203,6 +207,27 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
   // ── Keyboard binding capture (unchanged from the old dialog) ─────────────
   const [capturingKey, setCapturingKey] = useState(false);
   const allComponents = useSimulatorStore((s) => s.components);
+  const wires = useSimulatorStore((s) => s.wires);
+  // Board serial output can change every frame without changing the circuit.
+  const boardsKey = useSimulatorStore((s) => JSON.stringify(
+    s.boards.map(({ id, boardKind, running }) => ({ id, boardKind, running: !!running })),
+  ));
+  const boards = React.useMemo(() => JSON.parse(boardsKey) as Array<{ id: string; boardKind: string; running: boolean }>, [boardsKey]);
+  const burntComponents = useSimulatorStore((s) => s.burntComponents);
+  const hydrationSeq = useSimulatorStore((s) => s.hydrationSeq);
+  const electrical = useElectricalStore();
+  const topology = React.useMemo(
+    () => measurementTopology({ components: allComponents, wires, boards, burntComponents, hydrationSeq }),
+    [allComponents, wires, boards, burntComponents, hydrationSeq],
+  );
+  const pinNamesKey = JSON.stringify(pinInfo.map((pin) => pin.name));
+  const measurements = React.useMemo(() => readLiveMeasurements(componentId, electrical, {
+    metadataId: componentMetadata.id,
+    pinNames: JSON.parse(pinNamesKey) as string[],
+    topology,
+  }), [componentId, electrical, componentMetadata.id, pinNamesKey, topology]);
+  const showMeasurement = (reading: LiveMeasurementValue, unit: string) =>
+    reading.available ? formatQuantity(reading.value, unit) : `Unavailable — ${reading.reason}`;
   const boundKey =
     typeof componentProperties.key === 'string' && componentProperties.key
       ? componentProperties.key
@@ -697,6 +722,25 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
 
           {tab === 'properties' ? (
             <div className="pid-tab-body">
+              <section className="pid-live" aria-labelledby="pid-live-title">
+                <h3 id="pid-live-title">Live measurements</h3>
+                <p>Latest captured solver values · {measurements.freshness === 'canvas-matched' ? 'canvas matched' : measurements.freshness === 'stale' ? 'canvas changed' : 'canvas match unknown'}{electrical.paused && boards.length === 0 ? ' · simulation paused' : ''}</p>
+                <p>{measurements.mode === 'periodic-rms' ? 'AC+DC RMS and mean V × I over the sampled capture window; multiple frequencies may not share a common period.' : measurements.mode === 'instantaneous' ? 'DC / instantaneous values.' : 'Readings unavailable.'} Pin voltages relative to {measurements.reference} (solver ground hints may apply).</p>
+                <p>Simulation estimates only; not proof of real-world electrical safety.</p>
+                {measurements.modelLimitation && <p>{measurements.modelLimitation}</p>}
+                {measurements.pins.length === 0 ? <p>No pins available.</p> : <dl>
+                  {measurements.pins.map((pin) => <div key={pin.pin}><dt>Pin {pin.pin}</dt><dd>{showMeasurement(pin.voltage, 'V')}</dd></div>)}
+                </dl>}
+                {measurements.terminals && <>
+                  <p>Voltage: {measurements.terminals.positive} minus {measurements.terminals.negative}; signed DC current is positive from {measurements.terminals.positive} to {measurements.terminals.negative}; RMS values are nonnegative. Power is positive when absorbed and negative when delivered.</p>
+                  <dl>
+                    <div><dt>Across part</dt><dd>{showMeasurement(measurements.voltage, 'V')}</dd></div>
+                    <div><dt>Current</dt><dd>{showMeasurement(measurements.current, 'A')}</dd></div>
+                    <div><dt>Real power</dt><dd>{showMeasurement(measurements.power, 'W')}</dd></div>
+                  </dl>
+                </>}
+                {!measurements.terminals && <p>Part voltage, current and power: unavailable for this component.</p>}
+              </section>
               {/* Current Arduino pin assignment (read-only) */}
               {componentProperties.pin !== undefined && (
                 <div className="pid-row">

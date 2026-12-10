@@ -48,8 +48,12 @@ import { collectPinStates } from './collectPinStates';
  */
 export function createElectricalStorePort(): ElectricalStorePort {
   return {
+    invalidateReadout(): void {
+      useElectricalStore.setState({ circuitReadoutSignature: undefined, measurementTopology: undefined, measurementInvalidated: true });
+    },
     publish(snapshot: ElectricalSnapshot): void {
       useElectricalStore.getState().setSolveResult({
+        circuitReadoutSignature: snapshot.circuitReadoutSignature,
         nodeVoltages: snapshot.nodeVoltages,
         branchCurrents: snapshot.branchCurrents,
         window: snapshot.window,
@@ -68,7 +72,14 @@ export function createElectricalStorePort(): ElectricalStorePort {
         // (velxio/velxio-prod#270). It is no reading yet, not a fault.
         error: snapshot.pinNetMap.size === 0 ? null : pickSolverError(snapshot.warnings),
         lastSolveMs: 0,
+        // Keep the existing boardless interaction flag unchanged; the
+        // measurement deck is a separate, read-only solver snapshot.
         submittedNetlist: '',
+        measurementNetlist: snapshot.measurementNetlist,
+        measurementTopology: snapshot.measurementTopology,
+        floatingNets: snapshot.floatingNets,
+        measurementSynthetic: snapshot.measurementSynthetic,
+        measurementInvalidated: snapshot.measurementInvalidated,
         sourcedNets: snapshot.sourcedNets,
       });
     },

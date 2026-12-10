@@ -48,6 +48,8 @@ export interface SolveWindow {
 }
 
 export interface ElectricalSnapshot {
+  /** The netlist inputs used for this result, for readout staleness checks. */
+  circuitReadoutSignature?: string;
   nodeVoltages: Record<string, number>;
   branchCurrents: Record<string, number>;
   window?: SolveWindow;
@@ -73,6 +75,14 @@ export interface ElectricalSnapshot {
   error: string | null;
   lastSolveMs: number;
   submittedNetlist: string;
+  /** The deck last loaded by SPICE, for read-only measurement mapping. */
+  measurementNetlist?: string;
+  /** Canvas inputs used to build this snapshot, if known. */
+  measurementTopology?: string;
+  /** Nets with only a synthetic DC reference to ground. */
+  floatingNets?: Set<string>;
+  measurementSynthetic?: boolean;
+  measurementInvalidated?: boolean;
   /** Nets backed by a real source/element (rail, GPIO V-source, pull, or any
    *  component card). connectDigitalInputsToMcu only drives MCU input pins
    *  whose net is here, so floating event-part pins aren't forced LOW. */
@@ -111,6 +121,11 @@ const EMPTY: ElectricalSnapshot = {
   error: null,
   lastSolveMs: 0,
   submittedNetlist: '',
+  measurementNetlist: undefined,
+  measurementTopology: undefined,
+  floatingNets: undefined,
+  measurementSynthetic: undefined,
+  measurementInvalidated: undefined,
   sourcedNets: new Set(),
   voltageSources: [],
 };

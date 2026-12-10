@@ -6,6 +6,9 @@
  */
 
 import { useEditorStore } from '../../store/useEditorStore';
+import { useElectricalStore } from '../../store/useElectricalStore';
+import { readLiveMeasurements } from '../../simulation/spice/liveMeasurements';
+import { measurementTopology } from '../../simulation/spice/measurementTopology';
 import { getBoardBridge, useSimulatorStore } from '../../store/useSimulatorStore';
 import { useCompileProgressStore } from '../../store/useCompileProgressStore';
 import { hasEditorCommand, runEditorCommand } from '../../lib/editorCommands';
@@ -638,6 +641,29 @@ function describePart(args: Record<string, unknown>): ToolOutcome {
   });
 }
 
+/** Read the last published electrical snapshot; never request another solve. */
+function liveMeasurements(args: Record<string, unknown>): ToolOutcome {
+  const id = args.component_id;
+  if (typeof id !== 'string' || !id.trim()) return fail('component_id is required.');
+  const sim = useSimulatorStore.getState();
+  const part = sim.components.find((component) => component.id === id);
+  if (!part) return fail(`No placed component with id "${id}". Use the current project components, not catalogue ids.`);
+  const snapshot = useElectricalStore.getState();
+  return ok({
+    component_id: id,
+    source: 'electrical store snapshot (latest published live simulation results, if any)',
+    analysis_mode: snapshot.analysisMode,
+    paused: snapshot.paused && sim.boards.length === 0,
+    units: { voltage: 'V', current: 'A', power: 'W' },
+    convention: 'DC current is positive from the first terminal to the second; power is positive when absorbed and negative when delivered. AC current is nonnegative RMS.',
+    note: 'A paused reading may be frozen. This is not a preflight check or a real-world safety guarantee.',
+    measurement: readLiveMeasurements(id, snapshot, {
+      metadataId: part.metadataId,
+      topology: measurementTopology(sim),
+    }),
+  });
+}
+
 async function electricalCheck(): Promise<ToolOutcome> {
   const report = await runElectricalCheck();
   return ok({ ...report });
@@ -918,6 +944,8 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return listBoards(args);
       case 'describe_part':
         return describePart(args);
+      case 'read_live_measurements':
+        return liveMeasurements(args);
       case 'electrical_check':
         return await electricalCheck();
       case 'set_spec':

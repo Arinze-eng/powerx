@@ -3824,9 +3824,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             </div>
 
             {/* Electrical simulation overlay (voltages / warnings).
-                Voltage pills are hover-gated — see ElectricalOverlay. */}
+                Voltage pills follow hover or wire selection — see ElectricalOverlay. */}
             <ElectricalOverlay
               hoveredWireId={hoveredWireId}
+              selectedWireId={selectedWireId}
               hoveredComponentId={hoveredComponentId}
               hoveredBoardId={hoveredBoardId}
             />

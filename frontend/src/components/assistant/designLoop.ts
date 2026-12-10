@@ -51,7 +51,7 @@ export interface PartReading {
   /** Resistors only: current through it and power in it, from the solve. */
   current_a?: number;
   power_w?: number;
-  /** Resistor readings over the steady periodic transient window, when present. */
+  /** Resistor AC+DC RMS and mean power over the sampled capture window, when present; sources may not share a common period. */
   current_rms_a?: number;
   power_mean_w?: number;
 }
@@ -59,7 +59,7 @@ export interface PartReading {
 export interface CheckReport {
   solved: boolean;
   converged: boolean;
-  /** Transient AC measurements use RMS and mean-power statistics. */
+  /** Transient measurements use AC+DC RMS and mean power over the sampled capture window, not necessarily a common period. */
   measurement_mode?: 'dc-operating-point' | 'transient-rms' | 'transient-incomplete';
   /** Why the circuit could not be solved, when `solved` is false. */
   reason?: string;

@@ -18,6 +18,7 @@ import {
   __resetMixedModeScheduler,
   __setSchedulerSolverFactoryForTests,
 } from '../simulation/spice/MixedModeScheduler';
+import { circuitReadoutSignature } from '../simulation/spice/circuitReadoutSignature';
 import { FakeSolverAdapter } from '../simulation/spice/adapters/FakeSolverAdapter';
 
 // Tracks unsubscribe handles + services so afterEach can fully shut
@@ -145,6 +146,7 @@ describe('CircuitSimulationService — orchestration', () => {
 
     expect(fake.calls.loadCircuit.length).toBe(1);
     expect(fake.calls.solve.length).toBe(1);
+    expect(elec.snapshots[0]?.circuitReadoutSignature).toBe(circuitReadoutSignature(simpleBoardWithBoard));
     expect(elec.snapshots[0]?.analysisMode).toBe('op');
     expect(elec.snapshots[0]?.nodeVoltages.vcc_rail).toBeCloseTo(5);
   });
@@ -855,6 +857,8 @@ describe('CircuitSimulationService — error handling', () => {
     __setSchedulerSolverFactoryForTests(() => fake);
     const sim = makeSimStore(simpleBoardWithBoard);
     const elec = makeElectricalStore();
+    const invalidateReadout = vi.fn();
+    elec.port.invalidateReadout = invalidateReadout;
     const service = new CircuitSimulationService(
       sim.port,
       elec.port,
@@ -862,8 +866,8 @@ describe('CircuitSimulationService — error handling', () => {
       { collectBoardPinStates: () => ({}) },
     );
     startTracked(service);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(warn).toHaveBeenCalled();
+    await until(() => expect(warn).toHaveBeenCalled());
+    expect(invalidateReadout).toHaveBeenCalled();
     expect(elec.snapshots.length).toBe(0); // no publish on failure
     expect(calls).toBeGreaterThan(0);
     warn.mockRestore();
