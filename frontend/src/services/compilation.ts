@@ -63,6 +63,14 @@ export interface CompileResult {
   wifi_rewritten?: boolean;
   stdout: string;
   stderr: string;
+  /**
+   * Raspberry Pi only: the program's own stdout from the GitHub Actions
+   * builder, separate from `stdout` (the build/check log). This is what the
+   * Pi serial monitor shows, because there is no QEMU guest in this image.
+   */
+  program_stdout?: string | null;
+  /** The program's exit status, when the builder reported one. */
+  program_exit?: number | null;
   error?: string;
   core_install_log?: string;
   /** P2.4 — the manifest is missing libraries the build really used. */

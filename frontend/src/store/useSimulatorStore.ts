@@ -2338,7 +2338,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   ): (message: string, code?: string) => void {
     return (message: string, code?: string) => {
       console.error(`[${boardKind}:${id}] ${message}`);
-      serialCallback(`\r\n[Velxio] ${message}\r\n`);
+      // A Raspberry Pi still runs here: the GitHub Actions builder that
+      // compiles the Pi family executes on a Linux host, so the refusal only
+      // means "no QEMU guest in this image", not "your program cannot run".
+      const piFallback = isPiBoardKind(boardKind);
+      serialCallback(
+        piFallback
+          ? `\r\n[Velxio] ${message}\r\n[Velxio] Running your program on the Raspberry Pi build host instead…\r\n`
+          : `\r\n[Velxio] ${message}\r\n`,
+      );
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
         const isActive = s.activeBoardId === id;
@@ -2354,7 +2362,53 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         console.warn(`[${boardKind}:${id}] disconnect after refusal failed:`, e);
       }
       reportBoardRunRefused({ boardId: id, kind: boardKind, message, code });
+      if (piFallback) void runPiProgramOnActions(id, serialCallback);
     };
+  }
+
+  /**
+   * Run a Pi board's sources on the GitHub Actions builder and stream the
+   * program's output to its serial monitor. This is the browser run path for
+   * Raspberry Pi Linux boards: the QEMU guest is a Pro component and absent
+   * from this image, but the builder runs on a Linux host and can execute the
+   * program, so the board prints what a real Pi would print.
+   */
+  async function runPiProgramOnActions(
+    id: string,
+    serialCallback: (ch: string) => void,
+  ): Promise<void> {
+    const board = get().boards.find((b) => b.id === id);
+    if (!board) return;
+    // Imported lazily: this module's helper pulls in utils/boardCompile, which
+    // imports the editor/project stores — a static import here would close a
+    // cycle through this store.
+    const { runPiBoardOnActions } = await import('../lib/piActionsRun');
+    return runPiBoardOnActions(board)
+      .then((outcome) => {
+        // Serial wants CRLF; the program printed LF.
+        if (outcome.output) {
+          serialCallback(outcome.output.replace(/\r?\n/g, '\r\n'));
+        }
+        if (outcome.ok) {
+          const code = outcome.exitCode ?? 0;
+          serialCallback(
+            code === 0
+              ? '\r\n[Velxio] Program finished.\r\n'
+              : `\r\n[Velxio] Program exited with code ${code}.\r\n`,
+          );
+          if (outcome.error) serialCallback(`[Velxio] ${outcome.error}\r\n`);
+        } else {
+          serialCallback(`\r\n[Velxio] ${outcome.error ?? 'Raspberry Pi run failed.'}\r\n`);
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn(`[raspberry-pi:${id}] actions run fallback failed:`, err);
+        serialCallback(
+          `\r\n[Velxio] Could not run the program on the build host: ${
+            err instanceof Error ? err.message : String(err)
+          }\r\n`,
+        );
+      });
   }
 
   /**

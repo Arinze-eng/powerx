@@ -12,6 +12,7 @@ import pytest
 
 from app.api.routes.compile import (
     CompileRequest,
+    CompileResponse,
     _is_linux_pi_request,
     _is_raspberry_pi_request,
     _linux_pi_files,
@@ -177,6 +178,47 @@ def test_dispatch_payload_is_gzip_base64_json_and_success_artifact_maps() -> Non
         "board_kind": "raspberry-pi-5",
         "language": "python",
     }
+
+
+def test_program_output_reaches_the_client_for_a_pi_run() -> None:
+    """The builder's program stdout must survive into CompileResponse.
+
+    There is no QEMU guest in this image, so the browser shows the Pi serial
+    monitor from `program_stdout`; dropping it on the way through the response
+    model would leave the terminal empty after a successful run.
+    """
+    compiler = RaspberryPiCompiler()
+    result = asyncio.run(compiler._read_result(
+        type("Client", (), {"get": AsyncMock(side_effect=[
+            _Response(200, {"artifacts": [{
+                "name": "raspberry-pi-compile-job-run",
+                "archive_download_url": "artifact",
+            }]}),
+            _Response(200, content=_artifact({
+                "success": True,
+                "stdout": "Syntax OK: main.py",
+                "stderr": "",
+                "error": None,
+                "program_stdout": "Hello from the Pi\n",
+                "program_exit": 0,
+            })),
+        ])})(),
+        1,
+        True,
+    ))
+    response = CompileResponse(**result)
+    assert response.success is True
+    assert response.program_stdout == "Hello from the Pi\n"
+    assert response.program_exit == 0
+    # The build log stays separate from the program's own output.
+    assert response.stdout == "Syntax OK: main.py"
+
+
+def test_arduino_results_have_no_program_output() -> None:
+    """Non-Pi boards leave the Pi run fields absent, not empty strings."""
+    response = CompileResponse(success=True, stdout="", stderr="")
+    assert response.program_stdout is None
+    assert response.program_exit is None
 
 
 def test_failed_artifact_is_returned_as_failed_result() -> None:

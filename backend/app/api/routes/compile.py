@@ -759,6 +759,12 @@ class CompileResponse(BaseModel):
     wifi_rewritten: bool = False
     stdout: str
     stderr: str
+    # Raspberry Pi only: the program's own stdout from the GitHub Actions
+    # builder, kept apart from `stdout` (the build/check log) so the browser can
+    # print it to the Pi serial monitor as if the guest had booted. None for
+    # every other board, and for a Pi request the builder could not run.
+    program_stdout: str | None = None
+    program_exit: int | None = None
     error: str | None = None
     core_install_log: str | None = None
     # P2 — set when a manifest-scoped compile only succeeded after the
