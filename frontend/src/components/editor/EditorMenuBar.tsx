@@ -72,7 +72,7 @@ const DISCORD_URL = 'https://discord.gg/3mARjJrh4E';
 // like the desktop app's Help menu does.
 const SITE = import.meta.env.VITE_PRO_BUILD ? '' : 'https://velxio.dev';
 
-export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void; onUploadArduino?: () => void }> = ({ onUploadPicoUf2, onUploadArduino }) => {
+export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void; onUploadArduino?: () => void; onUploadEsp32?: () => void }> = ({ onUploadPicoUf2, onUploadArduino, onUploadEsp32 }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState<'file' | 'edit' | 'view' | 'run' | 'account' | 'help' | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -186,6 +186,7 @@ export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void; onUploadArd
     { kind: 'command', id: 'firmware.upload', label: t('editor.toolbar.uploadFirmwareLabel', 'Upload firmware') },
     ...(onUploadPicoUf2 ? [{ kind: 'action' as const, label: 'Upload Pico UF2…', run: onUploadPicoUf2 }] : []),
     ...(onUploadArduino ? [{ kind: 'action' as const, label: 'Upload Arduino…', run: onUploadArduino }] : []),
+    ...(onUploadEsp32 ? [{ kind: 'action' as const, label: 'Upload ESP32…', run: onUploadEsp32 }] : []),
     { kind: 'command', id: 'sim.record', label: t('editor.toolbar.recordLabel', 'Record simulation'), pro: true },
   ];
 

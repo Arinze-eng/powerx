@@ -16,7 +16,7 @@ function label(status: string | null, checking: boolean, error: boolean): string
   }
 }
 
-export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2, onUploadArduino }: { onNewBlankProject?: () => void; onUploadPicoUf2?: () => void; onUploadArduino?: () => void }) {
+export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2, onUploadArduino, onUploadEsp32 }: { onNewBlankProject?: () => void; onUploadPicoUf2?: () => void; onUploadArduino?: () => void; onUploadEsp32?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const task = useSyncExternalStore(subscribeAssistantTask, getAssistantTaskSnapshot, getAssistantTaskSnapshot);
@@ -48,6 +48,9 @@ export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2, onUpload
       </button>}
       {onUploadArduino && <button type="button" role="menuitem" className="assistant-task-item" onClick={() => { setOpen(false); onUploadArduino(); }}>
         <span aria-hidden="true">⇧</span><span>Upload Arduino…</span>
+      </button>}
+      {onUploadEsp32 && <button type="button" role="menuitem" className="assistant-task-item" onClick={() => { setOpen(false); onUploadEsp32(); }}>
+        <span aria-hidden="true">⇧</span><span>Upload ESP32…</span>
       </button>}
       <div className="assistant-task-heading">Assistant tasks</div>
       <button type="button" role="menuitem" className="assistant-task-item" onClick={openTask}>
