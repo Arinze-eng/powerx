@@ -10,8 +10,10 @@ import {
   downloadUf2,
   fqbnUsesUf2,
   NotBootselDriveError,
+  pickBootselDrive,
   saveUf2ToDrive,
   uf2FileName,
+  writeUf2BytesToDrive,
 } from '../utils/uf2Download';
 
 describe('fqbnUsesUf2 / boardKindHasUf2', () => {
@@ -136,10 +138,93 @@ describe('saveUf2ToDrive', () => {
     expect(Array.from(drive.files.get('sketch.uf2')!)).toEqual([0, 1, 2]);
   });
 
-  it('treats a close() that fails after the write as success (the board rebooted)', async () => {
+  it('does not report success when close fails, even if the board may have rebooted', async () => {
     const drive: FakeDrive = { name: 'RPI-RP2', files: new Map(), bootsel: true, closeThrows: true };
-    await expect(saveUf2ToDrive('AAEC', 'sketch.uf2', async () => fakeDir(drive))).resolves.toEqual({ drive: 'RPI-RP2' });
-    expect(drive.files.has('sketch.uf2')).toBe(true);
+    await expect(saveUf2ToDrive('AAEC', 'sketch.uf2', async () => fakeDir(drive)))
+      .rejects.toThrow('write could not be confirmed');
+  });
+
+  it('writes a stable byte snapshot even if the caller changes its array', async () => {
+    const source = new Uint8Array([1, 2, 3]);
+    let written = new Uint8Array();
+    const dir = {
+      name: 'RPI-RP2',
+      async getFileHandle(name: string, opts?: { create?: boolean }) {
+        source[0] = 99;
+        if (name === 'INFO_UF2.TXT') return {};
+        if (!opts?.create) throw new DOMException('not found', 'NotFoundError');
+        return { async createWritable() { return {
+          async write(value: ArrayBuffer) { written = new Uint8Array(value); },
+          async close() {},
+        }; } };
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    await writeUf2BytesToDrive(dir, source, 'firmware.uf2');
+    expect([...written]).toEqual([1, 2, 3]);
+  });
+
+  it('rejects empty firmware and unsafe filenames without touching the destination', async () => {
+    const drive: FakeDrive = { name: 'RPI-RP2', files: new Map(), bootsel: true };
+    await expect(writeUf2BytesToDrive(fakeDir(drive), new Uint8Array(), 'firmware.uf2')).rejects.toThrow();
+    await expect(writeUf2BytesToDrive(fakeDir(drive), new Uint8Array([1]), '../firmware.uf2')).rejects.toThrow();
+    expect(drive.files.size).toBe(0);
+  });
+
+  it('does not overwrite an existing file on the selected drive', async () => {
+    const original = new Uint8Array([9, 8, 7]);
+    const drive: FakeDrive = { name: 'RPI-RP2', files: new Map([['sketch.uf2', original]]), bootsel: true };
+    await expect(saveUf2ToDrive('AAEC', 'sketch.uf2', async () => fakeDir(drive))).rejects.toThrow('already exists');
+    expect(drive.files.get('sketch.uf2')).toEqual(original);
+  });
+
+  it('does not mislabel a permission error as a missing BOOTSEL marker', async () => {
+    const denied = new DOMException('Access denied', 'NotAllowedError');
+    const dir = { name: 'RPI-RP2', async getFileHandle() { throw denied; } } as unknown as FileSystemDirectoryHandle;
+    await expect(pickBootselDrive(async () => dir)).rejects.toBe(denied);
+  });
+
+  it('attempts to abort after a write error and never claims success', async () => {
+    const abort = vi.fn().mockResolvedValue(undefined);
+    const dir = { name: 'RPI-RP2', async getFileHandle(name: string, opts?: { create?: boolean }) {
+      if (name === 'INFO_UF2.TXT') return {};
+      if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
+      return { async createWritable() { return { write: vi.fn().mockRejectedValue(new Error('write error')), abort }; } };
+    } } as unknown as FileSystemDirectoryHandle;
+    await expect(writeUf2BytesToDrive(dir, new Uint8Array([1]), 'firmware.uf2')).rejects.toThrow('may be partially programmed');
+    expect(abort).toHaveBeenCalledOnce();
+  });
+
+  it('bounds a stalled write, attempts abort, and reports uncertain completion', async () => {
+    vi.useFakeTimers();
+    try {
+      const abort = vi.fn().mockResolvedValue(undefined);
+      const dir = { name: 'RPI-RP2', async getFileHandle(name: string, opts?: { create?: boolean }) {
+        if (name === 'INFO_UF2.TXT') return {};
+        if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
+        return { async createWritable() { return { write: () => new Promise(() => {}), abort }; } };
+      } } as unknown as FileSystemDirectoryHandle;
+      const outcome = writeUf2BytesToDrive(dir, new Uint8Array([1]), 'firmware.uf2').catch((e) => e);
+      await vi.advanceTimersByTimeAsync(120_001);
+      const err = await outcome;
+      expect(err.message).toContain('may still be in progress');
+      expect(abort).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('bounds a stalled close and reports that the write may still be active', async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = { name: 'RPI-RP2', async getFileHandle(name: string, opts?: { create?: boolean }) {
+        if (name === 'INFO_UF2.TXT') return {};
+        if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
+        return { async createWritable() { return { write: async () => {}, close: () => new Promise(() => {}) }; } };
+      } } as unknown as FileSystemDirectoryHandle;
+      const outcome = writeUf2BytesToDrive(dir, new Uint8Array([1]), 'firmware.uf2').catch((e) => e);
+      await vi.advanceTimersByTimeAsync(120_001);
+      const err = await outcome;
+      expect(err.message).toContain('write could not be confirmed');
+      expect(err.message).toContain('may still be in progress');
+    } finally { vi.useRealTimers(); }
   });
 
   it('refuses a folder that is not a BOOTSEL drive, writing nothing', async () => {

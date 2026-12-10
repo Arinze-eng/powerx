@@ -70,7 +70,8 @@ import {
   canSaveToDrive,
   downloadUf2,
   fqbnUsesUf2,
-  saveUf2ToDrive,
+  pickBootselDrive,
+  writeUf2ToDrive,
   uf2FileName,
 } from '../../utils/uf2Download';
 
@@ -422,6 +423,22 @@ export const FlashModal = ({
   // Access API instead of the downloads folder (Chromium only).
   const doDownload = useCallback(
     async (toDrive = false) => {
+      // Directory pickers require the original click's transient activation.
+      // Ask before compilation, which can take long enough to consume it.
+      let chosenDrive: FileSystemDirectoryHandle | null = null;
+      if (toDrive) {
+        try {
+          chosenDrive = await pickBootselDrive();
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setState({
+            kind: 'error', port: null,
+            message: err instanceof Error ? err.message : String(err),
+            log: [...logRef.current], stage: 'flash',
+          });
+          return;
+        }
+      }
       const program = await ensureProgram(null);
       if (!program) return; // compile failed — error state already shown
       const uf2 = hardwareProgram(program);
@@ -442,7 +459,8 @@ export const FlashModal = ({
       let drive: string | undefined;
       if (toDrive) {
         try {
-          drive = (await saveUf2ToDrive(uf2, fileName)).drive;
+          if (!chosenDrive) throw new Error('No BOOTSEL drive selected.');
+          drive = (await writeUf2ToDrive(chosenDrive, uf2, fileName)).drive;
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') {
             // The picker was dismissed: nothing happened.

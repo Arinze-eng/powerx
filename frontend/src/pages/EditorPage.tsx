@@ -40,6 +40,7 @@ import { useAutoSaveProject } from '../hooks/useAutoSaveProject';
 import { registerEditorCommand } from '../lib/editorCommands';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
+import { PicoUploadDialog } from '../components/editor/PicoUploadDialog';
 import { AssistantTaskMenu } from '../components/assistant/AssistantTaskMenu';
 import type { CompilationLog } from '../utils/compilationLogger';
 import { isTypingTarget } from '../utils/isTypingTarget';
@@ -141,6 +142,7 @@ export const EditorPage: React.FC = () => {
   }, []);
 
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
+  const [showPicoUploadDialog, setShowPicoUploadDialog] = useState(false);
   const restoredAssistantJob = useRef(false);
   useEffect(() => {
     const restored = () => { restoredAssistantJob.current = true; setShowNewProjectDialog(false); };
@@ -666,10 +668,12 @@ export const EditorPage: React.FC = () => {
   return (
     <div className="app">
       <AppHeader
-        editorMenu={!isMobile ? <EditorMenuBar /> : undefined}
+        editorMenu={!isMobile ? <EditorMenuBar onUploadPicoUf2={() => setShowPicoUploadDialog(true)} /> : undefined}
         editorToolbar={unifiedToolbar}
-        assistantTaskMenu={<AssistantTaskMenu onNewBlankProject={handleNewBlankProject} />}
+        assistantTaskMenu={<AssistantTaskMenu onNewBlankProject={handleNewBlankProject} onUploadPicoUf2={() => setShowPicoUploadDialog(true)} />}
       />
+
+      {showPicoUploadDialog && <PicoUploadDialog onClose={() => setShowPicoUploadDialog(false)} />}
 
       {/* ── Mobile tab bar (top, above panels) ── */}
       {isMobile && (

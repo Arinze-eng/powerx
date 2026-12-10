@@ -345,6 +345,42 @@ describe('the flash dialog', () => {
     await new Promise((r) => setTimeout(r, 20));
   });
 
+  it('opens the BOOTSEL picker before a slow compile, then writes the hardware UF2', async () => {
+    const order: string[] = [];
+    const write = vi.fn(async () => { order.push('write'); });
+    const dir = {
+      name: 'RPI-RP2',
+      getFileHandle: vi.fn(async (name: string, opts?: { create?: boolean }) => {
+        if (name === 'INFO_UF2.TXT') return {};
+        if (!opts?.create) throw new DOMException('Not found', 'NotFoundError');
+        return { createWritable: async () => ({ write, close: async () => {} }) };
+      }),
+    };
+    vi.stubGlobal('showDirectoryPicker', vi.fn(async () => { order.push('picker'); return dir; }));
+    const originalBuild = compile.getMockImplementation()!;
+    compile.mockImplementation(async (...args) => {
+      order.push('compile');
+      return originalBuild(...args);
+    });
+    try {
+      await open('raspberry-pi-pico');
+      await act(async () => {
+        const save = button(/saveToDrive/i);
+        expect(save).toBeTruthy();
+        save.click();
+        // The picker must be called synchronously, from this click's activation.
+        expect(order[0]).toBe('picker');
+        for (let i = 0; i < 100 && !order.includes('write'); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+      expect(order).toEqual(['picker', 'compile', 'write']);
+      expect(write).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('builds an RP2040 its own image and leaves the simulator its program', async () => {
     const id = await open('raspberry-pi-pico');
     await press();
