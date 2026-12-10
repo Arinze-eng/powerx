@@ -19,6 +19,12 @@ const click = async (label: string) => {
   expect(button, `Missing ${label}`).toBeTruthy();
   await act(async () => { button!.click(); });
 };
+const renderDialog = async () => {
+  await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+  // The canvas is the default source; these tests exercise the local .uf2 path.
+  const radio = host.querySelector<HTMLInputElement>('input[name="pico-upload-source"][value="file"]')!;
+  await act(async () => { radio.click(); });
+};
 const selectBoard = async (board = 'raspberry-pi-pico') => {
   const select = host.querySelector('select')!;
   await act(async () => { select.value = board; select.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -50,7 +56,7 @@ describe('standalone Pico upload dialog', () => {
   it('checks size before reading, rejects other boards and non-RP2040 files', async () => {
     vi.stubGlobal('showDirectoryPicker', vi.fn());
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       expect(host.textContent).toContain('Only the original Raspberry Pi Pico and Pico W');
       expect(host.querySelector<HTMLInputElement>('#local-pico-uf2')!.disabled).toBe(true);
       expect([...host.querySelectorAll<HTMLOptionElement>('select option')].map(o => o.value)).toEqual(['', pico, picoW]);
@@ -67,7 +73,7 @@ describe('standalone Pico upload dialog', () => {
   it('invalidates the selected file when the selected board changes, including pending reads', async () => {
     vi.stubGlobal('showDirectoryPicker', vi.fn());
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico); await chooseFile(validFile());
       expect(localButton().disabled).toBe(false);
       await selectBoard(picoW); expect(localButton().disabled).toBe(true);
@@ -81,7 +87,7 @@ describe('standalone Pico upload dialog', () => {
   it('ignores a stale file read after choosing a different file and rejects inconsistent lengths', async () => {
     vi.stubGlobal('showDirectoryPicker', vi.fn());
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico);
       let resolve!: (bytes: ArrayBuffer) => void;
       const pending = new Promise<ArrayBuffer>((r) => { resolve = r; });
@@ -99,7 +105,7 @@ describe('standalone Pico upload dialog', () => {
     vi.stubGlobal('showDirectoryPicker', vi.fn());
     const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation(() => { throw new Error('unavailable'); });
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico); await chooseFile(validFile());
       await click('Choose BOOTSEL folder');
       expect(host.textContent).toContain('Secure filename generation is unavailable');
@@ -110,7 +116,7 @@ describe('standalone Pico upload dialog', () => {
     vi.stubGlobal('showDirectoryPicker', vi.fn());
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico); await chooseFile(validFile());
       data.pick.mockRejectedValueOnce(new DOMException('cancel', 'AbortError'));
       await click('Choose BOOTSEL folder');
@@ -127,7 +133,7 @@ describe('standalone Pico upload dialog', () => {
     const drive = { name: 'RPI-RP2' }; const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     data.pick.mockResolvedValue(drive); data.write.mockResolvedValue({ drive: 'RPI-RP2' });
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(picoW);
       const bytes = uf2(); await chooseFile(validFile(bytes)); bytes[0] = 0;
       expect(host.textContent).toContain('0x10000100–0x100001ff');
@@ -155,7 +161,7 @@ describe('standalone Pico upload dialog', () => {
       for (const [off, value] of [[0, 0x0a324655], [4, 0x9e5d5157], [8, 0x2000], [12, address], [16, 256], [20, i], [24, 96], [28, 0xe48bff56], [508, 0x0ab16f30]]) view.setUint32(o + off, value, true);
     }
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico);
       await chooseFile({ ...validFile(bytes), name: 'foo\nbar\u202e.uf2' });
       await click('Choose BOOTSEL folder');
@@ -173,7 +179,7 @@ describe('standalone Pico upload dialog', () => {
     data.pick.mockResolvedValue({ name: 'RPI-RP2' });
     data.write.mockRejectedValueOnce(new Uf2DestinationExistsError('minis-duplicate.uf2')).mockRejectedValueOnce(new Error('close failed')).mockRejectedValueOnce(new Error('Filesystem operation timed out'));
     try {
-      await act(async () => root.render(createElement(PicoUploadDialog, { onClose: () => {} })));
+      await renderDialog();
       await selectBoard(pico); await chooseFile(validFile());
       await click('Choose BOOTSEL folder'); expect(host.textContent).toContain('already exists');
       expect(host.textContent).toContain('no firmware was written');

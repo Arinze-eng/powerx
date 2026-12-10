@@ -40,3 +40,8 @@
 @media (max-height: 440px) { .pico-upload-footer { position: static; } }
 
 .pico-upload-note { overflow-wrap: anywhere; }
+.pico-upload-sources { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
+.pico-upload-sources legend { padding: 0; }
+.pico-upload-radio { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--wb-13); cursor: pointer; }
+.pico-upload-radio input { accent-color: var(--color-action-primary); }
+.pico-upload-secondary { margin-top: 10px; padding: 9px 13px; border: 1px solid var(--wb-7); border-radius: 8px; background: var(--wb-5); color: var(--wb-13); font: inherit; font-weight: 600; cursor: pointer; }
