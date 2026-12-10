@@ -22,12 +22,13 @@
 .esp32-upload-section h3 span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--wb-6); font-size: 11px; }
 .esp32-upload-label { display: block; margin-bottom: 5px; color: var(--wb-11); }
 .esp32-upload-section select { width: 100%; padding: 9px 10px; color: var(--wb-13); background: var(--wb-5); border: 1px solid var(--wb-7); border-radius: 8px; }
+.esp32-upload-section input[type="file"] { max-width: 100%; }
 .esp32-upload-note { margin-top: 8px; font-size: 12px; }
 .esp32-upload-warning { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--color-feedback-warning-soft); color: var(--color-feedback-warning); font-size: 12px; }
 .esp32-upload-primary { padding: 9px 13px; border: 1px solid var(--wb-7); border-radius: 8px; background: var(--wb-5); color: var(--wb-13); font: inherit; font-weight: 600; cursor: pointer; }
 .esp32-upload-primary { background: var(--color-action-primary); border-color: transparent; color: var(--color-action-primary-fg); }
 .esp32-upload-panel button:disabled { opacity: .48; cursor: not-allowed; }
-.esp32-upload-status { flex: 1 0 100%; min-width: 0; max-height: min(120px, 20vh); overflow-y: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid var(--wb-6); border-radius: 8px; }
+.esp32-upload-status { flex: 1 0 100%; min-width: 0; max-height: min(120px, 20vh); overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain; padding: 12px; border: 1px solid var(--wb-6); border-radius: 8px; }
 .esp32-upload-error { color: var(--color-feedback-error); white-space: pre-wrap; }
 .esp32-upload-footer {
   position: sticky; bottom: 0; z-index: 1;

@@ -19,6 +19,12 @@ describe.each([
     expect(panel).toContain('-webkit-overflow-scrolling: touch');
   });
 
+  it('wraps long upload errors and keeps file controls within narrow panels', () => {
+    const status = css.match(new RegExp(`\\.${name}-upload-status\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+    expect(status).toContain('overflow-wrap: anywhere');
+    expect(css).toContain(`.${name}-upload-section input[type="file"] { max-width: 100%; }`);
+  });
+
   it('keeps the action visible, but allows scrolling to it on very short screens', () => {
     const footer = css.match(new RegExp(`\\.${name}-upload-footer\\s*\\{([^}]*)\\}`))?.[1] ?? '';
     expect(footer).toContain('position: sticky');
