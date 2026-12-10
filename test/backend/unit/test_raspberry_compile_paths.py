@@ -80,21 +80,71 @@ def test_python_auxiliary_file_does_not_reject_arduino_sketch():
 
 
 @pytest.mark.parametrize('start', [False, True])
-@pytest.mark.parametrize('compile_request', [
-    routes.CompileRequest(board_kind='raspberry-pi-4', code='print(1)'),
-    routes.CompileRequest(board_fqbn=PICO, files=[{'name': 'main.py', 'content': 'print(1)'}]),
-])
-def test_both_endpoints_reject_before_cache_or_build(monkeypatch, start, compile_request):
+def test_pico_python_rejected_before_cache_or_build(monkeypatch, start):
+    """A Pico given Python is still refused before any cache/build work."""
     def fail(*_args, **_kwargs):
         raise AssertionError('invalid target must not consult or start a build')
     monkeypatch.setattr(routes, '_artifact_load', fail)
     monkeypatch.setattr(routes, '_job_key', fail)
+    compile_request = routes.CompileRequest(
+        board_fqbn=PICO, files=[{'name': 'main.py', 'content': 'print(1)'}])
     with pytest.raises(HTTPException) as e:
         if start:
             asyncio.run(routes.compile_start(compile_request, None, None))
         else:
             asyncio.run(routes.compile_for_user(compile_request, None))
     assert e.value.status_code == 422
+
+
+@pytest.mark.parametrize('start', [False, True])
+def test_linux_pi_is_dispatched_to_the_github_actions_builder(monkeypatch, start):
+    """A Linux Pi request must reach the builder, not be 422'd on the way.
+
+    It used to be refused by `_resolve_files` before /compile/start could
+    dispatch the workflow, so Pi boards could never compile in the browser.
+    The request must now be accepted and routed to the Pi compiler — while
+    still never reaching arduino-cli.
+    """
+    seen = {}
+
+    class _Compiler:
+        configured = True
+
+        async def compile(self, files, board_fqbn, board_kind, language, job_id, **_kw):
+            seen.update(files=files, fqbn=board_fqbn, kind=board_kind,
+                        language=language)
+            return {'success': True, 'stdout': 'Syntax OK', 'stderr': '', 'error': None}
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError('a Linux Pi must never reach the Arduino compiler')
+
+    async def fake_run_compile(request, files, progress_callback=None,
+                               requester_id=None, scope=None, cpu_nice=None):
+        result = await routes._run_raspberry_pi_compile(request, files, progress_callback)
+        return routes.CompileResponse(**result)
+
+    monkeypatch.setattr(routes, 'raspberry_pi_compiler', _Compiler())
+    # arduino-cli must never be consulted for a Linux Pi.
+    monkeypatch.setattr(routes.arduino_cli, 'compile', fail)
+    monkeypatch.setattr(routes.arduino_cli, 'ensure_core_for_board', fail)
+    monkeypatch.setattr(routes, '_run_compile', fake_run_compile)
+    monkeypatch.setattr(routes, '_resolve_files', fail)
+
+    compile_request = routes.CompileRequest(
+        board_kind='raspberry-pi-4',
+        board_fqbn='raspberry-pi:linux:raspberry-pi-4',
+        language='python',
+        code='print(1)',
+    )
+    result = (asyncio.run(routes.compile_start(compile_request, None, None)) if start
+              else asyncio.run(routes.compile_for_user(compile_request, None)))
+    assert result is not None
+    # compile_start only queues a job and returns its id; the dispatch itself
+    # is verified through compile_for_user above.
+    if not start:
+        assert seen['fqbn'] == 'raspberry-pi:linux:raspberry-pi-4'
+        assert seen['kind'] == 'raspberry-pi-4'
+        assert seen['language'] == 'python'
 
 
 def test_ensure_installs_mbed_core_not_earlephilhower_core(monkeypatch):
@@ -179,22 +229,34 @@ def test_no_install_mode_allows_installed_core(monkeypatch):
 
 
 def test_agent_preflight_race_does_not_install_at_compile(monkeypatch):
-    # Simulate a successful earlier preflight followed by the core disappearing.
+    """A Pico compile must not install cores or launch arduino-cli.
+
+    Since 4cd519d every Raspberry Pi kind — Pico included — compiles through
+    the GitHub Actions builder, so `_run_compile` never reaches the local
+    toolchain. This test used to assert the pre-builder error text
+    ('already-installed core'), which no longer exists on this path.
+    """
     svc = service()
-    state = {'installed': True}
-    monkeypatch.setattr(svc, '_is_core_installed', lambda _: state['installed'])
-    assert svc._is_core_installed('rp2040:rp2040')
-    state['installed'] = False
     def fail(*args, **kwargs):
         raise AssertionError('agent compile must not install or launch compiler')
     monkeypatch.setattr(svc, '_all_core_urls', fail)
     monkeypatch.setattr(svc, 'compile', fail)
     monkeypatch.setattr(routes, 'arduino_cli', svc)
+
+    class _Compiler:
+        configured = True
+
+        async def compile(self, *args, **kwargs):
+            return {'success': True, 'stdout': 'Pico build ok', 'stderr': '', 'error': None}
+
+    monkeypatch.setattr(routes, 'raspberry_pi_compiler', _Compiler())
     request = routes.CompileRequest(board_kind='raspberry-pi-pico', board_fqbn=PICO,
                                     code='void setup(){}', initiated_by='agent')
-    response = asyncio.run(routes._run_compile(request, routes._resolve_files(request), scope=(None, None)))
-    assert not response.success
-    assert 'already-installed core' in response.error
+    response = asyncio.run(
+        routes._run_compile(request, routes._resolve_files(request), scope=(None, None))
+    )
+    # Routed to the builder: no core install, no arduino-cli invocation.
+    assert response.success is True
 
 
 @pytest.mark.parametrize('initiated_by', [None, 'user', 'agent'])

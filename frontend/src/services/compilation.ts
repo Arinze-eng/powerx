@@ -26,10 +26,11 @@ export interface CompileExtras {
   // Sent as the ESP-IDF resolution SCOPE; null/omitted = legacy scan-all.
   // Ignored by the backend for non-ESP32 (arduino-cli) boards.
   libraries?: string[] | null;
-  // Pure ESP-IDF mode (issue #139): 'espidf' compiles the files as a pure
-  // ESP-IDF project (user app_main, no arduino-esp32 component). Omitted /
-  // undefined = classic Arduino sketch compile. ESP32 boards only.
-  language?: 'espidf' | 'python' | 'micropython';
+  // The compile lane's language for this request. ESP32: 'espidf' selects a
+  // pure ESP-IDF project (user app_main, no arduino-esp32 component); the Pi
+  // builder workflow takes 'python' (Linux Pi boards), or 'micropython' /
+  // 'arduino' (Pico). Omitted = classic Arduino sketch compile.
+  language?: 'espidf' | 'python' | 'micropython' | 'arduino';
   // Who triggered the compile — 'agent' when the AI assistant's tool did.
   // Threads through to backend metrics; omitted = manual user action.
   initiatedBy?: 'agent';

@@ -903,6 +903,37 @@ _LINUX_PI_KINDS = frozenset({
 })
 
 
+def _is_linux_pi_request(request: "CompileRequest") -> bool:
+    """A full Raspberry Pi Linux board (not a Pico).
+
+    These have no Arduino firmware at all: their programs run on a Linux
+    guest, and their sources are validated by the GitHub Actions builder.
+    `_resolve_files` refuses them by contract (nothing on that path may reach
+    arduino-cli), so the two compile endpoints branch here first.
+    """
+    return (
+        request.board_kind in _LINUX_PI_KINDS
+        or request.board_fqbn in _LINUX_PI_KINDS
+        or request.board_fqbn.startswith("raspberry-pi:linux:")
+    )
+
+
+def _linux_pi_files(request: "CompileRequest") -> list[dict[str, str]]:
+    """Normalise a Linux-Pi request's sources, bypassing the Arduino guard.
+
+    Same shapes `_resolve_files` accepts (multi-file `files`, or legacy
+    `code`), minus the Pico/Arduino firmware rules that do not apply.
+    """
+    if request.files:
+        return [{"name": f.name, "content": f.content} for f in request.files]
+    if request.code is not None:
+        return [{"name": "sketch.ino", "content": request.code}]
+    raise HTTPException(
+        status_code=422,
+        detail="Provide either 'files' or 'code' in the request body.",
+    )
+
+
 def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
     """Validate the target and normalise multi-file vs legacy requests.
 
@@ -1561,7 +1592,7 @@ async def compile_for_user(
     request: CompileRequest, user_id: str | None, http_request: Request | None = None,
 ) -> CompileResponse | JSONResponse:
     """Shared synchronous compile policy. Internal callers supply a verified owner."""
-    files = _resolve_files(request)
+    files = _linux_pi_files(request) if _is_linux_pi_request(request) else _resolve_files(request)
     request = _with_hardware_decided(request)
     try:
         request = await _apply_admin_compiler_location(request)
@@ -1752,7 +1783,7 @@ async def compile_start(
     times → six concurrent ninja processes peeling each other apart"
     failure mode.
     """
-    files = _resolve_files(request)
+    files = _linux_pi_files(request) if _is_linux_pi_request(request) else _resolve_files(request)
     request = _with_hardware_decided(request)
     try:
         request = await _apply_admin_compiler_location(request)

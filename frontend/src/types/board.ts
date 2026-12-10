@@ -54,6 +54,13 @@ export function isPiBoardKind(kind: BoardKind | string): boolean {
   );
 }
 
+/** True for the two Pico kinds (RP2040 / RP2350), which `isPiBoardKind`
+ *  excludes: they are Arduino/MicroPython microcontrollers with browser
+ *  emulation, not QEMU-Linux guests. */
+export function isPicoBoardKind(kind: BoardKind | string): boolean {
+  return kind === 'raspberry-pi-pico' || kind === 'pi-pico-w';
+}
+
 /** True for STM32 boards backed by the QEMU bridge (libqemu-arm via
  *  stm32_lib_manager). */
 export function isStm32BoardKind(kind: BoardKind | string): boolean {

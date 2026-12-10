@@ -89,10 +89,10 @@ class RaspberryPiCompiler:
                 if dispatch.status_code not in (201, 204):
                     return self._failure(self._github_error("dispatch", dispatch))
 
-                run = await self._find_run(client, job_id)
+                run = await self._find_run(client, job_id, since=started)
                 while run is None and time.time() - started < self.timeout_seconds:
                     await asyncio.sleep(self.poll_seconds)
-                    run = await self._find_run(client, job_id)
+                    run = await self._find_run(client, job_id, since=started)
                 if run is None:
                     return self._failure("GitHub Actions did not create the Raspberry Pi workflow run in time.")
 
@@ -112,21 +112,73 @@ class RaspberryPiCompiler:
             logger.exception("Raspberry Pi GitHub Actions compile failed")
             return self._failure(f"Could not reach the Raspberry Pi GitHub Actions compiler: {exc}")
 
-    async def _find_run(self, client: httpx.AsyncClient, job_id: str) -> dict[str, Any] | None:
+    async def _find_run(
+        self,
+        client: httpx.AsyncClient,
+        job_id: str,
+        since: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Find the run this dispatch created.
+
+        The display title can NOT be used to identify a run. GitHub writes a
+        `github-actions[bot]` commit to the workflow's branch on every
+        workflow_dispatch, and a `run-name:` expression is evaluated against
+        that event — so every Pi run reports the same bot commit subject as
+        its `display_title`, never the `job_id` the dispatch sent. Matching on
+        the title is why the Raspberry Pi lane timed out with "did not create
+        the workflow run in time" while the ESP32 lane (no `run-name:`, and a
+        freshness match) worked.
+
+        Identify the run by (workflow path, dispatch event, created at/after
+        this dispatch) instead, newest first. The ref filter is applied only
+        when one is explicitly configured, so a non-`main` workflow branch is
+        not silently invisible.
+        """
+        params = {"event": "workflow_dispatch", "per_page": 30}
+        if self.ref:
+            params["branch"] = self.ref
         response = await client.get(
-            f"{self.api_base}/repos/{self.repository}/actions/runs",
-            params={"event": "workflow_dispatch", "branch": self.ref, "per_page": 20},
+            f"{self.api_base}/repos/{self.repository}/actions/runs", params=params
         )
         if response.status_code >= 400:
             raise RuntimeError(self._github_error("find workflow run", response))
+        expected_path = f".github/workflows/{self.workflow}"
+        cutoff = int(since) if since is not None else None
+        candidates: list[tuple[int, dict[str, Any]]] = []
         for run in response.json().get("workflow_runs", []):
-            created = run.get("created_at", "")
-            title = str(run.get("display_title") or "")
-            path = str(run.get("path") or "")
-            expected_path = f".github/workflows/{self.workflow}"
-            if job_id in title and created and path == expected_path:
-                return run
-        return None
+            if str(run.get("path") or "") != expected_path:
+                continue
+            if run.get("event") not in (None, "workflow_dispatch"):
+                continue
+            created = run.get("created_at")
+            if not created:
+                continue
+            created_epoch = self._created_epoch(created)
+            if cutoff is not None and created_epoch < cutoff:
+                continue
+            candidates.append((created_epoch, run))
+        if not candidates:
+            return None
+        # Newest run wins. The REST list is ordered by creation today, but the
+        # ordering is not part of the contract — pick explicitly so a stale run
+        # can never be returned ahead of the one this dispatch just created.
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+
+    @staticmethod
+    def _created_epoch(created_at: str) -> int:
+        """GitHub timestamps are second-precision; compare at that precision.
+
+        `since` carries fractional seconds, so without this a run created in
+        the dispatch's own second is wrongly judged "too old".
+        """
+        try:
+            import calendar
+            import time as _time
+
+            return calendar.timegm(_time.strptime(str(created_at), "%Y-%m-%dT%H:%M:%SZ"))
+        except (TypeError, ValueError, OverflowError):
+            return 0
 
     async def _read_result(self, client: httpx.AsyncClient, run_id: int, run_success: bool) -> dict[str, Any]:
         response = await client.get(

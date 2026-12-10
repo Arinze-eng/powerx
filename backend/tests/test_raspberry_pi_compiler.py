@@ -8,9 +8,14 @@ import json
 import zipfile
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.api.routes.compile import (
     CompileRequest,
+    _is_linux_pi_request,
     _is_raspberry_pi_request,
+    _linux_pi_files,
+    _resolve_files,
 )
 from app.services.raspberry_pi_compiler import RaspberryPiCompiler
 
@@ -39,6 +44,39 @@ def test_all_supported_pi_kinds_are_classified_for_external_compile() -> None:
         assert _is_raspberry_pi_request(_request(kind, f"raspberry-pi:linux:{kind}"))
     assert _is_raspberry_pi_request(_request("raspberry-pi-pico", "rp2040:rp2040:rpipico", "arduino"))
     assert _is_raspberry_pi_request(_request("pi-pico-w", "rp2040:rp2040:rpipicow", "micropython"))
+
+
+def test_linux_pi_request_is_recognised_and_routed_around_the_arduino_guard() -> None:
+    """A Linux Pi compile must reach the GitHub Actions builder.
+
+    `_resolve_files` raises 422 for every raspberry-pi-{zero,1..5} request — a
+    contract worth keeping, because nothing on that path may hand Linux-Pi
+    sources to arduino-cli. It raised that 422 on the REQUEST path too, which
+    is where the 422 short-circuited /compile/start before the GitHub Actions
+    lane could dispatch. The endpoints now branch on `_is_linux_pi_request`
+    first and normalise with `_linux_pi_files`.
+    """
+    for kind in LINUX_KINDS:
+        request = _request(kind, f"raspberry-pi:linux:{kind}")
+        assert _is_linux_pi_request(request)
+        # ...and the Arduino guard still refuses it, by design.
+        with pytest.raises(Exception) as excinfo:
+            _resolve_files(request)
+        assert "Linux" in str(excinfo.value)
+        # ...while the Pi path normalises it for the builder.
+        assert _linux_pi_files(request) == [{"name": "main.py", "content": "print('ok')"}]
+
+
+def test_linux_pi_files_still_requires_a_source() -> None:
+    with pytest.raises(Exception) as excinfo:
+        _linux_pi_files(
+            CompileRequest(
+                board_fqbn="raspberry-pi:linux:raspberry-pi-5",
+                board_kind="raspberry-pi-5",
+                language="python",
+            )
+        )
+    assert "Provide either 'files' or 'code'" in str(excinfo.value)
 
 
 def test_missing_token_returns_server_configuration_failure(monkeypatch) -> None:
@@ -153,3 +191,113 @@ def test_failed_artifact_is_returned_as_failed_result() -> None:
     ))
     assert result["success"] is False
     assert result["error"] == "syntax error"
+
+
+def test_run_is_found_by_path_and_freshness_not_by_display_title() -> None:
+    """A Pi run is identified by (workflow path, created at/after dispatch).
+
+    GitHub writes a `github-actions[bot]` commit to the branch on every
+    workflow_dispatch, and a `run-name:` expression is evaluated against it —
+    so EVERY Pi run reports that bot commit subject as `display_title`. The
+    old `job_id in display_title` match never succeeded, which is why the
+    Raspberry Pi lane timed out with "did not create the workflow run in
+    time" while the ESP32 lane (freshness match, no run-name) worked.
+    """
+    compiler = RaspberryPiCompiler()
+    compiler.token = "test-token"
+    compiler.repository = "owner/builder"
+    compiler.workflow = "raspberry-pi-browser-compile.yml"
+
+    bot_commit_title = "\U0001f680 Add Raspberry Pi GitHub Actions compilation"
+    runs = {
+        "workflow_runs": [
+            # A different workflow — same bot-commit title, must be skipped.
+            {
+                "id": 1,
+                "path": ".github/workflows/esp32-browser-compile.yml",
+                "event": "workflow_dispatch",
+                "display_title": bot_commit_title,
+                "created_at": "2026-12-10T08:14:28Z",
+            },
+            # The Pi run: real title is the bot commit, NOT the job_id.
+            {
+                "id": 42,
+                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
+                "event": "workflow_dispatch",
+                "display_title": bot_commit_title,
+                "created_at": "2026-12-10T08:14:28Z",
+            },
+        ]
+    }
+
+    class Client:
+        async def get(self, url, **kwargs):
+            return _Response(200, runs)
+
+    found = asyncio.run(compiler._find_run(
+        Client(), "a1b2c3d4e5f60718293a4b5c6d7e8f90", since=1765354468.0,
+    ))
+    assert found is not None, "run must be found even though no title carries the job_id"
+    assert found["id"] == 42
+
+
+def test_runs_created_before_the_dispatch_are_ignored() -> None:
+    """A stale run from an earlier dispatch must not be picked up.
+
+    Without a freshness floor the poller would adopt the PREVIOUS run of the
+    same workflow and return its artifact for someone else's sources.
+    """
+    compiler = RaspberryPiCompiler()
+    compiler.workflow = "raspberry-pi-browser-compile.yml"
+    stale_then_fresh = {
+        "workflow_runs": [
+            {
+                "id": 7,
+                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
+                "event": "workflow_dispatch",
+                "created_at": "2026-12-10T08:00:00Z",  # before the dispatch
+            },
+            {
+                "id": 42,
+                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
+                "event": "workflow_dispatch",
+                "created_at": "2026-12-10T08:14:28Z",  # this dispatch
+            },
+        ]
+    }
+
+    class Client:
+        async def get(self, url, **kwargs):
+            return _Response(200, stale_then_fresh)
+
+    # Compiled at 2026-12-10T08:14:28Z -> only the run from that second counts.
+    found = asyncio.run(compiler._find_run(
+        Client(), "job-id", since=1765354468.0,
+    ))
+    assert found is not None
+    assert found["id"] == 42
+
+
+def test_run_created_in_the_same_second_as_the_dispatch_is_accepted() -> None:
+    """Second-precision timestamps must not be judged "too old".
+
+    `time.time()` carries fractions while GitHub's `created_at` does not, so a
+    naive float comparison drops the run that was created in the dispatch's
+    own second.
+    """
+    compiler = RaspberryPiCompiler()
+    compiler.workflow = "raspberry-pi-browser-compile.yml"
+
+    class Client:
+        async def get(self, url, **kwargs):
+            return _Response(200, {"workflow_runs": [{
+                "id": 99,
+                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
+                "event": "workflow_dispatch",
+                "created_at": "2026-12-10T08:14:28Z",
+            }]})
+
+    found = asyncio.run(compiler._find_run(
+        Client(), "job-id", since=1765354468.9,
+    ))
+    assert found is not None and found["id"] == 99

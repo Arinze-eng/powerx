@@ -8,7 +8,7 @@ import { isChipProgramFile } from '../services/romCompileService';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { useProjectStore } from '../store/useProjectStore';
-import { fqbnForLanguage, isPiBoardKind, type BoardInstance, type LanguageMode } from '../types/board';
+import { fqbnForLanguage, isPicoBoardKind, isPiBoardKind, type BoardInstance, type LanguageMode } from '../types/board';
 import { isNoiseBuildLine } from './compilationLogger';
 import { publishCompileOutput } from '../lib/intellisenseRegistry';
 import { fingerprintSources } from './sourceFingerprint';
@@ -65,13 +65,18 @@ export function compileOptionsForBoard(
     // Three-state (see manifestFieldFor): undefined = never declared,
     // [] = declared empty, else the list. Not coerced here.
     libraries: board?.libraries,
-    // Pure ESP-IDF mode (issue #139): compile the user's app_main() sources
-    // without the arduino-esp32 component.
-    language: board && isPiBoardKind(board.boardKind)
-      ? (board.boardKind === 'raspberry-pi-pico' || board.boardKind === 'pi-pico-w')
-        ? (board.languageMode === 'micropython' ? 'micropython' : undefined)
-        : 'python'
-      : board?.languageMode === 'espidf' ? 'espidf' : undefined,
+    // Language for the Pi builder workflow, which validates this exactly:
+    // a Linux board (raspberry-pi-zero/1/2/3/4/5) accepts ONLY 'python',
+    // and a Pico (which `isPiBoardKind` deliberately excludes — it is RP2040
+    // browser emulation, not a QEMU-Linux guest) accepts 'arduino' or
+    // 'micropython'. Sending `undefined` is not neutral: the backend
+    // normalises it to 'arduino', which the workflow rejects for a Linux
+    // target — so state the lane explicitly for every Pi board.
+    language: isPicoBoardKind(board?.boardKind ?? '')
+      ? (board?.languageMode === 'micropython' ? 'micropython' : 'arduino')
+      : isPiBoardKind(board?.boardKind ?? '')
+        ? 'python'
+        : board?.languageMode === 'espidf' ? 'espidf' : undefined,
     ...more,
   };
 }
