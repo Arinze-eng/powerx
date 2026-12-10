@@ -18,12 +18,19 @@ const fake = vi.hoisted(() => {
     writeError: null as null | Error,
     afterError: null as null | Error,
     mainModes: [] as string[],
+    signals: [] as string[],
   };
   class Transport {
     device: unknown;
     constructor(device: unknown) {
       this.device = device;
       state.calls.push('transport');
+    }
+    async setDTR(value: boolean) {
+      state.signals.push(`DTR ${String(value)}`);
+    }
+    async setRTS(value: boolean) {
+      state.signals.push(`RTS ${String(value)}`);
     }
     async disconnect() {
       state.transportDisconnects += 1;
@@ -72,6 +79,7 @@ function reset() {
   s.writeError = null;
   s.afterError = null;
   s.mainModes = [];
+  s.signals = [];
 }
 
 describe('connectEsp32', () => {
@@ -122,14 +130,23 @@ describe('connectEsp32', () => {
     expect(progress).toHaveBeenCalledWith(0, 2, 4);
   });
 
-  it('restarts with a hard reset, and asks for the USB reset only on native USB', async () => {
-    const auto = await connectEsp32(port, 'auto', () => undefined);
-    await auto.hardReset();
-    expect(fake.state.afterArgs).toEqual(['hard_reset', false]);
+  it('restarts auto and manual boards with an RTS pulse, after releasing GPIO0', async () => {
+    // esptool-js's hard reset only drives RTS low, which makes no EN edge after a
+    // connect; the session pulses RTS itself and never calls its hard reset.
+    for (const mode of ['auto', 'manual'] as const) {
+      reset();
+      const session = await connectEsp32(port, mode, () => undefined);
+      await session.hardReset();
+      expect(fake.state.signals).toEqual(['DTR false', 'RTS true', 'RTS false']);
+      expect(fake.state.afterArgs).toBeNull();
+    }
+  });
 
+  it('restarts native USB boards through the library hard reset with USB-OTG timing', async () => {
     const usb = await connectEsp32(port, 'native-usb', () => undefined);
     await usb.hardReset();
     expect(fake.state.afterArgs).toEqual(['hard_reset', true]);
+    expect(fake.state.signals).toEqual([]);
   });
 
   it('releases the port on close, and a second close does nothing', async () => {

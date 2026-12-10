@@ -73,7 +73,18 @@ export async function connectEsp32(
       });
     },
     async hardReset() {
-      await loader.after('hard_reset', reset === 'native-usb');
+      if (reset === 'native-usb') {
+        await loader.after('hard_reset', true);
+        return;
+      }
+      // esptool-js's own hard reset only drives RTS low. After a connect RTS
+      // is already low, so EN sees no falling edge and the board keeps running
+      // the flasher stub. Release GPIO0 (DTR low), then pulse RTS high and low:
+      // the falling edge restarts the chip into the new program.
+      await transport.setDTR(false);
+      await transport.setRTS(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await transport.setRTS(false);
     },
     async close() {
       if (closed) return;
