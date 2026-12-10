@@ -10,33 +10,20 @@ import {
 } from '../../lib/esp32Upload/boards';
 import { Esp32UploadError } from '../../lib/esp32Upload/errors';
 import { MAX_ESP32_IMAGE_BYTES, prepareEsp32Image } from '../../lib/esp32Upload/image';
-import { uploadEsp32, type Esp32UploadInfo } from '../../lib/esp32Upload/uploadEsp32';
+import { confirmText, displayName } from '../../lib/esp32Upload/uploadPrompt';
+import { describeEsp32Port, identifyEsp32Port } from '../../lib/esp32Upload/usbPortIdentity';
+import { usbIdsOf } from '../../lib/avrUpload/usbPortIdentity';
+import { uploadEsp32 } from '../../lib/esp32Upload/uploadEsp32';
 import { connectEsp32 } from '../../lib/esp32Upload/esptoolSession';
 import './Esp32UploadDialog.css';
-
-type Source = 'canvas' | 'file';
-
-interface LocalImage { name: string; bytes: Uint8Array }
-
-function displayName(value: string): string {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '?').slice(0, 120);
-}
 
 function hex(value: number): string {
   return `0x${value.toString(16).toUpperCase()}`;
 }
 
-function confirmText(info: Esp32UploadInfo, sourceName: string): string {
-  const regions = info.parts.map((part) => `  ${part.name}: ${part.bytes} bytes at ${hex(part.address)}`).join('\n');
-  const reset = info.reset === 'manual'
-    ? 'Manual reset: before you press OK, hold BOOT, tap RESET, then release BOOT. The board must already be in download mode.'
-    : `The board is reset into download mode next (${RESET_LABELS[info.reset]}).`;
-  return `Upload to ${info.label}\n\n` +
-    `Source: ${displayName(sourceName)}\n\n` +
-    `Writes:\n${regions}\n\n` +
-    `The board's program is replaced. NVS (WiFi credentials, Preferences) and other data partitions are not erased.\n\n` +
-    `${reset}\n\nContinue?`;
-}
+type Source = 'canvas' | 'file';
+
+interface LocalImage { name: string; bytes: Uint8Array }
 
 /** The compile returns the merged flash image base64-encoded. */
 function decodeCompiledImage(program: string): Uint8Array {
@@ -140,6 +127,9 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
     setBusy(true); setError(''); setStatus('Choose the serial port for the board…');
     try {
       const chosen: SerialPortLike = await serial.requestPort();
+      // Read after the picker, so requestPort stays the first await. A hint only: the chip check decides.
+      const port = identifyEsp32Port(usbIdsOf(chosen));
+      setStatus(describeEsp32Port(port));
       let image: Uint8Array;
       if (target) {
         setStatus(`Compiling ${target.name || spec.label}…`);
@@ -155,7 +145,7 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
       }
       const result = await uploadEsp32(board, image, {
         connect: (mode, log) => connectEsp32(chosen, mode, log),
-        confirm: async (info) => window.confirm(confirmText(info, sourceName)),
+        confirm: async (info) => window.confirm(confirmText(info, sourceName, board, port)),
         onStatus: (message) => setStatus(displayName(message)),
       }, selectedReset);
       const relocated = result.bootloaderRelocatedFrom !== null
