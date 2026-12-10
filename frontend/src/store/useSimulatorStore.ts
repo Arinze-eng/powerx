@@ -2390,12 +2390,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           serialCallback(outcome.output.replace(/\r?\n/g, '\r\n'));
         }
         if (outcome.ok) {
-          const code = outcome.exitCode ?? 0;
-          serialCallback(
-            code === 0
-              ? '\r\n[Velxio] Program finished.\r\n'
-              : `\r\n[Velxio] Program exited with code ${code}.\r\n`,
-          );
+          // No exit status means the program never ran (no entry point):
+          // say only why, never "Program finished."
+          const code = outcome.exitCode;
+          if (code != null) {
+            serialCallback(
+              code === 0
+                ? '\r\n[Velxio] Program finished.\r\n'
+                : `\r\n[Velxio] Program exited with code ${code}.\r\n`,
+            );
+          }
           if (outcome.error) serialCallback(`[Velxio] ${outcome.error}\r\n`);
         } else {
           serialCallback(`\r\n[Velxio] ${outcome.error ?? 'Raspberry Pi run failed.'}\r\n`);

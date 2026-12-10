@@ -782,6 +782,11 @@ class CompileResponse(BaseModel):
     # every other board, and for a Pi request the builder could not run.
     program_stdout: str | None = None
     program_exit: int | None = None
+    # Which runner executed the program in the builder (e.g. the QEMU boot
+    # for ESP32), and why it could not run it when it did not. The compile
+    # log shows program_error; a failed run does not fail the compile.
+    program_runner: str | None = None
+    program_error: str | None = None
     error: str | None = None
     core_install_log: str | None = None
     # P2 — set when a manifest-scoped compile only succeeded after the

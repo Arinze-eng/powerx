@@ -132,6 +132,18 @@ export function isCompiledProgramStale(board: BoardInstance): boolean {
   return board.compiledSourceHash !== currentSourceFingerprint(board);
 }
 
+/**
+ * Compile-log lines for a program the GitHub builder could not run (for
+ * example the ESP32 QEMU boot failed). The compile itself succeeded, so this
+ * is a note for the log only. Empty when the builder ran it or said nothing.
+ */
+export function programErrorLines(result: { program_error?: string | null }): string[] {
+  const text = (result.program_error ?? '').trim();
+  if (!text) return [];
+  const [first, ...rest] = text.split('\n');
+  return [`Program not run in the builder: ${first}`, ...rest].filter((line) => line.trim());
+}
+
 export type BoardCompileOutcome =
   | {
       ok: true;
@@ -208,6 +220,8 @@ export async function compileBoardForFlash(
       for (const line of text.split('\n')) if (line.trim()) onLine(line);
       return { ok: false, error: result.error || 'Compilation failed', elapsedMs };
     }
+    // The build worked; a program the builder could not run is a note, not a failure.
+    for (const line of programErrorLines(result)) onLine(line);
     const program = result.hex_content ?? result.binary_content ?? null;
     if (!program) {
       return { ok: false, error: 'Compilation produced no program', elapsedMs };

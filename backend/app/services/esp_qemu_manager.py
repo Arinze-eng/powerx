@@ -31,6 +31,7 @@ import tempfile
 import time
 from typing import Callable, Awaitable
 from app.services.wifi_status_parser import SerialStatusLines
+from app.services.esp32_flash_image import pad_to_flash_size
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,16 @@ _MACHINE: dict[str, tuple[str, str]] = {
 }
 
 EventCallback = Callable[[str, dict], Awaitable[None]]
+
+
+def flash_image_bytes(firmware_b64: str) -> bytes:
+    """Decode a base64 flash image and pad it to a size QEMU accepts.
+
+    Compiles trim the trailing 0xFF padding, and QEMU refuses a raw image
+    that is not 2/4/8/16 MB ("only 2, 4, 8, 16 MB flash images are
+    supported"), so the subprocess path pads here like the in-process bridge.
+    """
+    return pad_to_flash_size(base64.b64decode(firmware_b64))
 
 
 def _find_free_port() -> int:
@@ -204,7 +215,7 @@ class EspQemuManager:
         firmware_path: str | None = None
         if firmware_b64:
             try:
-                firmware_bytes = base64.b64decode(firmware_b64)
+                firmware_bytes = flash_image_bytes(firmware_b64)
                 tmp = tempfile.NamedTemporaryFile(suffix='.bin', delete=False)
                 tmp.write(firmware_bytes)
                 tmp.close()

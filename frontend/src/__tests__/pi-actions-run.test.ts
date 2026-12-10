@@ -49,6 +49,41 @@ describe('piRunOutputFrom', () => {
     expect(out.output).toContain('invalid syntax');
   });
 
+  it('shows the build log, not an empty terminal, when the run never started', () => {
+    // Syntax check failed: the builder sends no program_stdout at all.
+    const out = piRunOutputFrom(
+      build({ success: false, stdout: 'SyntaxError: bad', error: 'check failed' }),
+    );
+    expect(out.output).toBe('SyntaxError: bad');
+    expect(out.exitCode).toBeUndefined();
+  });
+
+  it('reports a run stopped at the time limit as exit 124 with the reason', () => {
+    const out = piRunOutputFrom(
+      build({
+        program_stdout: 'tick\ntick\n',
+        program_exit: 124,
+        program_error: 'Stopped after 120 s: the program did not exit.',
+      }),
+    );
+    expect(out.ok).toBe(true);
+    expect(out.exitCode).toBe(124);
+    expect(out.error).toBe('Stopped after 120 s: the program did not exit.');
+  });
+
+  it('gives the missing-entry reason and no exit status when nothing ran', () => {
+    const out = piRunOutputFrom(
+      build({
+        program_exit: null,
+        program_error: 'No runnable Python entry point (add a main.py).',
+      }),
+    );
+    expect(out.ok).toBe(true);
+    expect(out.exitCode ?? null).toBeNull();
+    expect(out.output).toBe('');
+    expect(out.error).toBe('No runnable Python entry point (add a main.py).');
+  });
+
   it('keeps program output on a failed run so the traceback is visible', () => {
     const out = piRunOutputFrom(
       build({ success: false, program_stdout: 'ValueError: boom\n', error: 'exit 1' }),

@@ -27,6 +27,8 @@ export interface PiRunOutcome {
   error?: string;
   /** The program's exit status, when the builder reported one. */
   exitCode?: number | null;
+  /** Why the program did not finish normally (e.g. stopped at the time limit). */
+  error?: string;
 }
 
 /** True when this board is a QEMU-Linux Pi (Zero/1/2/3/4/5), not a Pico. */
@@ -44,6 +46,9 @@ export function isPiLinuxBoard(board: Pick<BoardInstance, 'boardKind'> | undefin
  */
 export function piRunOutputFrom(result: CompileResult): PiRunOutcome {
   const program = typeof result.program_stdout === 'string' ? result.program_stdout : null;
+  // Why the program did not run to an exit (no entry point, stopped at the
+  // time limit). Written to the monitor; it is not a compile failure.
+  const runError = result.program_error?.trim() || undefined;
   if (!result.success) {
     return {
       ok: false,
@@ -59,14 +64,16 @@ export function piRunOutputFrom(result: CompileResult): PiRunOutcome {
       ok: true,
       output: '',
       error:
+        runError ??
         'The Raspberry Pi build succeeded but produced no program output. ' +
-        'Add a main.py, or update the builder workflow to run the program.',
+          'Add a main.py, or update the builder workflow to run the program.',
     };
   }
   return {
     ok: true,
     output: program,
     exitCode: result.program_exit ?? null,
+    error: runError,
   };
 }
 

@@ -71,6 +71,11 @@ export interface CompileResult {
   program_stdout?: string | null;
   /** The program's exit status, when the builder reported one. */
   program_exit?: number | null;
+  /** Which runner executed the program in the builder, when it reported one. */
+  program_runner?: string | null;
+  /** Why the builder could not run the program. Shown in the compile log;
+   * never fails the compile. */
+  program_error?: string | null;
   error?: string;
   core_install_log?: string;
   /** P2.4 — the manifest is missing libraries the build really used. */

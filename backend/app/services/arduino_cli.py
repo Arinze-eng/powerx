@@ -529,6 +529,19 @@ def esp32_fqbn_with_options(
     return (base + ":" + ",".join(options) if options else base), added
 
 
+def esp32_bootloader_offset(fqbn: str) -> int:
+    """Flash offset of the second-stage bootloader for an ESP32 FQBN.
+
+    ESP32 and ESP32-S2 boot from 0x1000. ESP32-S3, C3, C6 and H2 boot from
+    0x0. Confirmed by booting the same Arduino-ESP32 build in Espressif QEMU:
+    an S3 image with the bootloader at 0x1000 fails with "invalid header".
+    """
+    variant = fqbn.split(":")[2].lower() if fqbn.count(":") >= 2 else fqbn.lower()
+    if any(tag in variant for tag in ("s3", "c3", "c6", "h2")):
+        return 0x0
+    return 0x1000
+
+
 class ArduinoCLIService:
     # Board manager URLs for cores that aren't built-in
     CORE_URLS: dict[str, str] = {
@@ -1217,8 +1230,9 @@ class ArduinoCLIService:
 
                         # Merge individual .bin files into a single 4MB flash image in pure Python.
                         # Flash layout differs by chip:
-                        #   ESP32 / ESP32-S3 (Xtensa): 0x1000 bootloader | 0x8000 partitions | 0x10000 app
-                        #   ESP32-C3 (RISC-V):         0x0000 bootloader | 0x8000 partitions | 0x10000 app
+                        #   ESP32 / ESP32-S2 (Xtensa): 0x1000 bootloader | 0x8000 partitions | 0x10000 app
+                        #   ESP32-S3 / C3 / C6 / H2:   0x0000 bootloader | 0x8000 partitions | 0x10000 app
+                        # (esp32_bootloader_offset; S3 at 0x1000 fails "invalid header" in QEMU.)
                         # QEMU lcgamboa requires exactly 2/4/8/16 MB flash — raw app binary won't boot.
                         if not merged_file.exists() and bin_file.exists() and bootloader_file.exists() and partitions_file.exists():
                             print("[ESP32] Merging binaries into the flash image (pure Python)...")
@@ -1228,7 +1242,7 @@ class ArduinoCLIService:
                                 # bootloader header declares.
                                 FLASH_SIZE = esp32_flash_bytes
                                 flash = bytearray(b'\xff' * FLASH_SIZE)
-                                bootloader_offset = 0x0000 if self._is_esp32c3_board(board_fqbn) else 0x1000
+                                bootloader_offset = esp32_bootloader_offset(board_fqbn)
                                 for offset, path in [
                                     (bootloader_offset, bootloader_file),
                                     (0x8000,            partitions_file),
