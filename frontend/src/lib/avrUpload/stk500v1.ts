@@ -17,6 +17,7 @@ const CMD_TIMEOUT_MS = 1000;
 const PAGE_TIMEOUT_MS = 3000;
 
 async function command(link: AvrLink, bytes: number[], replyLength: number, timeoutMs: number, what: string): Promise<Uint8Array> {
+  link.drain();
   await link.write(Uint8Array.from(bytes));
   const reply = await link.read(replyLength + 2, timeoutMs);
   if (!reply) throw new AvrUploadError('protocol', `The bootloader did not answer ${what}.`);
@@ -31,7 +32,13 @@ async function sync(link: AvrLink): Promise<void> {
     link.drain();
     await link.write(Uint8Array.of(0x30, 0x20));
     const reply = await link.read(2, SYNC_READ_MS);
-    if (reply && reply[0] === INSYNC && reply[1] === OK) return;
+    if (reply && reply[0] === INSYNC && reply[1] === OK) {
+      // Earlier sync attempts sent during boot may still be answered. Let those
+      // replies arrive and drop them, or the next command reads a stale 14 10.
+      await link.sleep(SYNC_READ_MS);
+      link.drain();
+      return;
+    }
   }
   throw new AvrUploadError(
     'sync',

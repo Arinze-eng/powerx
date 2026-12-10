@@ -51,7 +51,13 @@ export class WebSerialLink implements AvrLink {
   /** Open the port at `baud` and start reading. */
   static async open(port: SerialPortLike, baud: number): Promise<WebSerialLink> {
     await port.open({ baudRate: baud, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
-    return new WebSerialLink(port);
+    try {
+      return new WebSerialLink(port);
+    } catch (error) {
+      // Do not leave the port open when the link cannot be built on it.
+      await port.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   private async pump(): Promise<void> {

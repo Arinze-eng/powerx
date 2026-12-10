@@ -13,7 +13,7 @@ const START = 0x1b;
 const TOKEN = 0x0e;
 const SEQ = 1;
 const SYNC_ATTEMPTS = 30;
-const SYNC_TIMEOUT_MS = 300;
+const SYNC_TIMEOUT_MS = 600;
 const CMD_TIMEOUT_MS = 1000;
 const PAGE_TIMEOUT_MS = 3000;
 
@@ -74,6 +74,12 @@ async function sync(link: AvrLink): Promise<void> {
     link.drain();
     try {
       await exchange(link, [CMD_SIGN_ON], SYNC_TIMEOUT_MS, 'sign-on');
+      if (attempt > 0) {
+        // A retried sign-on can leave a late reply in flight. Let it land and
+        // drop it so the next command does not read it as its own answer.
+        await link.sleep(SYNC_TIMEOUT_MS);
+        link.drain();
+      }
       return;
     } catch (error) {
       // Noise or a half-frame from the reset: try again. Anything else is fatal.

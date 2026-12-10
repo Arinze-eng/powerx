@@ -341,3 +341,41 @@ describe('WebSerialLink', () => {
     await link.close();
   });
 });
+
+describe('WebSerialLink reset and open', () => {
+  it('pulses DTR low-high-low with RTS low around the reset', async () => {
+    const calls: Array<{ dtr?: boolean; rts?: boolean }> = [];
+    const port: SerialPortLike = {
+      readable: new ReadableStream<Uint8Array>(),
+      writable: new WritableStream<Uint8Array>(),
+      open: async () => undefined,
+      close: async () => undefined,
+      setSignals: async (signals) => {
+        calls.push({ dtr: signals.dataTerminalReady, rts: signals.requestToSend });
+      },
+    };
+    const link = await WebSerialLink.open(port, 115200);
+    await link.resetBoard();
+    expect(calls).toEqual([
+      { dtr: false, rts: false },
+      { dtr: true, rts: undefined },
+      { dtr: false, rts: undefined },
+    ]);
+    await link.close();
+  });
+
+  it('closes the port when the streams are missing', async () => {
+    let closed = 0;
+    const port: SerialPortLike = {
+      readable: null,
+      writable: null,
+      open: async () => undefined,
+      close: async () => {
+        closed++;
+      },
+      setSignals: async () => undefined,
+    };
+    await expect(WebSerialLink.open(port, 115200)).rejects.toMatchObject({ kind: 'input' });
+    expect(closed).toBe(1);
+  });
+});
