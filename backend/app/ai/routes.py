@@ -627,7 +627,8 @@ def _sanitise_messages(messages: list[_Message]) -> list[dict[str, Any]]:
             continue
         content = _content_parts(m, images)
         chars = _text_chars(content)
-        if chars > limits.MAX_MESSAGE_CHARS:
+        message_limit = limits.MAX_TOOL_MESSAGE_CHARS if m.role == "tool" else limits.MAX_MESSAGE_CHARS
+        if chars > message_limit:
             raise HTTPException(status_code=413, detail="A message is too long.")
         total += chars
         item: dict[str, Any] = {"role": m.role, "content": content}

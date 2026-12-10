@@ -8,6 +8,10 @@ the backend refuses the turn the client is still running.
 
 MAX_MESSAGES = 12_000
 MAX_MESSAGE_CHARS = 60_000
+# Tool results include a JSON envelope with escaped newlines and may therefore
+# be longer than the underlying component reference. Keep this separately
+# bounded, with headroom for catalogue growth; user text remains at 60k.
+MAX_TOOL_MESSAGE_CHARS = 120_000
 # Per-request guard. The client trims the transcript (see `trim_history` in
 # AssistantPanel.tsx) so a long session never reaches this: it is a backstop
 # against a malformed client, not the normal ceiling.

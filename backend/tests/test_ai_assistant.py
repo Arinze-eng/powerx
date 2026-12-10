@@ -909,3 +909,47 @@ def test_list_parts_advertises_category_and_ratings():
 
     described = next(t for t in ACT_TOOLS if t["function"]["name"] == "describe_part")
     assert "ratings" in described["function"]["description"].lower()
+
+
+def test_real_component_skill_round_trip_fits_and_unblocks_tools(app_env):
+    """The JSON tool envelope adds ~1,200 characters to the real skill.
+
+    Exercise the same skill -> model continuation the browser sends: testing the
+    raw skill length alone missed the 413 seen by users.
+    """
+    client, svc, seen = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+    skill = client.get('/api/assistant/skill')
+    assert skill.status_code == 200, skill.text
+    content = skill.json()['content']
+    # ensure_ascii=False and compact separators match JSON.stringify in the browser.
+    result = json.dumps({"loaded": True, "chars": len(content), "content": content},
+                        ensure_ascii=False, separators=(',', ':'))
+    messages = [
+        {"role": "user", "content": "Design led blinking light using esp32"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "skill1", "type": "function", "function": {"name": "read_component_skill", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "skill1", "content": result},
+    ]
+    response = client.post('/api/assistant/complete', json={"mode": "act", "messages": messages})
+    assert response.status_code == 200, response.text
+    assert response.json()['message']['content'] == 'from model'
+    names = {t['function']['name'] for t in seen[-1]['body']['tools']}
+    assert {'add_component', 'add_wire', 'compile', 'probe_voltage'} <= names
+    assert seen[-1]['body']['messages'][-1]['content'] == result
+
+
+def test_per_message_caps_still_reject_oversized_user_and_tool(app_env):
+    from app.ai import limits
+    client, svc, _ = app_env
+    svc.store.update_settings({"model": "gpt-test"})
+    ep = svc.store.create_endpoint("m", "https://up.example/v1")
+    svc.store.create_key(ep, "sk-abcdefgh0001", "")
+    for role, size in [('user', limits.MAX_MESSAGE_CHARS), ('tool', limits.MAX_TOOL_MESSAGE_CHARS)]:
+        message = {'role': role, 'content': 'x' * (size + 1)}
+        if role == 'tool':
+            message['tool_call_id'] = 'call1'
+        response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': [message]})
+        assert response.status_code == 413, (role, response.text)

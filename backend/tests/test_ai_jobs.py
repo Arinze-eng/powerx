@@ -966,3 +966,13 @@ def test_job_access_uses_only_existing_unblocked_account():
             with pytest.raises(jobs.JobAccessDenied):
                 await jobs._require_job_access(Conn(owner), "owner")
     run(check())
+
+
+def test_real_component_skill_does_not_exceed_generated_message_limit(monkeypatch):
+    svc = Service([{'tool_calls': [call('read_component_skill', 'skill')]}, {'content': 'Done'}])
+    setup(monkeypatch, svc)
+    state = job()
+    run(jobs._execute(None, state))
+    assert state['status'] == 'completed'
+    assert len(state['messages'][2]['content']) > jobs.limits.MAX_MESSAGE_CHARS
+    assert any(t['function']['name'] == 'add_component' for t in svc.calls[1][1])

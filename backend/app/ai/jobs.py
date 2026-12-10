@@ -564,7 +564,8 @@ def _check_conversation(messages):
                         if isinstance(part, dict) and isinstance(part.get("text"), str))
         else:
             count = 0
-        if count > limits.MAX_MESSAGE_CHARS:
+        message_limit = limits.MAX_TOOL_MESSAGE_CHARS if message.get("role") == "tool" else limits.MAX_MESSAGE_CHARS
+        if count > message_limit:
             raise ValueError("Conversation message exceeds the size limit")
         total += count
     if total > limits.MAX_TOTAL_CHARS:
