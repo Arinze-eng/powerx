@@ -18,6 +18,8 @@ export interface SerialPortLike {
   open(options: SerialOptions): Promise<void>;
   close(): Promise<void>;
   setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void>;
+  /** The USB ids of the port, when it is a USB device. */
+  getInfo?(): { usbVendorId?: number; usbProductId?: number };
 }
 
 export interface SerialLike {

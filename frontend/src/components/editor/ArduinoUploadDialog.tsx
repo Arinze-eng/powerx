@@ -6,8 +6,10 @@ import { compileBoardForFlash } from '../../utils/boardCompile';
 import { AvrUploadError } from '../../lib/avrUpload/avrLink';
 import { AVR_BOARDS, type AvrBoardKind } from '../../lib/avrUpload/boards';
 import { parseIntelHex, pagesToWrite } from '../../lib/avrUpload/intelHex';
-import { uploadAvrHex, type UploadInfo } from '../../lib/avrUpload/uploadAvr';
+import { uploadAvrHex } from '../../lib/avrUpload/uploadAvr';
 import { WebSerialLink, getSerial, type SerialPortLike } from '../../lib/avrUpload/webSerialLink';
+import { describePort, identifyPort, usbIdsOf } from '../../lib/avrUpload/usbPortIdentity';
+import { confirmText, displayName } from '../../lib/avrUpload/uploadPrompt';
 import './ArduinoUploadDialog.css';
 
 /** Far above any Uno, Nano or Mega image (flash is 256 KiB at most). */
@@ -16,19 +18,6 @@ export const MAX_ARDUINO_HEX_BYTES = 2 * 1024 * 1024;
 type Source = 'canvas' | 'file';
 
 interface LocalHex { name: string; text: string; pages: number; bytes: number }
-
-function displayName(value: string): string {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '?').slice(0, 120);
-}
-
-function confirmText(info: UploadInfo, sourceName: string): string {
-  return `Upload to ${info.label}\n\n` +
-    `Source: ${displayName(sourceName)}\n` +
-    `Writes ${info.pages} flash page(s), ${info.bytes} bytes from address 0. ` +
-    `The board's existing program is replaced. Flash after those bytes is not erased, so old code may remain past the new program's end.\n\n` +
-    `The board is reset into its bootloader next. Its signature is checked before any write; a different board is refused.\n\n` +
-    `Continue?`;
-}
 
 export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -86,6 +75,10 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
     setBusy(true); setError(''); setStatus('Choose the serial port for the board…');
     try {
       const chosen: SerialPortLike = await serial.requestPort();
+      // No USB filter: a clone or a bridge chip must stay selectable, and the
+      // ids are only a hint. Read after the picker, so requestPort stays first.
+      const port = identifyPort(usbIdsOf(chosen));
+      setStatus(describePort(port));
       let hex: string;
       if (target) {
         setStatus(`Compiling ${target.name || spec.label}…`);
@@ -101,7 +94,7 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
       }
       const result = await uploadAvrHex(board, hex, {
         openLink: (baud) => WebSerialLink.open(chosen, baud),
-        confirm: async (info) => window.confirm(confirmText(info, sourceName)),
+        confirm: async (info) => window.confirm(confirmText(info, sourceName, port)),
         onStatus: (message) => setStatus(message),
       });
       setStatus(`Uploaded ${result.pages} page(s), ${result.bytes} bytes at ${result.baud} baud. The board was restarted. This confirms the bootloader accepted the program, not that the program works.`);

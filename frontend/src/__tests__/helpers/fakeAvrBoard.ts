@@ -24,6 +24,8 @@ export interface FakeAvrSpec {
   autoReset?: boolean;
   /** Stop answering after this many flash pages, as a cable drop would. */
   dropAfterPages?: number;
+  /** The USB ids the port reports. Omitted means the port reports none. */
+  usb?: { vendorId: number; productId: number };
 }
 
 export interface FakeAvrPage {
@@ -346,6 +348,11 @@ class FakePort implements SerialPortLike {
   async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {
     if (!this.opened) throw new DOMException('The port is not open.', 'InvalidStateError');
     if (signals.dataTerminalReady !== undefined) this.board.setDtr(signals.dataTerminalReady);
+  }
+
+  getInfo(): { usbVendorId?: number; usbProductId?: number } {
+    const usb = this.board.spec.usb;
+    return usb ? { usbVendorId: usb.vendorId, usbProductId: usb.productId } : {};
   }
 
   emit(bytes: Uint8Array): void {

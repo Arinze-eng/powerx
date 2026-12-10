@@ -11,6 +11,7 @@ import { AvrUploadError } from '../lib/avrUpload/avrLink';
 import type { AvrBoardKind } from '../lib/avrUpload/boards';
 import { uploadAvrHex } from '../lib/avrUpload/uploadAvr';
 import { WebSerialLink } from '../lib/avrUpload/webSerialLink';
+import { identifyPort, portMismatch, usbIdsOf } from '../lib/avrUpload/usbPortIdentity';
 import { FakeAvrBoard, type FakeAvrSpec, toIntelHex } from './helpers/fakeAvrBoard';
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -175,5 +176,52 @@ describe('Arduino Mega 2560 over stk500boot (STK500 v2)', () => {
     expect(error.written).toBe(false);
     expect(board.pages).toEqual([]);
     expect(firstDiff(board.flash, old)).toBe(-1);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('USB port identity against the fake boards', () => {
+  it('identifies a Nano on a CH340 bridge only as a bridge, and the upload still completes', async () => {
+    const board = new FakeAvrBoard({ ...NANO_115, usb: { vendorId: 0x1a86, productId: 0x7523 } });
+
+    const identity = identifyPort(usbIdsOf(board.createPort()));
+    expect(identity.kind).toBe('bridge');
+    expect(portMismatch('arduino-nano', identity)).toBeNull();
+
+    const result = await upload('arduino-nano', board, SMALL_PROGRAM);
+    expect(result.baud).toBe(115200);
+    expect(board.pages.length).toBe(3);
+  }, TEST_TIMEOUT_MS);
+
+  it('identifies a Mega port as a Mega, so picking it for the Mega raises no mismatch', async () => {
+    const board = new FakeAvrBoard({ ...MEGA, usb: { vendorId: 0x2341, productId: 0x0042 } });
+
+    const identity = identifyPort(usbIdsOf(board.createPort()));
+    expect(identity).toMatchObject({ kind: 'official', board: 'arduino-mega' });
+    expect(portMismatch('arduino-mega', identity)).toBeNull();
+
+    await upload('arduino-mega', board, MEGA_PROGRAM);
+    expect(board.pages.length).toBe(3);
+  }, TEST_TIMEOUT_MS);
+
+  it('flags a Mega port picked as an Uno, and an Uno upload to it writes nothing', async () => {
+    const board = new FakeAvrBoard({ ...MEGA, usb: { vendorId: 0x2341, productId: 0x0042 } });
+    const old = board.flash.slice();
+
+    const identity = identifyPort(usbIdsOf(board.createPort()));
+    expect(portMismatch('arduino-uno', identity)).toContain('Arduino Mega 2560 R3');
+
+    // The Uno protocol gets no sensible answer from a stk500boot board.
+    const error = await failure(upload('arduino-uno', board, SMALL_PROGRAM));
+    expect(error.written).toBe(false);
+    expect(board.pages).toEqual([]);
+    expect(firstDiff(board.flash, old)).toBe(-1);
+  }, TEST_TIMEOUT_MS);
+
+  it('uploads normally when the port reports no USB ids at all', async () => {
+    const board = new FakeAvrBoard(UNO);
+
+    expect(identifyPort(usbIdsOf(board.createPort())).kind).toBe('unknown');
+    await upload('arduino-uno', board, SMALL_PROGRAM);
+    expect(board.pages.length).toBe(3);
   }, TEST_TIMEOUT_MS);
 });
