@@ -22,6 +22,7 @@ describe('ArduinoUploadDialog', () => {
     try {
       await m.render();
       expect(m.node.textContent).toContain('no Web Serial support');
+      expect(m.node.querySelector('.arduino-upload-footer')?.textContent).toContain('Web Serial unavailable');
       const select = m.node.querySelector<HTMLSelectElement>('#arduino-upload-board')!;
       await act(async () => {
         select.value = 'arduino-uno';

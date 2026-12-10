@@ -171,8 +171,7 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
       </section>
 
       {!serialAvailable && <p className="arduino-upload-warning">This browser has no Web Serial support. Use desktop Chrome or Edge.</p>}
-      {(status || error) && <div className="arduino-upload-status" role="status" aria-live="polite"><strong>{status}</strong>{error && <p role="alert" className="arduino-upload-error">{error}</p>}</div>}
-      <footer className="arduino-upload-footer"><span>{busy ? 'Working…' : 'Choose the port, review, then upload'}</span><button type="button" className="arduino-upload-primary" disabled={!canUpload} onClick={() => void upload()}>Choose port &amp; upload</button></footer>
+      <footer className="arduino-upload-footer">{(status || error) && <div className="arduino-upload-status" role="status" aria-live="polite"><strong>{status}</strong>{error && <p role="alert" className="arduino-upload-error">{error}</p>}</div>}<span>{!serialAvailable ? 'Web Serial unavailable. Use desktop Chrome or Edge.' : busy ? 'Working…' : 'Choose the port, review, then upload'}</span><button type="button" className="arduino-upload-primary" disabled={!canUpload} onClick={() => void upload()}>Choose port &amp; upload</button></footer>
     </div>
   </div>;
 }

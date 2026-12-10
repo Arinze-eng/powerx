@@ -1,5 +1,17 @@
-.esp32-upload-overlay { position: fixed; inset: 0; z-index: 9700; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(4, 10, 20, .74); backdrop-filter: blur(5px); }
-.esp32-upload-panel { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; outline: none; border: 1px solid var(--wb-7); border-radius: 16px; background: var(--wb-3); color: var(--wb-13); box-shadow: var(--shadow-4); font: 13px/1.5 system-ui, sans-serif; }
+.esp32-upload-overlay {
+  position: fixed; inset: 0; z-index: 9700; display: flex; align-items: center; justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(4, 10, 20, .74); backdrop-filter: blur(5px);
+}
+.esp32-upload-panel {
+  width: min(640px, 100%); min-height: 0;
+  max-height: calc(100vh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  outline: none; border: 1px solid var(--wb-7); border-radius: 16px;
+  background: var(--wb-3); color: var(--wb-13); box-shadow: var(--shadow-4); font: 13px/1.5 system-ui, sans-serif;
+}
 .esp32-upload-header { display: flex; justify-content: space-between; gap: 16px; padding: 24px 26px 18px; border-bottom: 1px solid var(--wb-6); }
 .esp32-upload-header h2 { font-size: 21px; margin: 3px 0; }
 .esp32-upload-header p, .esp32-upload-note { color: var(--wb-10); }
@@ -15,9 +27,16 @@
 .esp32-upload-primary { padding: 9px 13px; border: 1px solid var(--wb-7); border-radius: 8px; background: var(--wb-5); color: var(--wb-13); font: inherit; font-weight: 600; cursor: pointer; }
 .esp32-upload-primary { background: var(--color-action-primary); border-color: transparent; color: var(--color-action-primary-fg); }
 .esp32-upload-panel button:disabled { opacity: .48; cursor: not-allowed; }
-.esp32-upload-status { margin: 16px 26px 0; padding: 12px; border: 1px solid var(--wb-6); border-radius: 8px; }
+.esp32-upload-status { flex: 1 0 100%; min-width: 0; max-height: min(120px, 20vh); overflow-y: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid var(--wb-6); border-radius: 8px; }
 .esp32-upload-error { color: var(--color-feedback-error); white-space: pre-wrap; }
-.esp32-upload-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 20px 26px; color: var(--wb-10); font-size: 12px; }
+.esp32-upload-footer {
+  position: sticky; bottom: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 16px 26px; border-top: 1px solid var(--wb-6); background: var(--wb-3);
+  color: var(--wb-10); font-size: 12px;
+}
+/* On very short screens, keep the entire footer reachable in the main scroll area. */
+@media (max-height: 440px) { .esp32-upload-footer { position: static; } }
 
 .esp32-upload-note { overflow-wrap: anywhere; }
 .esp32-upload-sources { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }

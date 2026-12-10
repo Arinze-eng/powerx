@@ -224,8 +224,7 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
       </section>
 
       {!serialAvailable && <p className="esp32-upload-warning">This browser has no Web Serial support. Use desktop Chrome or Edge.</p>}
-      {(status || error) && <div className="esp32-upload-status" role="status" aria-live="polite"><strong>{status}</strong>{error && <p role="alert" className="esp32-upload-error">{error}</p>}</div>}
-      <footer className="esp32-upload-footer"><span>{busy ? 'Working…' : 'Choose the port, review, then upload'}</span><button type="button" className="esp32-upload-primary" disabled={!canUpload} onClick={() => void upload()}>Choose port &amp; upload</button></footer>
+      <footer className="esp32-upload-footer">{(status || error) && <div className="esp32-upload-status" role="status" aria-live="polite"><strong>{status}</strong>{error && <p role="alert" className="esp32-upload-error">{error}</p>}</div>}<span>{!serialAvailable ? 'Web Serial unavailable. Use desktop Chrome or Edge.' : busy ? 'Working…' : 'Choose the port, review, then upload'}</span><button type="button" className="esp32-upload-primary" disabled={!canUpload} onClick={() => void upload()}>Choose port &amp; upload</button></footer>
     </div>
   </div>;
 }

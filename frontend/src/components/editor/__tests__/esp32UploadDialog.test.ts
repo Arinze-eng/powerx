@@ -30,6 +30,7 @@ describe('Esp32UploadDialog', () => {
     try {
       await m.render();
       expect(m.node.textContent).toContain('no Web Serial support');
+      expect(m.node.querySelector('.esp32-upload-footer')?.textContent).toContain('Web Serial unavailable');
       await choose(m.node.querySelector<HTMLSelectElement>('#esp32-upload-board')!, 'esp32-devkit-c-v4');
       const button = m.node.querySelector<HTMLButtonElement>('.esp32-upload-primary')!;
       expect(button.disabled).toBe(true);
