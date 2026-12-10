@@ -56,10 +56,12 @@ async def get_compiler_location() -> str:
             return 'server'
         if value == 'browser' and build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
             return value
+        if value == 'browser':
+            # Older deployments may have persisted this mode. It is not active
+            # in this build; show the usable server setting and allow recovery.
+            return 'server'
         if value != 'server':
-            # Never report an unsupported persisted mode as active. This also
-            # detects a row written by a newer/incompatible deployment.
-            raise HTTPException(503, 'Stored browser compiler setting is not available in this build.')
+            raise HTTPException(503, 'Stored compiler setting is not available in this build.')
         return value
     except HTTPException:
         raise

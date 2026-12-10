@@ -109,6 +109,7 @@ export function AdminPage() {
       <header className="admin-header">
         <h1>Assistant admin</h1>
         <div className="admin-header-actions">
+          <a href="/admin/announcements">Announcements</a>
           <button
             type="button"
             className="admin-btn"
@@ -224,6 +225,7 @@ function LoginForm({ onSignedIn }: { onSignedIn: () => void }) {
     <div className="admin-page admin-page--login">
       <form className="admin-card admin-login" onSubmit={submit}>
         <h1>Assistant admin</h1>
+        <p><a href="/admin/announcements">Manage announcements with an administrator account</a></p>
         <label className="admin-field">
           <span>Admin password</span>
           <input

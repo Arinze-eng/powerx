@@ -19,6 +19,11 @@ ENV = {
 }
 
 
+@pytest.fixture(autouse=True)
+def configured_jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "test-only-configured-secret")
+
+
 def test_config_requires_all_r2_values():
     with pytest.raises(esp32_bundle.BundleUnavailable) as err:
         esp32_bundle.r2_config_from_env({'R2_BUCKET': 'bkt'})
@@ -75,12 +80,12 @@ def test_entitled_user_compiles_on_server_whatever_the_location(monkeypatch, loc
     assert asyncio.run(compile_routes._esp32_compile_refusal(ESP32, 'paid-user')) is None
 
 
-def test_free_user_is_sent_to_browser_when_location_is_browser(monkeypatch):
+def test_free_user_is_denied_when_location_is_browser(monkeypatch):
     _patch_entitlement(monkeypatch, False)
     _patch_location(monkeypatch, 'browser')
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(ESP32, 'free-user'))
-    assert refusal.status_code == 409
-    assert b'esp32_browser_compiler_required' in refusal.body
+    assert refusal.status_code == 402
+    assert b'esp32_entitlement_required' in refusal.body
 
 
 def test_free_user_still_gets_paywall_when_location_is_server(monkeypatch):
@@ -91,13 +96,13 @@ def test_free_user_still_gets_paywall_when_location_is_server(monkeypatch):
     assert b'esp32_entitlement_required' in refusal.body
 
 
-def test_location_outage_fails_closed_for_free_users_only(monkeypatch):
+def test_location_does_not_grant_free_users_access(monkeypatch):
     from fastapi import HTTPException as Http
     _patch_location(monkeypatch, Http(503, 'down'))
     _patch_entitlement(monkeypatch, False)
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(ESP32, 'free-user'))
-    assert refusal.status_code == 503
-    assert b'esp32_compiler_setting_unavailable' in refusal.body
+    assert refusal.status_code == 402
+    assert b'esp32_entitlement_required' in refusal.body
     _patch_entitlement(monkeypatch, True)
     assert asyncio.run(compile_routes._esp32_compile_refusal(ESP32, 'paid-user')) is None
 
@@ -122,46 +127,13 @@ def test_bundle_unavailable_while_capability_is_off(client, monkeypatch):
     assert r.status_code == 409 and r.json()['code'] == 'browser_compiler_unavailable'
 
 
-def test_bundle_requires_sign_in(client):
-    client.state['user'] = None
-    r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 403 and r.json()['code'] == 'sign_in_required'
-
-
-def test_paid_user_is_refused_the_bundle(client, monkeypatch):
-    _patch_entitlement(monkeypatch, True)
+@pytest.mark.parametrize("user,entitled", [(None, False), ("free-user", False), ("paid-user", True)])
+def test_bundle_disabled_for_everyone(client, monkeypatch, user, entitled):
+    client.state['user'] = user
+    _patch_entitlement(monkeypatch, entitled)
     _patch_location(monkeypatch, 'browser')
     r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 403 and r.json()['code'] == 'esp32_server_compile_entitled'
+    assert r.status_code == 409
+    assert r.json()['code'] == 'browser_compiler_unavailable'
     assert 'url' not in r.json()
-
-
-def test_bundle_needs_browser_location(client, monkeypatch):
-    _patch_entitlement(monkeypatch, False)
-    _patch_location(monkeypatch, 'server')
-    r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 409 and r.json()['code'] == 'esp32_browser_compiler_not_enabled'
-
-
-def test_free_user_gets_presigned_url_with_pinned_digest(client, monkeypatch):
-    _patch_entitlement(monkeypatch, False)
-    _patch_location(monkeypatch, 'browser')
-    config = esp32_bundle.r2_config_from_env(ENV)
-    monkeypatch.setattr(esp32_bundle, 'r2_config_from_env', lambda: config)
-    r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 200
     assert r.headers['cache-control'] == 'no-store'
-    body = r.json()
-    assert body['url'].startswith('https://acc123.r2.cloudflarestorage.com/bkt/esp32wasm.tar?')
-    assert body['sha256'] == esp32_bundle.BUNDLE_SHA256
-    assert body['sizeBytes'] == esp32_bundle.BUNDLE_BYTES
-    assert body['expiresInSeconds'] == 300
-
-
-def test_missing_r2_config_is_503_without_leaking_details(client, monkeypatch):
-    _patch_entitlement(monkeypatch, False)
-    _patch_location(monkeypatch, 'browser')
-    monkeypatch.setattr(esp32_bundle, 'r2_config_from_env', lambda: (_ for _ in ()).throw(esp32_bundle.BundleUnavailable('R2 secret missing')))
-    r = client.get('/compile/esp32-browser-bundle')
-    assert r.status_code == 503 and r.json()['code'] == 'esp32_bundle_unavailable'
-    assert 'secret' not in r.text.lower()

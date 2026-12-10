@@ -45,6 +45,17 @@ def require_auth_enabled() -> None:
         )
 
 
+def require_secure_jwt_secret() -> None:
+    """Fail closed for operations that must not trust the development key."""
+    if not crypto.jwt_secret_configured():
+        raise HTTPException(status_code=503, detail="Secure authentication is not configured.")
+
+
+def require_secure_jwt_for_esp32(entitlement: str) -> None:
+    if entitlement == billing_service.ESP32_ENTITLEMENT:
+        require_secure_jwt_secret()
+
+
 def _rate_limit(request: Request, bucket: str) -> None:
     wait = _auth_limiter.check(f"{bucket}:{client_ip(request)}", _AUTH_LIMIT, _AUTH_WINDOW_S)
     if wait is not None:

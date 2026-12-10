@@ -27,9 +27,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { getNextNews, type NewsPost } from '../../lib/newsSource';
+import { getNextNews, markNewsSeen, type NewsPost } from '../../lib/newsSource';
 import { reportNewsEvent, type NewsCloseVia } from '../../lib/newsEvents';
-import { markNewsShowing, markNewsNone, markNewsClosed } from '../../lib/newsGate';
+import { beginNewsFlow, markNewsShowing, markNewsNone, markNewsClosed } from '../../lib/newsGate';
 import { NewsMarkdown } from './NewsMarkdown';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import './NewsAnnouncer.css';
@@ -79,6 +79,7 @@ export function NewsAnnouncer() {
     showing.current = null;
     const visibleMs =
       s.visibleMs + (s.visibleSince !== null ? performance.now() - s.visibleSince : 0);
+    if (s.postId.startsWith('local:')) return;
     reportNewsEvent('close', s.postId, {
       via,
       durationMs: Math.round(visibleMs),
@@ -88,6 +89,7 @@ export function NewsAnnouncer() {
   }, []);
 
   useEffect(() => {
+    beginNewsFlow();
     let cancelled = false;
     const timer = setTimeout(() => {
       void getNextNews().then((p) => {
@@ -96,20 +98,23 @@ export function NewsAnnouncer() {
           markNewsNone();
           return;
         }
+        // The starter dialog may have timed out while the feed was slow.
+        // Do not open a late modal over it.
+        if (!markNewsShowing()) return;
         setPost(p);
         setExpanded(true);
-        markNewsShowing();
         showing.current = startShowing(p.id);
-        reportNewsEvent('impression', p.id);
+        if (!p.isLocalAnnouncement) reportNewsEvent('impression', p.id);
       });
     }, FETCH_DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (showing.current) endShowing('leave');
+      // Settle this visit's waiters and timers before another visit starts.
+      markNewsClosed();
     };
-    // No gate call in cleanup: a cancelled fetch leaves the gate
-    // 'pending', and whenNewsClear's pending timeout covers that path.
-  }, []);
+  }, [endShowing]);
 
   // Help ▸ What's new re-opens the last delivered post. Registered even
   // with nothing to show yet; the handler no-ops until a post arrives,
@@ -119,7 +124,7 @@ export function NewsAnnouncer() {
     return registerEditorCommand('help.whatsNew', () => {
       if (!showing.current) showing.current = startShowing(post.id);
       setExpanded(true);
-      reportNewsEvent('open', post.id, { via: 'menu' });
+      if (!post.isLocalAnnouncement) reportNewsEvent('open', post.id, { via: 'menu' });
     });
   }, [post]);
 
@@ -127,6 +132,7 @@ export function NewsAnnouncer() {
   // counted, and leaving the page still reports how the showing ended.
   useEffect(() => {
     if (!post || !expanded) return;
+    markNewsSeen(post);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       endShowing('escape');
@@ -184,7 +190,7 @@ export function NewsAnnouncer() {
         <div className="velxio-news-header">
           <div>
             <span className="velxio-news-kicker">
-              {t('news.kicker', "What's new")}
+              {post.isLocalAnnouncement ? 'Announcement' : t('news.kicker', "What's new")}
             </span>
             <h2 className="velxio-news-title">{post.title}</h2>
           </div>
@@ -197,18 +203,18 @@ export function NewsAnnouncer() {
           </button>
         </div>
         <div className="velxio-news-body" ref={bodyRef}>
-          <NewsMarkdown
-            onInteract={(kind, href) => {
-              if (showing.current) showing.current.interactions += 1;
-              reportNewsEvent(
-                kind === 'video' ? 'video_play' : 'link_click',
-                post.id,
-                { href },
-              );
-            }}
-          >
-            {post.body_md}
-          </NewsMarkdown>
+          {post.isLocalAnnouncement ? (
+            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{post.body_md}</div>
+          ) : (
+            <NewsMarkdown
+              onInteract={(kind, href) => {
+                if (showing.current) showing.current.interactions += 1;
+                reportNewsEvent(kind === 'video' ? 'video_play' : 'link_click', post.id, { href });
+              }}
+            >
+              {post.body_md}
+            </NewsMarkdown>
+          )}
         </div>
         <div className="velxio-news-footer">
           <button className="velxio-news-ok" onClick={() => close('button')}>

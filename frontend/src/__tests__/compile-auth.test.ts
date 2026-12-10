@@ -24,6 +24,23 @@ describe('compile bearer identity', () => {
     expect(compileAuthHeaders('/api/compile/start')).toEqual({});
   });
 
+  it('supports exact endpoints under a configured same-origin prefix only', () => {
+    window.__VELXIO_API_BASE__ = '/tenant/v2';
+    expect(compileAuthHeaders('/tenant/v2/compile/start')).toEqual({ Authorization: 'Bearer signed-in-token' });
+    expect(compileAuthHeaders(`${location.origin}/tenant/v2/compile/status/job-123`)).toEqual({ Authorization: 'Bearer signed-in-token' });
+    for (const url of ['/api/compile/start', '/tenant/v20/compile/start', '/tenant/v2/compile/status/../start?x=1', '/tenant/v2/compile/start?x=1', '//evil.example/tenant/v2/compile/start']) {
+      expect(compileAuthHeaders(url)).toEqual({});
+    }
+    window.__VELXIO_API_BASE__ = '/tenant/v1.0';
+    expect(compileAuthHeaders('/tenant/v1.0/compile/start')).toEqual({ Authorization: 'Bearer signed-in-token' });
+    window.__VELXIO_API_BASE__ = `${location.origin}/tenant/v2`;
+    expect(compileAuthHeaders('/tenant/v2/compile/esp32-browser-bundle')).toEqual({ Authorization: 'Bearer signed-in-token' });
+    for (const base of ['https://evil.example/tenant/v2', '/tenant/%2Fv2', '/tenant/v2?x=1', '/tenant/v2#fragment']) {
+      window.__VELXIO_API_BASE__ = base;
+      expect(compileAuthHeaders('/tenant/v2/compile/start')).toEqual({});
+    }
+  });
+
   it('sends identity on start and polling, and preserves anonymous requests', async () => {
     vi.useFakeTimers();
     http.post.mockResolvedValue({ data: { job_id: 'job-123' } });
@@ -39,6 +56,20 @@ describe('compile bearer identity', () => {
     await anonymous;
     expect(http.post.mock.calls[1][2].headers).toEqual({});
     expect(http.get.mock.calls[1][1].headers).toEqual({});
+  });
+
+  it('uses the configured prefix for real compile start and polling requests', async () => {
+    window.__VELXIO_API_BASE__ = '/tenant/api';
+    vi.useFakeTimers();
+    http.post.mockResolvedValue({ data: { job_id: 'job-123' } });
+    http.get.mockResolvedValue({ data: { state: 'done', result: { success: true, stdout: '', stderr: '' } } });
+    const run = compileCode([{ name: 'main.ino', content: '' }]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await run;
+    expect(http.post.mock.calls[0][0]).toBe('/tenant/api/compile/start');
+    expect(http.post.mock.calls[0][2].headers).toEqual({ Authorization: 'Bearer signed-in-token' });
+    expect(http.get.mock.calls[0][0]).toBe('/tenant/api/compile/status/job-123');
+    expect(http.get.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer signed-in-token' });
   });
 
   it('authenticates only the ticket and never the presigned download', async () => {
@@ -65,5 +96,21 @@ describe('compile bearer identity', () => {
     await run;
     expect(http.post.mock.calls[0][2].headers).toEqual({});
     expect(http.get.mock.calls[1][1].headers).toEqual({});
+  });
+});
+
+describe('compile status authorization failures', () => {
+  it.each([401, 402, 403, 503])('stops polling on terminal status %i', async (status) => {
+    vi.useFakeTimers();
+    http.post.mockResolvedValue({ data: { job_id: 'job-123' } });
+    http.isAxiosError.mockReturnValue(true);
+    http.get.mockRejectedValue({ response: { status, data: { code: status === 503 ? 'esp32_entitlement_unavailable' : 'esp32_entitlement_required', error: 'Access denied' } } });
+    const promise = compileCode([{ name: 'main.ino', content: '' }]);
+    const result = expect(promise).rejects.toThrow(status === 503 ? 'ESP32 access is temporarily unavailable' : 'Access denied');
+    await vi.advanceTimersByTimeAsync(1000);
+    await result;
+    expect(http.get).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(http.get).toHaveBeenCalledTimes(1);
   });
 });

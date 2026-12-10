@@ -9,12 +9,19 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.api.routes import compile as compile_routes
 from app.api.routes.compile import CompileRequest, _job_key
 
 
 def _files() -> list[dict[str, str]]:
     return [{'name': 'sketch.ino', 'content': 'void setup(){} void loop(){}'}]
+
+
+@pytest.fixture(autouse=True)
+def configured_jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "test-only-configured-secret")
 
 
 def test_same_inputs_same_key() -> None:

@@ -57,7 +57,7 @@ describe('browser ESP32 routing', () => {
     vi.stubGlobal('fetch', fetchSpy);
     const result = await compileEsp32InBrowser();
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/not available yet/);
+    expect(result.error).toMatch(/not available in this build/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -73,7 +73,7 @@ describe('browser ESP32 routing', () => {
     expect(mock.post).toHaveBeenCalledTimes(1);
     expect(mock.get).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/browser ESP32 compiler is not available yet/);
+    expect(result.error).toMatch(/browser ESP32 compiler is not available in this build/);
     expect(result.error).not.toMatch(/runs in the browser\./);
   });
 

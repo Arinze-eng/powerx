@@ -51,6 +51,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [reveals, setReveals] = useState<
     { at: string | null; admin: string | null; user: string | null }[]
@@ -202,6 +203,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
 
   const toggleEsp32Access = async (u: AdminUser) => {
     const currentlyActive = u.esp32CompileAccess;
+    if (currentlyActive && !window.confirm(`Revoke ESP32 access for ${u.email}, including any paid plan?`)) return;
     setBusyId(u.id);
     setError('');
     setNotice('');
@@ -218,11 +220,32 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
         esp32CompileAccess: esp32.active, esp32CompileExpiresAt: esp32.expiresAt ?? null,
       } : x));
       setNotice(currentlyActive ? `Revoked ESP32 compile access from ${u.email}.`
-        : `Granted 30 days of free ESP32 compile access to ${u.email}.`);
+        : `ESP32 compile access is active for ${u.email}. Check the expiry shown for its duration.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update ESP32 compile access.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const setAllEsp32 = async (grant: boolean) => {
+    const message = grant
+      ? 'Allow ESP32 compilation for existing accounts and lift bulk suspensions? New or expired bulk allowances last 30 days; repeating an active allowance does not extend it. Existing paid time is preserved and continues running. Future signups are not included.'
+      : 'Suspend ESP32 compilation for all existing accounts, including paid users? Paid time is preserved but continues running. Suspension also blocks later purchases until lifted by an admin. Future signups are not included.';
+    if (!window.confirm(message)) return;
+    setBulkBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await creditsApi.adminSetAllEsp32(grant);
+      // Invalidate any list response that started before the bulk change.
+      ++loadSequence.current;
+      setNotice(`${grant ? 'Allowed' : 'Suspended'} ESP32 access for ${result.changed.toLocaleString()} accounts. Refreshing the list.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update ESP32 access.');
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -293,6 +316,17 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
         </div>
       </div>
 
+      <div className="users-daily-free">
+        <div>
+          <h3>ESP32 compile access</h3>
+          <p className="users-muted">Allow all lifts bulk suspensions and gives existing accounts a 30-day allowance without shortening paid time; repeating it does not extend an active allowance. Suspend all blocks every existing account, including paid users and later purchases, until an admin acts. Paid time keeps running. Individual grant or revoke clears that user’s bulk override. Future signups are not included.</p>
+        </div>
+        <div className="users-tools">
+          <button type="button" className="users-btn" disabled={bulkBusy || busyId !== null} onClick={() => void setAllEsp32(true)}>Allow all (30 days)</button>
+          <button type="button" className="users-btn users-btn--block" disabled={bulkBusy || busyId !== null} onClick={() => void setAllEsp32(false)}>Suspend all</button>
+        </div>
+      </div>
+
       {error && <p className="users-error">{error}</p>}
       {notice && <p className="users-muted">{notice}</p>}
 
@@ -338,7 +372,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                       className="users-btn"
                       title="ESP32 compilation — free admin grant, no payment"
                       onClick={() => void toggleEsp32Access(u)}
-                      disabled={busyId === u.id}
+                      disabled={bulkBusy || busyId === u.id}
                     >
                       ESP32 ·{' '}
                       {u.esp32CompileAccess
@@ -374,7 +408,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                     type="button"
                     className="users-btn"
                     onClick={() => void grantCredits(u)}
-                    disabled={busyId === u.id}
+                    disabled={bulkBusy || busyId === u.id}
                   >
                     Grant
                   </button>
@@ -384,7 +418,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                     type="button"
                     className="users-btn"
                     onClick={() => void reveal(u)}
-                    disabled={busyId === u.id}
+                    disabled={bulkBusy || busyId === u.id}
                   >
                     {revealed[u.id] ? 'Hide code' : 'Reveal code'}
                   </button>

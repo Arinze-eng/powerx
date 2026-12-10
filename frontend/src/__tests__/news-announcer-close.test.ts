@@ -14,6 +14,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+// Each case represents a fresh page load; the real gate is module-scoped.
+vi.mock('../lib/newsGate', () => ({
+  beginNewsFlow: () => {},
+  markNewsShowing: () => true,
+  markNewsNone: () => {},
+  markNewsClosed: () => {},
+}));
 import { NewsAnnouncer } from '../components/layout/NewsAnnouncer';
 import { registerNewsSource } from '../lib/newsSource';
 import { registerNewsEventSink, type NewsEventDetail, type NewsEventKind } from '../lib/newsEvents';

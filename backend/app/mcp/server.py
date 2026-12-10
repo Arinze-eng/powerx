@@ -31,6 +31,7 @@ from app.mcp.wokwi import (
     parse_wokwi_diagram,
 )
 from app.services.arduino_cli import ArduinoCLIService
+from app.billing.access import is_esp32_fqbn
 
 # ---------------------------------------------------------------------------
 # Server setup
@@ -83,6 +84,11 @@ async def compile_project(
       - stderr (str)
       - error (str | null)
     """
+    # MCP transports currently provide no verified account identity. Do not
+    # accept an identity supplied as a tool argument; fail closed for ESP32.
+    if is_esp32_fqbn(board):
+        return {"success": False, "error": "ESP32 compilation requires an authenticated account; MCP compilation is not available for ESP32.",
+                "code": "esp32_entitlement_required", "stdout": "", "stderr": ""}
     for f in files:
         if "name" not in f or "content" not in f:
             return {

@@ -33,8 +33,8 @@ from app.services.espidf_compiler import espidf_compiler
 from app.auth import db as auth_db
 from app.auth import routes as auth_routes
 from app.billing import service as billing_service
-from app.ai import build_capabilities, compiler_settings
-from app.services import esp32_bundle
+from app.billing.access import is_esp32_fqbn as _is_esp32_fqbn
+from app.ai import compiler_settings
 from app.services.raspberry_pi_compiler import raspberry_pi_compiler
 
 logger = logging.getLogger(__name__)
@@ -44,10 +44,25 @@ logger = logging.getLogger(__name__)
 # Resolve the hook dynamically because an optional overlay may register after
 # this module was imported; otherwise authenticate against the account system.
 # Never treat the non-identifying browser-claim cookie as a user identity.
+class _NonJwtOverlayUser(str):
+    """Identity from a trusted overlay request with no JWT-shaped credential."""
+
+
+def _has_jwt_credential(request: Request) -> bool:
+    # Do not let an overlay accidentally re-accept a forged fallback bearer
+    # (or cookie JWT). Opaque bearer tokens and non-JWT cookies are unaffected.
+    authorization = request.headers.get("authorization", "")
+    bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    return any(value.count(".") == 2 for value in (bearer, *request.cookies.values()))
+
+
 async def _resolve_caller(request: Request) -> str | None:
     """The signed-in user's id, or None for anonymous / unconfigured auth."""
     if core_hooks._get_current_user_id_hook is not None:
-        return await get_current_user_id(request)
+        user_id = await get_current_user_id(request)
+        if user_id and not _has_jwt_credential(request):
+            return _NonJwtOverlayUser(user_id)
+        return user_id
     if not auth_db.auth_enabled():
         return None
     try:
@@ -458,7 +473,7 @@ def _job_display_fields(job_id: str) -> dict[str, Any]:
     job = COMPILE_JOBS.get(job_id) or {}
     return {
         key: job[key]
-        for key in ("tier", "priority", "lane", "estimate_s", "run_started_at")
+        for key in ("tier", "priority", "lane", "estimate_s", "run_started_at", "board_fqbn", "requester_id")
         if key in job
     }
 
@@ -988,67 +1003,28 @@ def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
 
 
 async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -> JSONResponse | None:
-    """Paid gate shared by manual and AI compile callers.
-
-    Non-ESP32 boards return immediately, preserving free Arduino and Raspberry
-    Pi/RP2040 compilation.
-
-    Entitled (paid) users always compile on the server, whatever the admin's
-    location setting is. Everyone else is refused: 409 when the browser compiler
-    is the active location (they must compile locally, see the bundle endpoint),
-    otherwise 402 for the paid plan.
-    """
-    if not request.board_fqbn.lower().startswith("esp32:"):
+    """Require the same active ESP32 entitlement on every server compile path."""
+    if not _is_esp32_fqbn(request.board_fqbn):
         return None
+    if not auth_routes.crypto.jwt_secret_configured() and not isinstance(user_id, _NonJwtOverlayUser):
+        return JSONResponse(status_code=503, content={
+            "success": False, "error": "Secure authentication is not configured.",
+            "code": "esp32_entitlement_unavailable"})
     if user_id:
         try:
             if await billing_service.has_entitlement(user_id):
                 return None
-        except RuntimeError:
+        except Exception:  # noqa: BLE001 - database failures must fail closed
             logger.exception("[compile] entitlement lookup failed")
-            return JSONResponse(
-                status_code=503,
-                content={"success": False, "error": "ESP32 access is temporarily unavailable."},
-            )
-    if request.compile_backend == "github_actions":
-        return JSONResponse(
-            status_code=402,
-            content={
-                "success": False,
-                "error": "ESP32 compilation requires an active ₦15,000 monthly ESP32 plan or an administrator grant.",
-                "code": "esp32_entitlement_required",
-                "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
-            },
-        )
-    try:
-        location = await compiler_settings.esp32_compile_location()
-    except HTTPException:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "success": False,
-                "error": "ESP32 compiler setting is temporarily unavailable.",
-                "code": "esp32_compiler_setting_unavailable",
-            },
-        )
-    if location == "browser":
-        return JSONResponse(
-            status_code=409,
-            content={
-                "success": False,
-                "error": "ESP32 compilation for this account runs in the browser. This endpoint does not serve it.",
-                "code": "esp32_browser_compiler_required",
-            },
-        )
-    return JSONResponse(
-        status_code=402,
-        content={
-            "success": False,
-            "error": "ESP32 compilation requires an active ₦15,000 monthly ESP32 plan or an administrator grant.",
-            "code": "esp32_entitlement_required",
-            "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
-        },
-    )
+            return JSONResponse(status_code=503, content={
+                "success": False, "error": "ESP32 access is temporarily unavailable.",
+                "code": "esp32_entitlement_unavailable"})
+    return JSONResponse(status_code=402, content={
+        "success": False,
+        "error": "ESP32 compilation requires an active ₦15,000 monthly ESP32 plan or an administrator grant.",
+        "code": "esp32_entitlement_required",
+        "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
+    })
 
 
 async def _apply_admin_compiler_location(request: CompileRequest) -> CompileRequest:
@@ -1467,6 +1443,11 @@ async def _compile_job(
             if COMPILE_JOBS.get(job_id) is None:
                 logger.info(f"[compile] job {job_id} purged before run; skipping")
                 return
+            refusal = await _esp32_compile_refusal(request, user_id)
+            if refusal is not None:
+                COMPILE_JOBS[job_id].update(state="error", stage="done", finished_at=time.time(),
+                                             error="ESP32 access is no longer available.")
+                return
             COMPILE_JOBS[job_id]["state"] = "running"
             COMPILE_JOBS[job_id]["stage"] = "preparing"
             # Progress and ETA are measured from HERE, not from the moment
@@ -1628,6 +1609,11 @@ async def compile_for_user(
         # editor waited. The build dir itself is protected inside the
         # compiler (per-variant lock), the same as for the async path.
         async with lane.slot(priority=priority):
+            if _is_esp32_fqbn(request.board_fqbn) and http_request is not None and await _resolve_caller(http_request) != user_id:
+                return await _esp32_compile_refusal(request, None)
+            refusal = await _esp32_compile_refusal(request, user_id)
+            if refusal is not None:
+                return refusal
             scope_retry_allowed.set(sync_retry)
             return await _run_compile(
                 request, files, requester_id=user_id, cpu_nice=cpu_nice,
@@ -1670,6 +1656,8 @@ async def compile_for_user(
         )
         raise HTTPException(status_code=500, detail=str(e))
 
+    if isinstance(response, JSONResponse):
+        return response
     duration_ms = int((time.monotonic() - started) * 1000)
     await record_compile(
         user_id=user_id,
@@ -1689,6 +1677,13 @@ async def compile_for_user(
         },
         request=http_request,
     )
+    if _is_esp32_fqbn(request.board_fqbn):
+        # Revalidate the bearer session as well as entitlement after long builds.
+        if http_request is not None and await _resolve_caller(http_request) != user_id:
+            return await _esp32_compile_refusal(request, None)
+        refusal = await _esp32_compile_refusal(request, user_id)
+        if refusal is not None:
+            return refusal
     return response
 
 
@@ -1740,8 +1735,12 @@ class CompileStatusResponse(BaseModel):
     priority: bool = False
 
 
-async def _github_actions_compile_job(job_id: str, payload: dict[str, Any]) -> None:
+async def _github_actions_compile_job(job_id: str, payload: dict[str, Any], user_id: str | None) -> None:
     job = COMPILE_JOBS[job_id]
+    refusal = await _esp32_compile_refusal(CompileRequest(**payload), user_id)
+    if refusal is not None:
+        job.update(state="error", stage="done", finished_at=time.time(), error="ESP32 access is no longer available.")
+        return
     job["state"] = "running"
     job["stage"] = "compiling"
     try:
@@ -1824,10 +1823,12 @@ async def compile_start(
             "tier": "github_actions",
             "priority": False,
             "lane": "github_actions",
+            "board_fqbn": request.board_fqbn,
+            "requester_id": user_id,
         }
         payload = request.model_dump(mode="json")
         payload["files"] = files
-        asyncio.create_task(_github_actions_compile_job(job_id, payload))
+        asyncio.create_task(_github_actions_compile_job(job_id, payload, user_id))
         return CompileStartResponse(job_id=job_id)
 
     spiffs_dicts = (
@@ -1849,6 +1850,8 @@ async def compile_start(
         "tier": tier,
         "priority": priority,
         "lane": "heavy" if heavy else "light",
+        "board_fqbn": request.board_fqbn,
+        "requester_id": user_id,
     }
 
     allowed_libraries, owner_id = await _resolve_compile_scope(request, user_id)
@@ -1869,6 +1872,10 @@ async def compile_start(
         # a board whose real firmware is the simulator's shares its build.
         for_hardware=request.for_hardware,
     )
+    # ESP32 jobs must not be shared across accounts: the queued job rechecks
+    # its submitter and one user's suspension must not cancel another's build.
+    if _is_esp32_fqbn(request.board_fqbn):
+        key = hashlib.sha256(f"{key}:esp32-owner:{user_id}".encode()).hexdigest()
     existing_id = JOB_BY_KEY.get(key)
     if existing_id is not None:
         existing = COMPILE_JOBS.get(existing_id)
@@ -1970,7 +1977,7 @@ async def compile_start(
 
 
 @router.get("/status/{job_id}", response_model=CompileStatusResponse)
-async def compile_status(job_id: str):
+async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_caller)):
     """Poll the status of an async compile job submitted via /compile/start.
 
     `stdout` carries live cmake + ninja output captured line-by-line as
@@ -1982,6 +1989,16 @@ async def compile_status(job_id: str):
     job = COMPILE_JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="job not found or expired")
+    # Polling also exposes firmware. Recheck access, including after revocation.
+    fqbn = job.get("board_fqbn", "")
+    if _is_esp32_fqbn(fqbn):
+        if not auth_routes.crypto.jwt_secret_configured() and not isinstance(user_id, _NonJwtOverlayUser):
+            return await _esp32_compile_refusal(CompileRequest(board_fqbn=fqbn), user_id)
+        if not user_id or user_id != job.get("requester_id"):
+            raise HTTPException(status_code=403, detail="Not authorized to access this compile job.")
+        refusal = await _esp32_compile_refusal(CompileRequest(board_fqbn=fqbn), user_id)
+        if refusal is not None:
+            return refusal
     progress, estimate = _job_progress(job)
     run_started = job.get("run_started_at")
     finished = job.get("finished_at")
@@ -2009,54 +2026,10 @@ async def compile_status(job_id: str):
 
 @router.get("/esp32-browser-bundle")
 async def esp32_browser_bundle(user_id: str | None = Depends(_resolve_caller)):
-    """Short-lived download URL for the browser ESP32 compiler archive.
-
-    Only for signed-in accounts that are NOT entitled to server compile, and
-    only while the admin's location is `browser`. Paid accounts get 403 and keep
-    the server path. The client verifies the returned SHA-256 before use.
-    """
-    no_store = {"Cache-Control": "no-store"}
-    if not build_capabilities.BROWSER_ESP32_COMPILER_AVAILABLE:
-        return JSONResponse(status_code=409, headers=no_store, content={
-            "success": False, "error": "The browser ESP32 compiler is not available in this build.",
-            "code": "browser_compiler_unavailable"})
-    if not user_id:
-        return JSONResponse(status_code=403, headers=no_store, content={
-            "success": False, "error": "Sign in to download the browser compiler.",
-            "code": "sign_in_required"})
-    try:
-        if await billing_service.has_entitlement(user_id):
-            return JSONResponse(status_code=403, headers=no_store, content={
-                "success": False, "error": "This account compiles ESP32 on the server.",
-                "code": "esp32_server_compile_entitled"})
-    except RuntimeError:
-        logger.exception("[compile] entitlement lookup failed (bundle)")
-        return JSONResponse(status_code=503, headers=no_store, content={
-            "success": False, "error": "ESP32 access is temporarily unavailable.",
-            "code": "esp32_entitlement_unavailable"})
-    try:
-        location = await compiler_settings.esp32_compile_location()
-    except HTTPException:
-        return JSONResponse(status_code=503, headers=no_store, content={
-            "success": False, "error": "ESP32 compiler setting is temporarily unavailable.",
-            "code": "esp32_compiler_setting_unavailable"})
-    if location != "browser":
-        return JSONResponse(status_code=409, headers=no_store, content={
-            "success": False, "error": "The browser ESP32 compiler is not enabled.",
-            "code": "esp32_browser_compiler_not_enabled"})
-    try:
-        url = esp32_bundle.presigned_bundle_url(esp32_bundle.r2_config_from_env())
-    except Exception:  # noqa: BLE001 - BundleUnavailable or a signing error; never leak details
-        logger.exception("[compile] could not sign the browser compiler bundle URL")
-        return JSONResponse(status_code=503, headers=no_store, content={
-            "success": False, "error": "The browser compiler download is temporarily unavailable.",
-            "code": "esp32_bundle_unavailable"})
-    return JSONResponse(status_code=200, headers=no_store, content={
-        "url": url,
-        "sha256": esp32_bundle.BUNDLE_SHA256,
-        "sizeBytes": esp32_bundle.BUNDLE_BYTES,
-        "expiresInSeconds": esp32_bundle.URL_TTL_SECONDS,
-    })
+    """Browser compiler distribution is disabled: downloaded tools cannot be revoked."""
+    return JSONResponse(status_code=409, headers={"Cache-Control": "no-store"}, content={
+        "success": False, "error": "The browser ESP32 compiler is not available in this build.",
+        "code": "browser_compiler_unavailable"})
 
 
 @router.get("/setup-status")

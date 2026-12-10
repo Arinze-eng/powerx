@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from app.auth import db
+from app.billing.access import ESP32_EXPIRY_SQL, ESP32_JOINS_SQL
 
 PACKS: dict[str, dict[str, int]] = {
     "100": {"credits": 100, "amount_ngn": 140},
@@ -119,6 +120,20 @@ async def ensure_schema() -> None:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
             """)
+            # CREATE TABLE IF NOT EXISTS alone can race across worker processes.
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext('powerx_esp32_bulk_overrides_schema_v1'))")
+                if await conn.fetchval("SELECT to_regclass('powerx_esp32_bulk_overrides') IS NULL"):
+                    await conn.execute("""
+                        CREATE TABLE powerx_esp32_bulk_overrides (
+                            user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                            allowed BOOLEAN NOT NULL,
+                            expires_at TIMESTAMPTZ,
+                            actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                            CHECK (NOT allowed OR expires_at IS NOT NULL)
+                        )
+                    """)
             await conn.execute("ALTER TABLE powerx_entitlements ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
             # Convert legacy lifetime grants to one month from their original grant.
             await conn.execute(
@@ -200,14 +215,9 @@ async def wallet(user_id: str) -> dict[str, Any]:
     today = utc_today()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used, u.blocked,
-                      (SELECT e.expires_at FROM powerx_entitlements e
-                       WHERE e.user_id = u.id AND e.entitlement = $2 AND e.active
-                         AND e.expires_at > now()
-                       LIMIT 1) AS esp32_compile_expires_at
-               FROM users u WHERE u.id = $1::uuid""",
-            user_id,
-            ESP32_ENTITLEMENT,
+            f"""SELECT u.credits, u.powerx_daily_day, u.powerx_daily_used, u.blocked,
+                       {ESP32_EXPIRY_SQL} AS esp32_compile_expires_at
+                FROM users u {ESP32_JOINS_SQL} WHERE u.id = $1::uuid""", user_id,
         )
         if not row:
             raise LookupError("User not found")
@@ -232,10 +242,14 @@ async def has_entitlement(user_id: str, entitlement: str = ESP32_ENTITLEMENT) ->
     pool = await db.get_pool()
     if pool is None:
         raise RuntimeError("Account database is not configured")
+    if entitlement == ESP32_ENTITLEMENT:
+        return bool(await pool.fetchval(
+            f"SELECT ({ESP32_EXPIRY_SQL}) IS NOT NULL AND NOT u.blocked FROM users u {ESP32_JOINS_SQL} WHERE u.id = $1::uuid",
+            user_id,
+        ))
     return bool(await pool.fetchval(
         "SELECT EXISTS(SELECT 1 FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active AND expires_at > now())",
-        user_id,
-        entitlement,
+        user_id, entitlement,
     ))
 
 
@@ -244,11 +258,15 @@ async def entitlement_status(user_id: str, entitlement: str = ESP32_ENTITLEMENT)
     pool = await db.get_pool()
     if pool is None:
         raise RuntimeError("Account database is not configured")
-    row = await pool.fetchrow(
-        "SELECT expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active",
-        user_id,
-        entitlement,
-    )
+    if entitlement == ESP32_ENTITLEMENT:
+        row = await pool.fetchrow(
+            f"SELECT {ESP32_EXPIRY_SQL} AS expires_at FROM users u {ESP32_JOINS_SQL} WHERE u.id = $1::uuid", user_id,
+        )
+    else:
+        row = await pool.fetchrow(
+            "SELECT expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2 AND active",
+            user_id, entitlement,
+        )
     expires_at = row["expires_at"] if row else None
     return {
         "active": bool(expires_at and expires_at > datetime.now(timezone.utc)),
@@ -304,6 +322,32 @@ async def _grant_entitlement_conn(
     return True
 
 
+async def _lock_esp32_admin_mutations(conn: Any) -> None:
+    """Serialize bulk and individual ESP32 actions until their transaction commits.
+
+    Use the two-integer advisory namespace, separate from payment's bigint
+    locks. Acquire before any user, override or entitlement rows are touched;
+    bulk's next statement therefore gets a fresh READ COMMITTED snapshot and
+    uses statement time rather than a transaction time from before the wait.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(1886947377, 1163087922)")
+
+
+async def _clear_esp32_override(conn: Any, user_id: str, entitlement: str, admin_id: str, action: str) -> bool:
+    """An explicit per-user action takes precedence over the prior bulk action."""
+    if entitlement != ESP32_ENTITLEMENT:
+        return False
+    cleared = await conn.fetchval(
+        "DELETE FROM powerx_esp32_bulk_overrides WHERE user_id = $1::uuid RETURNING 1", user_id,
+    )
+    if cleared:
+        await conn.execute(
+            "INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, note) VALUES($1::uuid, $2, $3, 'admin', $4::uuid, 'Individual action cleared bulk override')",
+            user_id, entitlement, action, admin_id,
+        )
+    return bool(cleared)
+
+
 async def grant_entitlement(
     user_id: str,
     entitlement: str,
@@ -324,12 +368,16 @@ async def grant_entitlement(
         raise RuntimeError("Account database is not configured")
     async with pool.acquire() as conn:
         async with conn.transaction():
+            if entitlement == ESP32_ENTITLEMENT:
+                await _lock_esp32_admin_mutations(conn)
             if not await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id):
                 raise LookupError("User not found")
-            return await _grant_entitlement_conn(
+            cleared = await _clear_esp32_override(conn, user_id, entitlement, admin_id, "grant")
+            changed = await _grant_entitlement_conn(
                 conn, user_id, source="admin", entitlement=entitlement,
                 actor_id=admin_id, note=note,
             )
+            return changed or cleared
 
 
 async def revoke_entitlement(
@@ -346,8 +394,11 @@ async def revoke_entitlement(
         raise RuntimeError("Account database is not configured")
     async with pool.acquire() as conn:
         async with conn.transaction():
+            if entitlement == ESP32_ENTITLEMENT:
+                await _lock_esp32_admin_mutations(conn)
             if not await conn.fetchval("SELECT 1 FROM users WHERE id = $1::uuid", user_id):
                 raise LookupError("User not found")
+            cleared = await _clear_esp32_override(conn, user_id, entitlement, admin_id, "revoke")
             changed = await conn.fetchval(
                 "UPDATE powerx_entitlements SET active = FALSE, updated_at = now() WHERE user_id = $1::uuid AND entitlement = $2 AND active RETURNING 1",
                 user_id, entitlement,
@@ -357,7 +408,7 @@ async def revoke_entitlement(
                     "INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, note) VALUES($1::uuid, $2, 'revoke', 'admin', $3::uuid, $4)",
                     user_id, entitlement, admin_id, note[:240],
                 )
-            return bool(changed)
+            return bool(changed) or cleared
 
 
 async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin grant") -> bool:
@@ -366,6 +417,39 @@ async def grant_esp32_access(user_id: str, admin_id: str, note: str = "Admin gra
 
 async def revoke_esp32_access(user_id: str, admin_id: str, note: str = "Admin revoke") -> bool:
     return await revoke_entitlement(user_id, ESP32_ENTITLEMENT, admin_id, note)
+
+
+async def set_all_esp32_access(grant: bool, admin_id: str) -> int:
+    """Override existing users only; preserve every underlying paid/admin row.
+
+    Deny suspends indefinitely, including future purchases. Allow removes denial
+    and adds 30 days' access; paid time continues running and is not shortened.
+    An individual admin action clears that user's override.
+    """
+    await ensure_schema()
+    pool = await db.get_pool()
+    if pool is None:
+        raise RuntimeError("Account database is not configured")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await _lock_esp32_admin_mutations(conn)
+            return int(await conn.fetchval("""
+                WITH changed AS (
+                  INSERT INTO powerx_esp32_bulk_overrides(user_id, allowed, expires_at, actor_id)
+                  SELECT id, $1, CASE WHEN $1 THEN statement_timestamp() + $3::interval ELSE NULL END, $2::uuid FROM users
+                  ON CONFLICT (user_id) DO UPDATE SET
+                    allowed = EXCLUDED.allowed, expires_at = EXCLUDED.expires_at,
+                    actor_id = EXCLUDED.actor_id, updated_at = statement_timestamp()
+                  WHERE powerx_esp32_bulk_overrides.allowed IS DISTINCT FROM EXCLUDED.allowed
+                     OR (EXCLUDED.allowed AND powerx_esp32_bulk_overrides.expires_at <= statement_timestamp())
+                  RETURNING user_id
+                ), audited AS (
+                  INSERT INTO powerx_entitlement_audit(user_id, entitlement, action, source, actor_id, note)
+                  SELECT user_id, $4, CASE WHEN $1 THEN 'grant' ELSE 'revoke' END, 'admin', $2::uuid,
+                    CASE WHEN $1 THEN 'Bulk allow for 30 days' ELSE 'Bulk suspension' END FROM changed
+                  RETURNING 1
+                ) SELECT count(*) FROM audited
+            """, grant, admin_id, ESP32_ACCESS_DURATION, ESP32_ENTITLEMENT))
 
 
 async def entitlements_for(user_id: str) -> dict[str, dict[str, Any]]:
@@ -390,6 +474,9 @@ async def entitlements_for(user_id: str) -> dict[str, dict[str, Any]]:
             "expiresAt": expires.isoformat() if expires else None,
             "source": row["source"] if row else None,
         }
+    status = await entitlement_status(user_id, ESP32_ENTITLEMENT)
+    out[ESP32_ENTITLEMENT]["active"] = status["active"]
+    out[ESP32_ENTITLEMENT]["expiresAt"] = status["expiresAt"]
     return out
 
 
@@ -540,6 +627,14 @@ def check_webhook_signature(signature: str | None) -> bool:
     return hmac.compare_digest(signature, expected)
 
 
+def is_esp32_plan_amount(amount: Any) -> bool:
+    """Match the exact provider amount eligible for an ESP32 plan."""
+    try:
+        return Decimal(str(amount)) == Decimal(ESP32_COMPILE_PRICE_NGN)
+    except (InvalidOperation, ValueError):
+        return False
+
+
 async def credit_verified_transaction(
     tx: dict[str, Any], expected_user_id: str | None = None
 ) -> dict[str, Any]:
@@ -564,10 +659,7 @@ async def credit_verified_transaction(
     if str(tx.get("currency", "")).upper() != "NGN":
         return {"status": "rejected", "reason": "currency_must_be_ngn"}
     pack = package_for_amount(tx.get("amount"))
-    try:
-        is_esp32_plan = Decimal(str(tx.get("amount"))) == Decimal(ESP32_COMPILE_PRICE_NGN)
-    except (InvalidOperation, ValueError):
-        is_esp32_plan = False
+    is_esp32_plan = is_esp32_plan_amount(tx.get("amount"))
     if not email or (not pack and not is_esp32_plan):
         return {"status": "rejected", "reason": "email_or_exact_plan_price_required"}
 

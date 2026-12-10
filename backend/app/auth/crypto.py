@@ -176,6 +176,12 @@ def open_recovery_code(sealed: str | None) -> str | None:
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
 
 
+def jwt_secret_configured() -> bool:
+    """Whether sensitive new features may trust the built-in JWT identity."""
+    secret = os.environ.get("JWT_SECRET", "")
+    return bool(secret.strip()) and secret != "dev-only-insecure-secret"
+
+
 def _jwt_secret() -> bytes:
     return (os.environ.get("JWT_SECRET") or "dev-only-insecure-secret").encode()
 

@@ -85,6 +85,10 @@ export const creditsApi = {
       method: 'POST',
       body: JSON.stringify({ credits, note }),
     }),
+  adminSetAllEsp32: (grant: boolean) =>
+    request<{ changed: number }>('/admin/entitlements/esp32/all', {
+      method: grant ? 'POST' : 'DELETE',
+    }),
   adminGrantEsp32: (userId: string, note: string) =>
     request<{ esp32CompileAccess: boolean; esp32CompileExpiresAt: string | null }>(
       `/admin/entitlements/users/${encodeURIComponent(userId)}/esp32`,

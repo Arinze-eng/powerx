@@ -1,9 +1,8 @@
 import type { CompileResult } from '../compilation';
 
 /**
- * Client routing for ESP32 compiles that the server refuses with
- * 409 `esp32_browser_compiler_required` (free and expired accounts while the
- * admin's location is `browser`).
+ * Legacy browser-routing compatibility. This release does not deliver a
+ * compiler bundle: local tools could continue compiling after revocation.
  *
  * Mirrors backend/app/ai/build_capabilities.py BROWSER_ESP32_COMPILER_AVAILABLE.
  * Keep it False. Do not flip it without explicit approval: the browser build
@@ -15,7 +14,7 @@ export const BROWSER_ESP32_COMPILER_AVAILABLE = false;
 export const BROWSER_COMPILE_REQUIRED_CODE = 'esp32_browser_compiler_required';
 
 export const BROWSER_COMPILER_UNAVAILABLE_MESSAGE =
-  'The browser ESP32 compiler is not available yet. ESP32 compiles for this account cannot run on the server.';
+  'The browser ESP32 compiler is not available in this build.';
 
 /**
  * Browser-side ESP32 compile for accounts routed off the server.

@@ -8,7 +8,8 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.auth.routes import require_admin, require_auth_enabled, require_user
+from app.auth.routes import (require_admin, require_auth_enabled, require_user,
+                             require_secure_jwt_secret, require_secure_jwt_for_esp32)
 from app.billing import service
 
 router = APIRouter()
@@ -101,6 +102,10 @@ async def requery_flutterwave_payment(
     """Re-verify a provider transaction and apply it for this account only."""
     try:
         verified = await service.verify_flutterwave(body.transaction_id.strip())
+        # Requery uses the bearer identity; webhook processing is separately
+        # authenticated by its provider signature and remains independent.
+        if service.is_esp32_plan_amount(verified.get("amount")):
+            require_secure_jwt_secret()
         return await service.credit_verified_transaction(verified, expected_user_id=user["id"])
     except (httpx.HTTPError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail="Payment verification temporarily unavailable") from exc
@@ -157,7 +162,23 @@ async def admin_grant_credits(
     return {"credits": credits}
 
 
-@router.post("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_auth_enabled)])
+@router.post("/admin/entitlements/esp32/all", dependencies=[Depends(require_secure_jwt_secret), Depends(require_auth_enabled)])
+async def admin_grant_all_esp32(admin: dict[str, Any] = Depends(require_admin)) -> dict[str, int]:
+    try:
+        return {"changed": await service.set_all_esp32_access(True, admin["id"])}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
+
+
+@router.delete("/admin/entitlements/esp32/all", dependencies=[Depends(require_secure_jwt_secret), Depends(require_auth_enabled)])
+async def admin_revoke_all_esp32(admin: dict[str, Any] = Depends(require_admin)) -> dict[str, int]:
+    try:
+        return {"changed": await service.set_all_esp32_access(False, admin["id"])}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
+
+
+@router.post("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_secure_jwt_secret), Depends(require_auth_enabled)])
 async def admin_grant_esp32(
     user_id: str,
     body: EntitlementBody,
@@ -176,7 +197,7 @@ async def admin_grant_esp32(
     }
 
 
-@router.delete("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_auth_enabled)])
+@router.delete("/admin/entitlements/users/{user_id}/esp32", dependencies=[Depends(require_secure_jwt_secret), Depends(require_auth_enabled)])
 async def admin_revoke_esp32(
     user_id: str,
     admin: dict[str, Any] = Depends(require_admin),
@@ -221,7 +242,7 @@ async def admin_user_entitlements(
         raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
 
 
-@router.post("/admin/entitlements/users/{user_id}/{entitlement}", dependencies=[Depends(require_auth_enabled)])
+@router.post("/admin/entitlements/users/{user_id}/{entitlement}", dependencies=[Depends(require_secure_jwt_for_esp32), Depends(require_auth_enabled)])
 async def admin_grant_entitlement(
     user_id: str,
     entitlement: str,
@@ -249,7 +270,7 @@ async def admin_grant_entitlement(
     return {"entitlements": entitlements}
 
 
-@router.delete("/admin/entitlements/users/{user_id}/{entitlement}", dependencies=[Depends(require_auth_enabled)])
+@router.delete("/admin/entitlements/users/{user_id}/{entitlement}", dependencies=[Depends(require_secure_jwt_for_esp32), Depends(require_auth_enabled)])
 async def admin_revoke_entitlement(
     user_id: str,
     entitlement: str,

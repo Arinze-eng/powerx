@@ -441,6 +441,13 @@ export async function compileCode(
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         throw new Error(`Compile job ${jobId} not found (server may have restarted)`);
       }
+      if (axios.isAxiosError(error) && [401, 402, 403].includes(error.response?.status ?? 0)) {
+        const data = error.response?.data as { error?: string; detail?: string } | undefined;
+        throw new Error(data?.error || data?.detail || 'Compile authorization is no longer valid.');
+      }
+      if (axios.isAxiosError(error) && (error.response?.data as { code?: string } | undefined)?.code === 'esp32_entitlement_unavailable') {
+        throw new Error('ESP32 access is temporarily unavailable.');
+      }
       console.warn('[compile] status poll error, retrying.');
       await sleep(POLL_INTERVAL_MS);
       continue;

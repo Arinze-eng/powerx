@@ -140,12 +140,14 @@ app.include_router(news.router, prefix="/api/news", tags=["news"])
 from app.ai.routes import admin_router as ai_admin_router, assistant_router as ai_assistant_router
 from app.ai.jobs import router as ai_jobs_router
 from app.auth import auth_router
+from app.announcements.routes import router as announcements_router
 from app.billing.routes import router as billing_router
 from app.simulation_history.routes import router as simulation_history_router
 app.include_router(ai_admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(ai_assistant_router, prefix="/api/assistant", tags=["assistant"])
 app.include_router(ai_jobs_router, prefix="/api/assistant/jobs", tags=["assistant jobs"])
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
+app.include_router(announcements_router, prefix="/api/announcements", tags=["announcements"])
 app.include_router(billing_router, prefix="/api", tags=["credits and payments"])
 app.include_router(simulation_history_router, prefix="/api", tags=["simulation history"])
 

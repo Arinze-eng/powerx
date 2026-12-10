@@ -11,6 +11,7 @@ import { ExampleDetailPage } from './pages/ExampleDetailPage';
 import { ExampleEditorPage } from './pages/ExampleEditorPage';
 import { ImageToCodePage } from './pages/ImageToCodePage';
 import { AdminPage } from './pages/AdminPage';
+import { AnnouncementsAdminPage } from './pages/AnnouncementsAdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { CreditsPage } from './pages/CreditsPage';
 import { LandingPage } from './pages/LandingPage';
@@ -71,6 +72,7 @@ const ROUTES: { path: string; element: ReactElement; index?: boolean }[] = [
   { path: 'tools/image-to-code', element: <RequireAuth><ImageToCodePage /></RequireAuth> },
   // AI admin panel: model + endpoints + keys. Login gate is inside the page.
   { path: 'admin', element: <AdminPage /> },
+  { path: 'admin/announcements', element: <AnnouncementsAdminPage /> },
   { path: 'credits', element: <RequireAuth><CreditsPage /></RequireAuth> },
   // Everything a VISITOR sees — landing, about, pricing, docs, the SEO
   // simulator landings, version showcases — moved to the pro overlay

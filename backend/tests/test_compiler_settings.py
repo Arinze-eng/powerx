@@ -64,29 +64,24 @@ def env(monkeypatch):
     return client, {'Authorization': f'Bearer {token}'}, pool
 
 
+@pytest.fixture(autouse=True)
+def configured_jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "test-only-configured-secret")
+
+
 def test_admin_default_validation_and_fail_closed(env, monkeypatch):
     client, headers, pool = env
     assert client.get('/admin/compiler-settings').status_code == 401
-    assert client.put('/admin/compiler-settings', json={'compiler_location': 'server'}).status_code == 401
     assert client.get('/admin/compiler-settings', headers=headers).json() == {
-        'compiler_location': 'server', 'browser_available': True}
-    response = client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'})
-    assert response.status_code == 200
-    assert pool.conn.value == 'browser'
+        'compiler_location': 'server', 'browser_available': False}
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
+    monkeypatch.setenv('ENABLE_BROWSER_COMPILER', 'true')
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
+    pool.conn.value = 'browser'
+    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'server'
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
     for value in ('invalid', None, 1):
         assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': value}).status_code == 422
-    # The capability is release-owned; an unrelated environment variable does
-    # not disable or alter the shipped GitHub Actions backend.
-    monkeypatch.setenv('ENABLE_BROWSER_COMPILER', 'true')
-    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 200
-    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
-    assert pool.conn.value == 'server'
-    # Emulate another process/restart: the database row remains authoritative.
-    monkeypatch.setattr(compiler_settings, '_schema_ready', False)
-    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'server'
-    pool.conn.value = 'browser'
-    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'browser'
-    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
 
 
 def test_browser_selectable_only_with_build_capability(env, monkeypatch):
@@ -100,7 +95,7 @@ def test_browser_selectable_only_with_build_capability(env, monkeypatch):
         'compiler_location': 'browser', 'browser_available': True}
     # A later build without the capability must not report a stored browser as active.
     monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
-    assert client.get('/admin/compiler-settings', headers=headers).status_code == 503
+    assert client.get('/admin/compiler-settings', headers=headers).json() == {'compiler_location': 'server', 'browser_available': False}
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
     assert pool.conn.value == 'server'
@@ -124,9 +119,7 @@ def test_esp32_location_reads_stored_browser_only_with_capability(env, monkeypat
     _, _, pool = env
     pool.conn.value = 'browser'
     monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
-    with pytest.raises(HTTPException) as err:
-        asyncio.run(compiler_settings.esp32_compile_location())
-    assert err.value.status_code == 503
+    assert asyncio.run(compiler_settings.esp32_compile_location()) == 'server'
     monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
     assert asyncio.run(compiler_settings.esp32_compile_location()) == 'browser'
 
@@ -146,14 +139,14 @@ def test_esp32_compile_gate_follows_location(env, monkeypatch):
     monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
     pool.conn.value = 'browser'
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
-    assert refusal.status_code == 409
-    assert b'esp32_browser_compiler_required' in refusal.body
+    assert refusal.status_code == 402
+    assert b'esp32_entitlement_required' in refusal.body
     assert asyncio.run(compile_routes._esp32_compile_refusal(uno, None)) is None
 
     monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
     refusal = asyncio.run(compile_routes._esp32_compile_refusal(esp32, 'user-1'))
-    assert refusal.status_code == 503
-    assert b'esp32_compiler_setting_unavailable' in refusal.body
+    assert refusal.status_code == 402
+    assert b'esp32_entitlement_required' in refusal.body
     assert asyncio.run(compile_routes._esp32_compile_refusal(uno, None)) is None
 
 

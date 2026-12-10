@@ -16,8 +16,8 @@
  * dead feed must not hold the starter dialog hostage, but a user
  * actually reading an announcement can take as long as they like.
  *
- * Module-level state, one announcement flow per page load — the same
- * lifetime as EditorPage's starterDialogShownThisLoad guard.
+ * Module-level state is reset for each editor mount. The starter dialog
+ * itself remains guarded separately for the whole page load.
  */
 
 type NewsGateState = 'pending' | 'showing' | 'clear';
@@ -31,9 +31,16 @@ function setState(next: NewsGateState): void {
   for (const fn of [...listeners]) fn();
 }
 
+/** Start a fresh editor visit after the preceding visit has unmounted. */
+export function beginNewsFlow(): void {
+  setState('pending');
+}
+
 /** An announcement was delivered and its modal is now on screen. */
-export function markNewsShowing(): void {
-  if (state === 'pending') setState('showing');
+export function markNewsShowing(): boolean {
+  if (state !== 'pending') return false;
+  setState('showing');
+  return true;
 }
 
 /** Nothing to announce (empty queue, fetch failed, feature off). */
@@ -73,7 +80,7 @@ export function whenNewsClear(maxPendingWaitMs: number): Promise<void> {
     listeners.add(onChange);
     if (state === 'pending') {
       timer = setTimeout(() => {
-        if (state === 'pending') done();
+        if (state === 'pending') setState('clear');
       }, maxPendingWaitMs);
     }
   });

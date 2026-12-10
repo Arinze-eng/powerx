@@ -16,10 +16,11 @@
  *   - only posts with publish_date <= today and not expired;
  *   - at most one post per calendar day;
  *   - oldest publish_date first;
- *   - a post is marked seen when SERVED, never repeated.
+ *   - OSS and instance posts are marked seen after the modal commits.
  */
 
 import { getApiBase } from './apiBase';
+import { listAnnouncements } from './announcements';
 
 export interface NewsPost {
   id: string;
@@ -27,6 +28,12 @@ export interface NewsPost {
   body_md: string;
   publish_date: string; // YYYY-MM-DD
   expires_date?: string | null;
+  /** Instance announcement bodies are plain text, never Markdown. */
+  isLocalAnnouncement?: boolean;
+  /** Captured at fetch time so a host switching API bases cannot cross-mark. */
+  localSeenKey?: string;
+  /** OSS product news is also acknowledged only once displayed. */
+  isOssNews?: boolean;
 }
 
 type NewsSource = () => Promise<NewsPost | null>;
@@ -91,7 +98,9 @@ async function ossFeedNext(): Promise<NewsPost | null> {
   const pending = posts
     .filter(
       (p) =>
-        p && typeof p.id === 'string' && !seen.has(p.id) &&
+        p &&
+        typeof p.id === 'string' &&
+        !seen.has(p.id) &&
         p.publish_date <= today &&
         (!p.expires_date || p.expires_date >= today),
     )
@@ -99,17 +108,79 @@ async function ossFeedNext(): Promise<NewsPost | null> {
   const post = pending[0];
   if (!post) return null;
 
-  // Mark seen at delivery time so a refresh can't show it twice.
-  seen.add(post.id);
-  localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]));
-  localStorage.setItem(LAST_SHOWN_KEY, today);
-  return post;
+  return { ...post, isOssNews: true };
+}
+
+// Instance posts use their own seen set and do not consume the product-news
+// daily quota. Prefer the newest unseen post and retain at most the feed limit.
+async function localAnnouncementNext(signal: AbortSignal): Promise<NewsPost | null> {
+  const key = announcementSeenKey(getApiBase());
+  const posts = await listAnnouncements(signal);
+  if (signal.aborted) return null;
+  if (!Array.isArray(posts)) return null;
+  let stored: unknown;
+  try {
+    stored = JSON.parse(localStorage.getItem(key) || '[]');
+  } catch {
+    stored = [];
+  }
+  const seen = new Set(
+    Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [],
+  );
+  const post = posts.find(
+    (p) =>
+      p &&
+      typeof p.id === 'string' &&
+      typeof p.title === 'string' &&
+      typeof p.body === 'string' &&
+      typeof p.created_at === 'string' &&
+      !seen.has(p.id),
+  );
+  if (!post) return null;
+  return {
+    id: `local:${post.id}`,
+    title: post.title,
+    body_md: post.body,
+    publish_date: post.created_at.slice(0, 10),
+    isLocalAnnouncement: true,
+    localSeenKey: key,
+  };
+}
+
+// API base distinguishes installations with overlapping numeric announcement IDs.
+function announcementSeenKey(base: string): string {
+  return `powerx_announcement_seen:${new URL(base || '/', window.location.href).href.replace(/\/$/, '')}`;
+}
+
+/** Called only after the modal has committed to the DOM, not when fetched. */
+export function markNewsSeen(post: NewsPost): void {
+  try {
+    if (post.isOssNews) {
+      const seen = readSeen();
+      seen.add(post.id);
+      localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]));
+      localStorage.setItem(LAST_SHOWN_KEY, localToday());
+      return;
+    }
+    if (!post.isLocalAnnouncement || !post.id.startsWith('local:')) return;
+    const key = post.localSeenKey;
+    if (!key) return;
+    const raw: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    const seen = new Set(
+      Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [],
+    );
+    seen.add(post.id.slice(6));
+    localStorage.setItem(key, JSON.stringify([...seen].slice(-100)));
+  } catch {
+    // Storage may be unavailable; never break the editor.
+  }
 }
 
 /** Longest wait for a post's pictures before the modal opens anyway. */
 export const NEWS_IMAGE_WAIT_MS = 4000;
 const NEWS_IMAGE_MAX = 6;
-const IMAGE_URL_RE = /https?:\/\/[^\s()<>"'\]]+?\.(?:png|jpe?g|gif|webp|avif|svg)(?:[?#][^\s()<>"'\]]*)?(?=[\s)"'\]>]|$)/gi;
+const IMAGE_URL_RE =
+  /https?:\/\/[^\s()<>"'\]]+?\.(?:png|jpe?g|gif|webp|avif|svg)(?:[?#][^\s()<>"'\]]*)?(?=[\s)"'\]>]|$)/gi;
 
 /** The picture URLs a post body shows (markdown images and bare image
  *  links), in order, without repeats. */
@@ -137,7 +208,11 @@ export function preloadNewsImages(md: string, timeoutMs = NEWS_IMAGE_WAIT_MS): P
       new Promise<void>((resolve) => {
         const img = new Image();
         img.onload = () => {
-          if (typeof img.decode === 'function') img.decode().then(() => resolve(), () => resolve());
+          if (typeof img.decode === 'function')
+            img.decode().then(
+              () => resolve(),
+              () => resolve(),
+            );
           else resolve();
         };
         img.onerror = () => resolve();
@@ -160,17 +235,35 @@ export function preloadNewsImages(md: string, timeoutMs = NEWS_IMAGE_WAIT_MS): P
  */
 export async function getNextNews(): Promise<NewsPost | null> {
   try {
+    // This endpoint is optional on older servers. Bound its delay so news
+    // cannot hold the editor's startup overlay indefinitely.
+    const controller = new AbortController();
+    // OSS selection is read-only until display, so overlap its fetch with the
+    // local feed. Registered sources may consume a server-side queue when
+    // called; do not prefetch those while a local post could take priority.
+    const ossCandidate = !PRO_BUILD && !_source ? ossFeedNext().catch(() => null) : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const local = await Promise.race([
+      localAnnouncementNext(controller.signal).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(null);
+        }, 2000);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (local) return local;
     if (PRO_BUILD && !_source) {
       await Promise.race([
         _sourceReady,
         new Promise<void>((resolve) => setTimeout(resolve, SOURCE_WAIT_MS)),
       ]);
     }
-    const post = _source ? await _source() : await ossFeedNext();
+    const post = _source ? await _source() : await (ossCandidate ?? ossFeedNext());
     if (post && typeof post.body_md === 'string') await preloadNewsImages(post.body_md);
     return post;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.debug('[oss] news source failed:', err);
     return null;
   }
