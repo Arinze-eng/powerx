@@ -61,7 +61,13 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     monkeypatch.setattr(service, '_REPO', 'owner/private-builds')
     monkeypatch.setattr(service, '_WORKFLOW', 'esp32-browser-compile.yml')
     monkeypatch.setenv('POWERX_GITHUB_ACTIONS_TOKEN', 'token')
-    monkeypatch.setattr(service.httpx, 'AsyncClient', lambda timeout: fake)
+    client_kwargs = {}
+
+    def make_client(**kwargs):
+        client_kwargs.update(kwargs)
+        return fake
+
+    monkeypatch.setattr(service.httpx, 'AsyncClient', make_client)
 
     output = asyncio.run(
         service.compile(
@@ -85,3 +91,4 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     assert decoded['board_options']['flashSize'] == '4MB'
     assert decoded['spiffs_files'][0]['content_b64'] == 'aGVsbG8='
     assert dispatch['inputs']['job_id'] == 'job-1'
+    assert client_kwargs['follow_redirects'] is True

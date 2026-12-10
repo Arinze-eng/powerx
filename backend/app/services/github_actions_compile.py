@@ -73,7 +73,10 @@ async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
     artifact_name = f"esp32-compile-{job_id}"
     dispatch_started = time.time()
 
-    async with httpx.AsyncClient(timeout=45) as client:
+    # GitHub's artifact endpoint responds with a short-lived 302 URL. HTTPX
+    # does not follow redirects by default, so without this the response body
+    # is not a ZIP and zipfile raises the misleading "File is not a zip file".
+    async with httpx.AsyncClient(timeout=45, follow_redirects=True) as client:
         await _request(client, "POST", workflow_url, json={"ref": _REF, "inputs": dispatch_input})
         run = None
         while time.time() - started < _MAX_S:
@@ -109,11 +112,17 @@ async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
             conclusion = run.get("conclusion") or "unknown"
             raise GitHubActionsCompileError(f"GitHub Actions compile failed ({conclusion}); no result artifact was uploaded.")
         zip_response = await _request(client, "GET", artifact["archive_download_url"])
-        with zipfile.ZipFile(io.BytesIO(zip_response.content)) as archive:
-            try:
-                payload = json.loads(archive.read("result.json"))
-            except (KeyError, json.JSONDecodeError) as exc:
-                raise GitHubActionsCompileError("GitHub Actions returned an invalid compile artifact.") from exc
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_response.content)) as archive:
+                try:
+                    payload = json.loads(archive.read("result.json"))
+                except (KeyError, json.JSONDecodeError) as exc:
+                    raise GitHubActionsCompileError("GitHub Actions returned an invalid compile artifact.") from exc
+        except zipfile.BadZipFile as exc:
+            content_type = getattr(zip_response, "headers", {}).get("content-type", "unknown")
+            raise GitHubActionsCompileError(
+                f"GitHub Actions returned a non-ZIP compile artifact ({content_type})."
+            ) from exc
         if not isinstance(payload, dict):
             raise GitHubActionsCompileError("GitHub Actions returned an invalid compile result.")
         return payload
