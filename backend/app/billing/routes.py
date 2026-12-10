@@ -162,12 +162,14 @@ async def admin_grant_esp32(
     user_id: str,
     body: EntitlementBody,
     admin: dict[str, Any] = Depends(require_admin),
-) -> dict[str, bool]:
+) -> dict[str, bool | str | None]:
     try:
         await service.grant_esp32_access(user_id, admin["id"], body.note.strip() or "Admin ESP32 access grant")
+        status = await service.entitlement_status(user_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
-    status = await service.entitlement_status(user_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
     return {
         "esp32CompileAccess": status["active"],
         "esp32CompileExpiresAt": status["expiresAt"],
@@ -178,11 +180,13 @@ async def admin_grant_esp32(
 async def admin_revoke_esp32(
     user_id: str,
     admin: dict[str, Any] = Depends(require_admin),
-) -> dict[str, bool]:
+) -> dict[str, bool | str | None]:
     try:
         await service.revoke_esp32_access(user_id, admin["id"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
     return {"esp32CompileAccess": False, "esp32CompileExpiresAt": None}
 
 
@@ -227,21 +231,22 @@ async def admin_grant_entitlement(
     """Grant an entitlement for free — no payment, no credits.
 
     This is the admin entitlement grant switch (ESP32, or a legacy server-task grant). It
-    stacks a fresh 30-day window onto any remaining time, and writes an audit
-    row naming the admin who did it.
+    grants a fresh 30-day window when access is inactive or expired. Repeated
+    grants while access is active are no-ops. Changes are audited.
     """
     _check_entitlement_name(entitlement)
     try:
         await service.grant_entitlement(
             user_id, entitlement, admin["id"], body.note.strip() or f"Admin free grant: {entitlement}"
         )
+        entitlements = await service.entitlements_for(user_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
-    return {"entitlements": await service.entitlements_for(user_id)}
+    return {"entitlements": entitlements}
 
 
 @router.delete("/admin/entitlements/users/{user_id}/{entitlement}", dependencies=[Depends(require_auth_enabled)])
@@ -253,10 +258,11 @@ async def admin_revoke_entitlement(
     _check_entitlement_name(entitlement)
     try:
         await service.revoke_entitlement(user_id, entitlement, admin["id"])
+        entitlements = await service.entitlements_for(user_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="User not found.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Entitlements are not available.") from exc
-    return {"entitlements": await service.entitlements_for(user_id)}
+    return {"entitlements": entitlements}

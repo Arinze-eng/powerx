@@ -360,3 +360,29 @@ def test_public_esp32_plan_does_not_sell_free_server_tasks():
     plan = asyncio.run(credit_packs())["plans"][0]
     assert plan["entitlements"] == [service.ESP32_ENTITLEMENT]
     assert "server" not in plan["label"].lower()
+
+
+@needs_db
+def test_expired_admin_grant_renews_and_duplicate_payments_do_not_extend(monkeypatch):
+    async def scenario():
+        user = await _new_user()
+        admin = await _new_user()
+        pool = await db.get_pool()
+        await pool.execute("UPDATE users SET email = $2 WHERE id = $1::uuid", user, "renew@x.test")
+        assert await service.grant_esp32_access(user, admin)
+        assert not await service.grant_esp32_access(user, admin)
+        await pool.execute("UPDATE powerx_entitlements SET expires_at = now() - interval '1 day' WHERE user_id = $1::uuid", user)
+        assert await service.grant_esp32_access(user, admin)
+        assert await service.has_entitlement(user)
+        assert await pool.fetchval("SELECT count(*) FROM powerx_entitlement_audit WHERE user_id = $1::uuid", user) == 2
+        tx = {"id": "renew-paid", "tx_ref": "renew-ref", "status": "successful", "currency": "NGN", "amount": 15000, "customer": {"email": "renew@x.test"}}
+        assert (await service.credit_verified_transaction(tx))["status"] == "credited"
+        expiry = await pool.fetchval("SELECT expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2", user, service.ESP32_ENTITLEMENT)
+        assert (await service.credit_verified_transaction(tx))["duplicate"] is True
+        assert await pool.fetchval("SELECT expires_at FROM powerx_entitlements WHERE user_id = $1::uuid AND entitlement = $2", user, service.ESP32_ENTITLEMENT) == expiry
+        assert await service.revoke_esp32_access(user, admin)
+        assert not await service.revoke_esp32_access(user, admin)
+        assert await service.grant_esp32_access(user, admin)
+        assert await service.has_entitlement(user)
+        assert await pool.fetchval("SELECT count(*) FROM powerx_entitlement_audit WHERE user_id = $1::uuid AND entitlement = $2", user, service.ESP32_ENTITLEMENT) == 5
+    _run(scenario, monkeypatch)

@@ -1,6 +1,7 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import axios from 'axios';
 import { getApiBase } from '../lib/apiBase';
+import { compileAuthHeaders } from '../lib/compileAuth';
 import type { ESP32BoardOptions, SpiffsFile } from '../types/boardOptions';
 import { implicitBoardOptions } from '../types/boardOptions';
 import { compileEsp32InBrowser, isBrowserCompileRequired } from './browserEsp32/routing';
@@ -318,8 +319,9 @@ export async function compileCode(
   while (true) {
   startAttempt += 1;
   try {
+    const url = `${getApiBase()}/compile/start`;
     const startResp = await axios.post<CompileStartResponse>(
-      `${getApiBase()}/compile/start`,
+      url,
       {
         files,
         board_fqbn: board,
@@ -335,7 +337,7 @@ export async function compileCode(
         // Absent from a simulator build, whose request stays as it was.
         ...(extras?.forHardware ? { for_hardware: true } : {}),
       },
-      { withCredentials: true, timeout: 30000 },
+      { withCredentials: true, timeout: 30000, headers: compileAuthHeaders(url) },
     );
     jobId = startResp.data.job_id;
     console.log('[compile] queued job', jobId);
@@ -365,7 +367,7 @@ export async function compileCode(
         await sleep(waitMs);
         continue;
       }
-      console.error('Compilation request failed:', error);
+      console.error('Compilation request failed (HTTP status):', status);
       // Free/expired accounts on a browser-location admin: the server refuses
       // ESP32 and names the browser path. Route there, not to an error card.
       if (status === 409 && isBrowserCompileRequired(error.response.data)) {
@@ -375,7 +377,7 @@ export async function compileCode(
       // failed CompileResult so the editor can show stderr/error.
       return compileResultFromErrorBody(error.response.data);
     }
-    console.error('Compilation request failed:', error);
+    console.error('Compilation request failed due to a network error.');
     throw error instanceof Error
       ? error
       : new Error('No response from server. Is the backend running?');
@@ -411,9 +413,10 @@ export async function compileCode(
 
     let status: CompileStatusResponse;
     try {
+      const url = `${getApiBase()}/compile/status/${jobId}`;
       const resp = await axios.get<CompileStatusResponse>(
-        `${getApiBase()}/compile/status/${jobId}`,
-        { withCredentials: true, timeout: 30000 },
+        url,
+        { withCredentials: true, timeout: 30000, headers: compileAuthHeaders(url) },
       );
       status = resp.data;
     } catch (error) {
@@ -422,7 +425,7 @@ export async function compileCode(
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         throw new Error(`Compile job ${jobId} not found (server may have restarted)`);
       }
-      console.warn('[compile] status poll error, retrying:', error);
+      console.warn('[compile] status poll error, retrying.');
       await sleep(POLL_INTERVAL_MS);
       continue;
     }

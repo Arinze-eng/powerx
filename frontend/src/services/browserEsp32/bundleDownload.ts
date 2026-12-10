@@ -6,6 +6,7 @@
 import axios from 'axios';
 import sha256 from './vendor/js-sha256.js';
 import { getApiBase } from '../../lib/apiBase';
+import { compileAuthHeaders } from '../../lib/compileAuth';
 import { ARCHIVE_BYTES, ARCHIVE_SHA256, openVerifiedExperimentalArchive } from './archiveImporter';
 
 export interface BundleTicket {
@@ -25,7 +26,9 @@ const CHUNK_BYTES = 1024 * 1024;
 
 /** Ask the backend for a presigned URL. Requires a signed-in, free-tier user. */
 export async function fetchBundleTicket(): Promise<BundleTicket> {
-  const resp = await axios.get<BundleTicket>(`${getApiBase()}/compile/esp32-browser-bundle`, {
+  const url = `${getApiBase()}/compile/esp32-browser-bundle`;
+  const resp = await axios.get<BundleTicket>(url, {
+    headers: compileAuthHeaders(url),
     withCredentials: true,
     timeout: 30000,
   });

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator, model_validator
 
+from app.core import hooks as core_hooks
 from app.core.hooks import (
     compile_admission,
     scope_fingerprint,
@@ -37,25 +38,13 @@ from app.services import esp32_bundle
 logger = logging.getLogger(__name__)
 
 # ── Who is asking? ───────────────────────────────────────────────────────────
-# The compile routes resolve the caller through `get_current_user_id`, which only
-# returns an id when a private overlay installs a resolver via
-# hooks.register_get_current_user_id(). This build ships no overlay, so that hook
-# is None and EVERY compile resolves to user_id=None.
-#
-# That silently disables the ₦15,000 ESP32 gate: _esp32_compile_refusal() skips
-# its entitlement lookup whenever user_id is falsy, so a signed-in paying user is
-# treated exactly like an anonymous visitor and still gets 402. Admin grants and
-# payments write correct rows that nothing ever reads.
-#
-# The account system in this tree (app/auth) is real and always loaded, so use it
-# as the fallback. An overlay's hook still takes precedence when present, so this
-# cannot conflict with velxio-prod.
-from app.core.hooks import _get_current_user_id_hook  # noqa: E402
-
-
+# The editor sends the account bearer token to the same-origin compile API.
+# Resolve the hook dynamically because an optional overlay may register after
+# this module was imported; otherwise authenticate against the account system.
+# Never treat the non-identifying browser-claim cookie as a user identity.
 async def _resolve_caller(request: Request) -> str | None:
     """The signed-in user's id, or None for anonymous / unconfigured auth."""
-    if _get_current_user_id_hook is not None:
+    if core_hooks._get_current_user_id_hook is not None:
         return await get_current_user_id(request)
     if not auth_db.auth_enabled():
         return None

@@ -272,9 +272,9 @@ async def _grant_entitlement_conn(
         entitlement,
     )
     if existing and existing["active"] and (
-        existing["payment_transaction_id"] == payment_transaction_id
+        (payment_transaction_id is not None and existing["payment_transaction_id"] == payment_transaction_id)
         or (
-            not payment_transaction_id
+            payment_transaction_id is None
             and existing["expires_at"]
             and existing["expires_at"] > datetime.now(timezone.utc)
         )

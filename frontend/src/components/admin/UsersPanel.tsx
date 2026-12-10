@@ -6,7 +6,7 @@
  * writes a row to `recovery_reveals`, so the audit trail records every look.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { authApi, AuthError, type PublicUser } from '../../lib/authApi';
 import { creditsApi } from '../../lib/creditsApi';
 import './UsersPanel.css';
@@ -24,11 +24,6 @@ type AdminUser = {
   credits: number;
   esp32CompileAccess: boolean;
   esp32CompileExpiresAt: string | null;
-};
-
-/** Entitlement state per user, keyed by the name the API expects. */
-type EntitlementFlags = {
-  esp32_compile: { active: boolean; expiresAt: string | null };
 };
 
 type AdminPayment = Awaited<ReturnType<typeof creditsApi.adminPayments>>['payments'][number];
@@ -62,39 +57,38 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   >([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
-  // Live ESP32 entitlement state per user; server tasks need no per-user grant.
-  const [entitlements, setEntitlements] = useState<Record<string, EntitlementFlags>>({});
+  const loadSequence = useRef(0);
+  const entitlementRevisions = useRef<Record<string, number>>({});
   const [notice, setNotice] = useState('');
   const [dailyFree, setDailyFree] = useState<string>('');
   const [dailyFreeSaved, setDailyFreeSaved] = useState<number | null>(null);
   const [dailyFreeBusy, setDailyFreeBusy] = useState(false);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
+    const revisions = { ...entitlementRevisions.current };
     try {
       const [r, paymentResult] = await Promise.all([
         authApi.adminUsers(search.trim()),
         creditsApi.adminPayments(),
       ]);
-      setUsers(r.users);
+      if (sequence !== loadSequence.current) return;
+      setUsers((prev) => r.users.map((user) => {
+        // A grant/revoke completed while this list request was in flight.
+        // Keep that newer response, but let subsequent refreshes update it.
+        const local = prev.find((item) => item.id === user.id);
+        if (local && revisions[user.id] !== entitlementRevisions.current[user.id]) {
+          return { ...user, esp32CompileAccess: local.esp32CompileAccess,
+            esp32CompileExpiresAt: local.esp32CompileExpiresAt };
+        }
+        return user;
+      }));
       setStats(r.stats);
       setPayments(paymentResult.payments);
-      // Preserve the last locally refreshed ESP32 entitlement flags.
-      setEntitlements((prev) => {
-        const next = { ...prev };
-        for (const u of r.users) {
-          next[u.id] = {
-            esp32_compile: next[u.id]?.esp32_compile ?? {
-              active: Boolean(u.esp32CompileAccess),
-              expiresAt: u.esp32CompileExpiresAt ?? null,
-            },
-          };
-        }
-        return next;
-      });
     } catch (err) {
-      setError(err instanceof AuthError ? err.message : 'Could not load users.');
+      if (sequence === loadSequence.current) setError(err instanceof AuthError ? err.message : 'Could not load users.');
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [search]);
 
@@ -114,6 +108,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   }, []);
 
   const saveDailyFree = async () => {
+    setNotice('');
     const amount = Number(dailyFree);
     if (!Number.isInteger(amount) || amount < 0 || amount > 1000000) {
       setError('Daily free credits must be a whole number from 0 to 1,000,000.');
@@ -144,6 +139,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   }, []);
 
   const toggleBlock = async (u: AdminUser) => {
+    setNotice('');
     setBusyId(u.id);
     setError('');
     try {
@@ -157,6 +153,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   };
 
   const reveal = async (u: AdminUser) => {
+    setNotice('');
     if (revealed[u.id]) {
       setRevealed((prev) => {
         const next = { ...prev };
@@ -182,6 +179,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   };
 
   const grantCredits = async (u: AdminUser) => {
+    setNotice('');
     const amount = Number(grantAmounts[u.id]);
     if (!Number.isInteger(amount) || amount <= 0) {
       setError('Enter a positive whole number of credits to grant.');
@@ -203,7 +201,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
   };
 
   const toggleEsp32Access = async (u: AdminUser) => {
-    const currentlyActive = entitlements[u.id]?.esp32_compile.active ?? u.esp32CompileAccess;
+    const currentlyActive = u.esp32CompileAccess;
     setBusyId(u.id);
     setError('');
     setNotice('');
@@ -212,14 +210,15 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
         ? await creditsApi.adminRevokeEntitlement(u.id, 'esp32_compile')
         : await creditsApi.adminGrantEntitlement(u.id, 'esp32_compile', 'Manual admin free grant: esp32_compile');
       const esp32 = result.entitlements?.esp32_compile;
-      setEntitlements((prev) => ({ ...prev, [u.id]: {
-        esp32_compile: { active: Boolean(esp32?.active), expiresAt: esp32?.expiresAt ?? null },
-      } }));
+      if (!esp32 || typeof esp32.active !== 'boolean' || esp32.active === currentlyActive) {
+        throw new Error('Could not verify ESP32 compile access. Refresh to check its current state.');
+      }
+      entitlementRevisions.current[u.id] = (entitlementRevisions.current[u.id] ?? 0) + 1;
       setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x,
-        esp32CompileAccess: Boolean(esp32?.active), esp32CompileExpiresAt: esp32?.expiresAt ?? null,
+        esp32CompileAccess: esp32.active, esp32CompileExpiresAt: esp32.expiresAt ?? null,
       } : x));
       setNotice(currentlyActive ? `Revoked ESP32 compile access from ${u.email}.`
-        : `Granted one month of free ESP32 compile access to ${u.email}.`);
+        : `Granted 30 days of free ESP32 compile access to ${u.email}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update ESP32 compile access.');
     } finally {
@@ -243,6 +242,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
             placeholder="Search name, email or phone"
             value={search}
             onChange={(e) => {
+              ++loadSequence.current;
               setSearch(e.target.value);
               setLoading(true);
               setError('');
@@ -341,18 +341,15 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                       disabled={busyId === u.id}
                     >
                       ESP32 ·{' '}
-                      {(entitlements[u.id]?.esp32_compile.active ?? u.esp32CompileAccess)
+                      {u.esp32CompileAccess
                         ? 'Revoke'
                         : 'Grant'}
                     </button>
                     <div className="users-muted">
                       {(() => {
-                        const exp =
-                          entitlements[u.id]?.esp32_compile.expiresAt ?? u.esp32CompileExpiresAt;
-                        const active =
-                          entitlements[u.id]?.esp32_compile.active ?? u.esp32CompileAccess;
-                        return active && exp
-                          ? `until ${new Date(exp).toLocaleDateString()}`
+                        const exp = u.esp32CompileExpiresAt;
+                        return u.esp32CompileAccess
+                          ? exp ? `until ${new Date(exp).toLocaleDateString()}` : 'active'
                           : 'locked';
                       })()}
                     </div>
