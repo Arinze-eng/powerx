@@ -7,6 +7,7 @@ import {
   imageToDataUrl,
   joinContent,
   messageText,
+  payloadFor,
   MAX_IMAGE_EDGE,
 } from '../components/assistant/assistantContent';
 import type { ContentPart } from '../lib/aiApi';
@@ -132,5 +133,52 @@ describe('imageToDataUrl', () => {
     expect(canvas.height).toBe(784);
     expect(drawImage).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-image');
+  });
+});
+
+describe('payloadFor Suggest after an Act tool read', () => {
+  it('preserves and chunks a long component skill without changing Act history', () => {
+    const skill = 'start\n' + 'x'.repeat(29_980) + '🫪' + 'y'.repeat(31_000);
+    const result = JSON.stringify({ loaded: true, chars: skill.length, content: skill });
+    const history = [
+      { role: 'user' as const, content: 'Build ESP32 blink' },
+      {
+        role: 'assistant' as const,
+        content: null,
+        tool_calls: [
+          {
+            id: 'skill',
+            type: 'function' as const,
+            function: { name: 'read_component_skill', arguments: '{}' },
+          },
+        ],
+      },
+      { role: 'tool' as const, tool_call_id: 'skill', content: result },
+      { role: 'user' as const, content: 'Explain it' },
+    ];
+    expect(payloadFor('act', history)).toBe(history);
+    const suggest = payloadFor('suggest', history);
+    expect(suggest.every((m) => m.role !== 'tool')).toBe(true);
+    expect(suggest.every((m) => messageText(m.content).length <= 30_000)).toBe(true);
+    expect(
+      suggest
+        .slice(1, -1)
+        .map((m) => messageText(m.content))
+        .join(''),
+    ).toBe(`Tool result (read_component_skill): ${result}`);
+    expect(suggest.at(-1)?.content).toBe('Explain it');
+    expect(history[2].content).toBe(result);
+  });
+
+  it('keeps user images and separate user messages', () => {
+    const photo = [img('data:image/jpeg;base64,AAAA'), txt('look')];
+    const suggest = payloadFor('suggest', [
+      { role: 'user', content: photo },
+      { role: 'user', content: 'again' },
+    ]);
+    expect(suggest).toEqual([
+      { role: 'user', content: photo },
+      { role: 'user', content: 'again' },
+    ]);
   });
 });

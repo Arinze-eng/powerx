@@ -67,7 +67,7 @@ import {
   imageChars,
   imageCount,
   imageToDataUrl,
-  joinContent,
+  payloadFor,
   messageText,
 } from './assistantContent';
 import './AssistantPanel.css';
@@ -185,39 +185,6 @@ function trimHistory(history: ChatMessage[]): ChatMessage[] {
   // Walk forward to the first user message so a tool exchange is never split.
   while (start < history.length - 1 && history[start].role !== 'user') start++;
   return start === 0 ? history : history.slice(start);
-}
-
-/** Turn the UI-facing wire history into what the backend should see for a mode. */
-function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] {
-  if (mode !== 'suggest') return history;
-  // Suggest mode: no tools, so flatten tool traffic into plain user text.
-  const names = new Map<string, string>();
-  for (const m of history) {
-    for (const c of m.tool_calls ?? []) names.set(c.id, c.function.name);
-  }
-  const out: ChatMessage[] = [];
-  for (const m of history) {
-    if (m.role === 'tool') {
-      const name = names.get(m.tool_call_id ?? '') ?? 'tool';
-      out.push({ role: 'user', content: `Tool result (${name}): ${messageText(m.content)}` });
-    } else if (m.role === 'assistant') {
-      const content = messageText(m.content);
-      if (content) out.push({ role: 'assistant', content });
-    } else {
-      out.push(m);
-    }
-  }
-  // Consecutive user messages are fine for the upstream, but merge them to keep it tidy.
-  const merged: ChatMessage[] = [];
-  for (const m of out) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.role === 'user' && m.role === 'user') {
-      prev.content = joinContent(prev.content, m.content);
-    } else {
-      merged.push({ ...m });
-    }
-  }
-  return merged;
 }
 
 /** Answer any tool call left without a result, so the next request stays valid. */

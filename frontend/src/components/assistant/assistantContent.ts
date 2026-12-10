@@ -6,7 +6,7 @@
  * they are sent, so a phone photo cannot push one request over the body cap.
  */
 
-import type { ChatMessage, ContentPart } from '../../lib/aiApi';
+import type { AssistantMode, ChatMessage, ContentPart } from '../../lib/aiApi';
 
 /** Longest side of an attached image, in pixels. Circuit detail stays legible at this size. */
 export const MAX_IMAGE_EDGE = 1568;
@@ -167,4 +167,42 @@ export async function imageToDataUrl(file: Blob): Promise<string> {
   } finally {
     decoded.close();
   }
+}
+
+/**
+ * Suggest mode cannot send tool messages. Flatten each result into bounded
+ * user-text chunks instead of merging it into an oversized user message. Keep
+ * all component-reference content, including restored Act-mode histories.
+ * The 30k UTF-16-unit cap leaves plenty of space below the 60k server cap.
+ */
+export function payloadFor(mode: AssistantMode, history: ChatMessage[]): ChatMessage[] {
+  if (mode !== 'suggest') return history;
+  const names = new Map<string, string>();
+  for (const m of history) {
+    for (const c of m.tool_calls ?? []) names.set(c.id, c.function.name);
+  }
+  const out: ChatMessage[] = [];
+  const maxChunk = 30_000;
+  for (const m of history) {
+    if (m.role === 'tool') {
+      const name = names.get(m.tool_call_id ?? '') ?? 'tool';
+      const text = `Tool result (${name}): ${messageText(m.content)}`;
+      for (let pos = 0; pos < text.length; ) {
+        let end = Math.min(pos + maxChunk, text.length);
+        // Don't split a UTF-16 surrogate pair between messages.
+        const c = text.charCodeAt(end - 1);
+        if (end < text.length && c >= 0xd800 && c <= 0xdbff) end--;
+        out.push({ role: 'user', content: text.slice(pos, end) });
+        pos = end;
+      }
+    } else if (m.role === 'assistant') {
+      const content = messageText(m.content);
+      if (content) out.push({ role: 'assistant', content });
+    } else {
+      // Consecutive user messages are supported by the upstream. Avoid
+      // merging them: combining valid messages can exceed the per-message cap.
+      out.push(m);
+    }
+  }
+  return out;
 }
