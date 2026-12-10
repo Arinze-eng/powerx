@@ -795,7 +795,7 @@ async def _execute(pool, job):
                     "Offline wiring supports exact pin names on selected boards and components. "
                     "Known obstacles are routed around; unknown obstacle geometry, rotated or "
                     "labelled LEDs, and unsupported pins may require the live editor. "
-                    "The server cannot run the simulator or perform electrical audits.")} if text else {"ok": False, "error": "Component skill is unavailable."}
+                    "Use audit_wiring for structural checks; the server cannot run the simulator or perform electrical measurements.")} if text else {"ok": False, "error": "Component skill is unavailable."}
             else:
                 # Lazy import lets the app start before the optional executor is installed.
                 from app.ai.snapshot_tools import execute_tool
@@ -831,10 +831,10 @@ async def _execute(pool, job):
         gate = _skill_loaded(job["messages"])
         system = {"role": "system", "content": _build_system(service.store.get_settings(), job["mode"], _current_context(job["context"], job["workspace"])) +
                   "\n\nServer jobs operate on an offline workspace snapshot, not the live editor. "
-                  "In Act mode compile verifies Arduino Uno, Nano (ATmega328), Mega, Pico and Pico W Arduino sketches via the server compiler when the RP2040 core is already installed. "
+                  "In Act mode, call compile when asked to compile an Arduino Uno, Nano (ATmega328), Mega, ATtiny85, Pico or Pico W sketch. The server uses the live editor’s Arduino compiler on the saved active board sources with installed cores. Custom-chip ROMs are not built. "
                   "Linux Raspberry Pi .py files receive host CPython syntax compilation only, not guest execution or import/runtime checks; interpreter versions can differ. MicroPython and ESP32 are unsupported here. "
                   "Compile returns diagnostics, not a running simulation or downloadable firmware. "
-                  "Browser, simulation, audit, and design-loop tools require a live editor and are unavailable here. "
+                  "Use audit_wiring to check saved wire endpoints; this is not a full electrical audit. Simulation, serial I/O, electrical measurements, and design-loop tools require a live editor. "
                   "Rating-filtered catalogue search and some geometry or breadboard operations are also unavailable offline. "
                   "Do not claim these operations were performed; explain the limitation and ask the user to use the live editor when needed."}
         try:

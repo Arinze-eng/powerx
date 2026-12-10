@@ -19,9 +19,11 @@ _FQBN = {
     "arduino-uno": "arduino:avr:uno",
     "arduino-nano": "arduino:avr:nano:cpu=atmega328",
     "arduino-mega": "arduino:avr:mega",
+    "attiny85": "ATTinyCore:avr:attinyx5:chip=85,clock=16pll",
     "raspberry-pi-pico": "rp2040:rp2040:rpipico",
     "pi-pico-w": "rp2040:rp2040:rpipicow",
 }
+_CHIP_PROGRAM_SUFFIXES = (".s", ".asm", ".hex", ".bin")
 _MAX_FILES = 64
 _MAX_SOURCE_BYTES = 256_000
 _MAX_DIAGNOSTIC = 4_000
@@ -48,6 +50,18 @@ for f in files:
 print(json.dumps(errors))
 """
 
+def _sketch_sources(workspace: dict, files: list) -> list:
+    """Mirror the toolbar's board-source selection, not chip-ROM builds."""
+    components = _array(workspace, "components_json") if "components_json" in workspace else []
+    chip_programs = set()
+    for component in components:
+        if component.get("metadataId") != "custom-chip":
+            continue
+        properties = component.get("properties") or {}
+        if isinstance(properties, dict) and isinstance(program := properties.get("programFile"), str):
+            chip_programs.add(program.strip())
+    return [f for f in files if f["name"] not in chip_programs
+            and not f["name"].lower().endswith(_CHIP_PROGRAM_SUFFIXES)]
 
 
 def _request(workspace: dict, arguments: str) -> tuple[CompileRequest | None, str, list]:
@@ -56,14 +70,16 @@ def _request(workspace: dict, arguments: str) -> tuple[CompileRequest | None, st
     boards = _array(workspace, "boards_json")
     board = _find(boards, workspace.get("active_board_id"), "Active board") if boards else {}
     kind = board.get("boardKind", workspace.get("board_type", "arduino-uno"))
-    mode = board.get("languageMode", "arduino")
+    mode = board.get("languageMode") or "arduino"
     if not isinstance(kind, str) or (kind not in _FQBN and kind not in _LINUX_PI):
-        raise ToolError("Background checks support Uno, Nano, Mega, Pico/Pico W Arduino and Linux Pi Python only. Use the live editor for other targets.")
+        raise ToolError("Background checks support Uno, Nano, Mega, ATtiny85, Pico/Pico W Arduino and Linux Pi Python only. Use the live editor for other targets.")
     # Linux Pi boards currently serialize languageMode="arduino" in the UI,
     # even though their editor files and runtime are Python.
     if mode != "arduino" and not (kind in _LINUX_PI and mode == "python"):
         raise ToolError("This board language is not supported by the background compile check.")
     files = _active_files(workspace, boards)
+    if kind not in _LINUX_PI:
+        files = _sketch_sources(workspace, files)
     if not files or len(files) > _MAX_FILES:
         raise ToolError(f"Background compile requires 1–{_MAX_FILES} source files.")
     total = 0
@@ -90,7 +106,9 @@ def _request(workspace: dict, arguments: str) -> tuple[CompileRequest | None, st
             raise ToolError("Pico Arduino compilation cannot verify Python files; MicroPython requires the live editor.")
         if not any(f['name'].endswith('.ino') for f in files):
             raise ToolError("Pico Arduino compilation requires a .ino sketch.")
-    libraries = board.get("libraries", workspace.get("libraries"))
+    # The live editor sends only the selected board's manifest. Never substitute
+    # another board's project-level manifest in a multi-board workspace.
+    libraries = board.get("libraries") if boards else workspace.get("libraries")
     return (CompileRequest(files=files, board_fqbn=_FQBN[kind], board_kind=kind,
                            language="arduino", initiated_by="agent", libraries=libraries), kind, files)
 
@@ -121,6 +139,8 @@ async def compile_snapshot(workspace: dict, arguments: str, owner_id: str) -> di
         if (text := getattr(response, key, None))
     }
     data = {"board": request.board_kind, **diagnostics}
+    if not response.success and response.error_kind:
+        data["error_kind"] = response.error_kind
     if request.board_kind in {"raspberry-pi-pico", "pi-pico-w"}:
         data["check"] = "Arduino firmware compile only; no simulation was run and firmware is not returned."
     return {"ok": response.success, "data": data}

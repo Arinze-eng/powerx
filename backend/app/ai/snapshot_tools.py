@@ -1158,6 +1158,59 @@ def _pin(ws: dict, item_id: str, pin: str, components: list, boards: list, wires
         return copy.deepcopy(matches[0]), True
     raise ToolError(f'Pin geometry for "{item_id}.{pin}" is unavailable or ambiguous in this snapshot; use the editor. Offline supports selected board and component geometries, or an existing unambiguous saved endpoint; electrical safety checks are unavailable.')
 
+def _audit_saved_wiring(boards: list, components: list, wires: list) -> dict:
+    """Read-only structural check; a saved endpoint is not a verified connection."""
+    from collections import Counter
+
+    item_counts = Counter(i['id'] for i in boards + components if isinstance(i.get('id'), str))
+    connected = set()
+    seen_links = set()
+    issues = []
+    issue_count = 0
+
+    def issue(code, **details):
+        nonlocal issue_count
+        issue_count += 1
+        if len(issues) < 50:
+            issues.append({'code': code, **details})
+
+    for index, wire in enumerate(wires):
+        ends = []
+        for side in ('start', 'end'):
+            endpoint = wire.get(side)
+            item = endpoint.get('componentId') if isinstance(endpoint, dict) else None
+            pin = endpoint.get('pinName') if isinstance(endpoint, dict) else None
+            if not isinstance(item, str) or not item or not isinstance(pin, str) or not pin:
+                issue('malformed_endpoint', wire_index=index, side=side)
+            elif item_counts[item] != 1:
+                issue('missing_or_ambiguous_part', wire_index=index, side=side, item_id=item[:120])
+            else:
+                ends.append((item, pin))
+        if len(ends) != 2:
+            continue
+        if ends[0] == ends[1]:
+            issue('same_endpoint', wire_index=index)
+            continue
+        link = tuple(sorted(ends))
+        if link in seen_links:
+            issue('duplicate_wire', wire_index=index)
+        seen_links.add(link)
+        connected.update(ends)
+
+    for component in components:
+        item, kind = component.get('id'), component.get('metadataId')
+        if not isinstance(item, str) or item_counts[item] != 1:
+            continue
+        expected = ('A', 'C') if kind == 'led' else ('1', '2') if _is_resistor(kind) else ()
+        missing = [pin for pin in expected if (item, pin) not in connected]
+        if missing:
+            issue('unwired_pins', item_id=item[:120], pins=missing)
+
+    return {'scope': 'saved wire endpoints only; no electrical connectivity or safety verification',
+            'wires_checked': len(wires), 'issue_count': issue_count, 'issues': issues,
+            'truncated': issue_count > len(issues)}
+
+
 def _execute(name: str, a: dict, ws: dict) -> dict:
     if name == 'read_component_skill':
         content = (Path(__file__).parent / 'skills' / 'component_skill.txt').read_text(encoding='utf-8')
@@ -1191,6 +1244,8 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         return {'id':kind,'name':p['name'],'category':p['category'],'pins':p.get('pinCount') or None,'properties':props, **({'pin_count_note':'Registry pin count is unavailable; do not assume this part has no pins.'} if not p.get('pinCount') else {}), **{k:p[k] for k in ('description','ratings') if k in p}}
     boards = _array(ws, 'boards_json')
     components = _array(ws, 'components_json')
+    if name == 'audit_wiring':
+        return _audit_saved_wiring(boards, components, _array(ws, 'wires_json'))
     if name == 'list_boards':
         query = a.get('query','')
         if not isinstance(query,str): raise ToolError('query must be a string.')

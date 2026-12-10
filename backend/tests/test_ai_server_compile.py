@@ -62,3 +62,37 @@ def test_compile_failure_and_policy_refusal_are_not_success(monkeypatch):
     assert not first["ok"] and first["data"]["stderr"] == "syntax error"
     second = asyncio.run(server_compile.compile_snapshot(snapshot(), "{}", "owner"))
     assert not second["ok"] and "refused" in second["error"]
+
+
+def test_attiny_build_matches_editor_source_filter_and_manifest(monkeypatch):
+    compile = AsyncMock(return_value=CompileResponse(success=True, stdout='', stderr=''))
+    monkeypatch.setattr(server_compile, 'compile_for_user', compile)
+    ws = snapshot('attiny85')
+    boards = json.loads(ws['boards_json'])
+    boards[0]['libraries'] = []
+    ws['boards_json'] = json.dumps(boards)
+    ws['libraries'] = ['OtherBoardLibrary']
+    ws['components_json'] = json.dumps([
+        {'metadataId': 'custom-chip', 'properties': {'programFile': ' chip.c '}},
+        {'metadataId': 'led', 'properties': {'programFile': 'helper.c'}},
+    ])
+    ws['file_groups'][0]['files'].extend({'name': n, 'content': 'source'} for n in (
+        'chip.c', 'helper.c', 'chip.S', 'chip.ASM', 'firmware.hex', 'rom.BIN', 'header.h',
+    ))
+    result = asyncio.run(server_compile.compile_snapshot(ws, '{}', 'owner'))
+    assert result['ok']
+    request, owner = compile.await_args.args
+    assert owner == 'owner'
+    assert request.board_fqbn == 'ATTinyCore:avr:attinyx5:chip=85,clock=16pll'
+    assert request.initiated_by == 'agent'
+    assert request.libraries == []
+    assert [f.name for f in request.files] == ['sketch.ino', 'helper.c', 'header.h']
+
+
+def test_compile_returns_editor_error_category(monkeypatch):
+    compile = AsyncMock(return_value=CompileResponse(success=False, stdout='', stderr='error',
+                                                     error_kind='missing_library'))
+    monkeypatch.setattr(server_compile, 'compile_for_user', compile)
+    result = asyncio.run(server_compile.compile_snapshot(snapshot(), '{}', 'owner'))
+    assert not result['ok']
+    assert result['data']['error_kind'] == 'missing_library'
