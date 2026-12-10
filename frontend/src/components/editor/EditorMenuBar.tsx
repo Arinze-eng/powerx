@@ -72,7 +72,7 @@ const DISCORD_URL = 'https://discord.gg/3mARjJrh4E';
 // like the desktop app's Help menu does.
 const SITE = import.meta.env.VITE_PRO_BUILD ? '' : 'https://velxio.dev';
 
-export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void }> = ({ onUploadPicoUf2 }) => {
+export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void; onUploadArduino?: () => void }> = ({ onUploadPicoUf2, onUploadArduino }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState<'file' | 'edit' | 'view' | 'run' | 'account' | 'help' | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -185,6 +185,7 @@ export const EditorMenuBar: React.FC<{ onUploadPicoUf2?: () => void }> = ({ onUp
     },
     { kind: 'command', id: 'firmware.upload', label: t('editor.toolbar.uploadFirmwareLabel', 'Upload firmware') },
     ...(onUploadPicoUf2 ? [{ kind: 'action' as const, label: 'Upload Pico UF2…', run: onUploadPicoUf2 }] : []),
+    ...(onUploadArduino ? [{ kind: 'action' as const, label: 'Upload Arduino…', run: onUploadArduino }] : []),
     { kind: 'command', id: 'sim.record', label: t('editor.toolbar.recordLabel', 'Record simulation'), pro: true },
   ];
 

@@ -16,7 +16,7 @@ function label(status: string | null, checking: boolean, error: boolean): string
   }
 }
 
-export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2 }: { onNewBlankProject?: () => void; onUploadPicoUf2?: () => void }) {
+export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2, onUploadArduino }: { onNewBlankProject?: () => void; onUploadPicoUf2?: () => void; onUploadArduino?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const task = useSyncExternalStore(subscribeAssistantTask, getAssistantTaskSnapshot, getAssistantTaskSnapshot);
@@ -34,7 +34,7 @@ export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2 }: { onNe
     window.dispatchEvent(new Event(OPEN_ASSISTANT_TASK));
   };
   return <div className="assistant-task-menu" ref={root}>
-    <button type="button" className="assistant-task-trigger" aria-label={onUploadPicoUf2 ? 'Main menu' : 'Assistant tasks'} aria-haspopup="menu"
+    <button type="button" className="assistant-task-trigger" aria-label={onUploadPicoUf2 || onUploadArduino ? 'Main menu' : 'Assistant tasks'} aria-haspopup="menu"
       aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       <span className="assistant-task-bars" aria-hidden="true"><span /><span /><span /></span>
       {active && <span className="assistant-task-dot" aria-hidden="true" />}
@@ -45,6 +45,9 @@ export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2 }: { onNe
       </button>}
       {onUploadPicoUf2 && <button type="button" role="menuitem" className="assistant-task-item" onClick={() => { setOpen(false); onUploadPicoUf2(); }}>
         <span aria-hidden="true">⇧</span><span>Upload Pico UF2…</span>
+      </button>}
+      {onUploadArduino && <button type="button" role="menuitem" className="assistant-task-item" onClick={() => { setOpen(false); onUploadArduino(); }}>
+        <span aria-hidden="true">⇧</span><span>Upload Arduino…</span>
       </button>}
       <div className="assistant-task-heading">Assistant tasks</div>
       <button type="button" role="menuitem" className="assistant-task-item" onClick={openTask}>
