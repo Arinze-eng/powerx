@@ -67,7 +67,10 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
         service.compile(
             {
                 'board_fqbn': 'esp32:esp32:esp32',
-                'files': [{'name': 'sketch.ino', 'content': 'void setup(){}'}],
+                'files': [{'name': 'app_main.c', 'content': 'void app_main(void) {}'}],
+                'language': 'espidf',
+                'board_options': {'flashSize': '4MB'},
+                'spiffs_files': [{'name': 'config.txt', 'content_b64': 'aGVsbG8='}],
             },
             'job-1',
         )
@@ -78,4 +81,7 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     dispatch = fake.calls[0][2]['json']
     decoded = json.loads(gzip.decompress(base64.b64decode(dispatch['inputs']['request_b64'])))
     assert decoded['board_fqbn'].startswith('esp32:')
+    assert decoded['language'] == 'espidf'
+    assert decoded['board_options']['flashSize'] == '4MB'
+    assert decoded['spiffs_files'][0]['content_b64'] == 'aGVsbG8='
     assert dispatch['inputs']['job_id'] == 'job-1'

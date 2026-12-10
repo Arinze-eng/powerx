@@ -30,7 +30,7 @@ window.__velxio_compile_backend__ = 'github_actions';
 
 Set it to `'server'` to restore the normal backend compiler. The default is `'server'`, so deployments without the GitHub token continue using the existing path.
 
-The GitHub workflow currently supports ESP32 Arduino sketches. It installs `esp32:esp32@2.0.17`, installs declared Arduino Library Manager dependencies, compiles the submitted source files, and returns the generated `.bin` as a short-lived artifact. Pure ESP-IDF mode, private custom-library uploads, and simulator Wi-Fi rewriting remain on the server compiler until their workflow equivalents are added.
+The GitHub workflow supports ESP32 Arduino sketches and pure ESP-IDF projects. Arduino builds install `esp32:esp32@2.0.17`, declared Arduino Library Manager dependencies, and requested board options. ESP-IDF builds install the pinned IDF toolchain, select the target from the FQBN, and run `idf.py build` plus `idf.py merge-bin`. ESP-IDF requests can include SPIFFS files through `spiffs_create_partition_image`; Arduino-mode SPIFFS requests fail with a clear workflow error because they require a different partition-image pipeline. Both modes return a generated `.bin` as a short-lived artifact. Private custom-library uploads and simulator Wi-Fi rewriting remain server-side features.
 
 ## Security and limits
 

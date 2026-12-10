@@ -188,6 +188,8 @@ def test_admin_browser_location_routes_compile_start_to_github_actions(env, monk
     request = CompileRequest(
         code='void setup(){} void loop(){}',
         board_fqbn='esp32:esp32:esp32',
+        language='espidf',
+        spiffs_files=[{'name': 'config.txt', 'content_b64': 'aGVsbG8='}],
     )
     http_request = type('Request', (), {'headers': {}})()
     response = asyncio.run(compile_routes.compile_start(request, http_request, 'paid-user'))

@@ -722,7 +722,7 @@ class CompileRequest(BaseModel):
     # can differ (_for_hardware_build): elsewhere it is the simulator's.
     for_hardware: bool = False
     # 'server' uses this deployment's compiler. 'github_actions' dispatches an
-    # ESP32 Arduino build to the isolated repository workflow.
+    # ESP32 Arduino or pure ESP-IDF build to the isolated repository workflow.
     compile_backend: Literal["server", "github_actions"] = "server"
 
 
@@ -1736,16 +1736,6 @@ async def compile_start(
             return JSONResponse(
                 status_code=422,
                 content={"detail": "GitHub Actions mode only supports ESP32 boards."},
-            )
-        if request.language == "espidf":
-            return JSONResponse(
-                status_code=422,
-                content={"detail": "GitHub Actions mode currently supports Arduino ESP32 sketches only."},
-            )
-        if request.spiffs_files:
-            return JSONResponse(
-                status_code=422,
-                content={"detail": "GitHub Actions mode does not yet support SPIFFS files."},
             )
         if not github_actions_compile.enabled():
             return JSONResponse(
