@@ -39,6 +39,22 @@ _STR = {"type": "string"}
 _NUM = {"type": "number"}
 _BOOL = {"type": "boolean"}
 
+def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+
+
+_PROBE_LABEL = {"type": "string", "minLength": 1, "maxLength": 128}
+_PROBE_ENDPOINT = {"anyOf": [
+    _object({"component_id": _PROBE_LABEL, "pin": _PROBE_LABEL}, ["component_id", "pin"]),
+    _object({"ground": {"type": "boolean", "enum": [True]}}, ["ground"]),
+]}
+_PROBE_PAIR = {"positive": _PROBE_ENDPOINT, "negative": _PROBE_ENDPOINT}
+_PROBE_WINDOW = _object({
+    "start_s": {"type": "number", "minimum": 0, "description": "Seconds from the analog simulation start."},
+    "end_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 2, "description": "Must exceed start_s."},
+}, ["start_s", "end_s"])
+_MAX_PROBE_STEP = {"type": "number", "exclusiveMinimum": 0, "description": "Optional transient maximum step in seconds. Finer steps may exceed the browser budget."}
+
 # Tools that only touch the project (files, parts, wires).
 _AUTHOR_TOOLS: list[dict[str, Any]] = [
     _fn(
@@ -216,6 +232,32 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
         "is absent merely because the simulator did not detect one.",
         {},
         [],
+    ),
+    _fn(
+        "probe_voltage",
+        "Read voltage between any two exact wired pins, or explicitly use {ground:true} for the ground reference. "
+        "This is a read-only browser analog snapshot, not a capture of running firmware GPIO. "
+        "Use dc for signed positive-minus-negative operating-point volts (no window or step). "
+        "Other measurements require a transient window. RMS includes DC offset. "
+        "An unresolved, stale or incomplete result is not zero and cannot verify a spec or physical safety.",
+        {**_PROBE_PAIR, "measurement": {"type": "string", "enum": ["dc", "rms", "min", "max", "peak_abs", "peak_to_peak"]},
+         "window": _PROBE_WINDOW, "max_step_s": _MAX_PROBE_STEP},
+        ["positive", "negative", "measurement"],
+    ),
+    _fn(
+        "inspect_waveform",
+        "Inspect up to four voltage or branch-current time traces in a browser analog snapshot (no firmware GPIO). "
+        "Use to examine startup, RMS, peak and ripple over a specified time window. Use a voltage-source or "
+        "sense branch ID previously reported by electrical_check, or an ammeter's sense ID v_<component-id>_sense; "
+        "do not guess currents on arbitrary wires. Current is signed from from_net to to_net. "
+        "Frequency is estimated only if enough stable cycles are captured. Optional preview is display-only; "
+        "statistics use the full capture. This does not verify real-world safety.",
+        {"signals": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"anyOf": [
+            _object({"kind": {"type": "string", "enum": ["voltage"]}, **_PROBE_PAIR}, ["kind", "positive", "negative"]),
+            _object({"kind": {"type": "string", "enum": ["branch_current"]}, "branch_id": _PROBE_LABEL}, ["kind", "branch_id"]),
+        ]}}, "window": _PROBE_WINDOW, "max_step_s": _MAX_PROBE_STEP,
+         "max_points_per_signal": {"type": "integer", "minimum": 0, "maximum": 256, "default": 0}},
+        ["signals", "window"],
     ),
     _fn(
         "set_spec",

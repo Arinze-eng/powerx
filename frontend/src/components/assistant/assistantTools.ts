@@ -36,6 +36,7 @@ import {
   getSpec,
 } from './designLoop';
 import { runElectricalCheck } from './electricalCheck';
+import { runAssistantMeasurement } from './assistantMeasurements';
 
 /** Canvas offset of a part's pins from its stored x/y (matches the canvas). */
 const PART_PIN_OFFSET = 6;
@@ -948,6 +949,9 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return liveMeasurements(args);
       case 'electrical_check':
         return await electricalCheck();
+      case 'probe_voltage':
+      case 'inspect_waveform':
+        return await runAssistantMeasurement(name, args);
       case 'set_spec':
         return setSpec(args);
       case 'add_board':

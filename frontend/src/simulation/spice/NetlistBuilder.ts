@@ -32,7 +32,6 @@ import type {
   AnalysisMode,
   BuildNetlistInput,
   ComponentForSpice,
-  BoardForSpice,
   WireForSpice,
   SwitchMemoryCell,
   NodeMemoryCell,
@@ -145,6 +144,8 @@ export interface BuildNetlistResult {
    * floating-net read.
    */
   sourcedNets: Set<string>;
+  /** DC-floating islands before synthetic solver references are added. */
+  floatingGroupByNet: Map<string, number>;
   /**
    * Nets of wired board pins (rails excepted) that a part powers: net -> the
    * ids of those parts. A battery's or a bench supply's +, a generator's
@@ -603,7 +604,9 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     const neg = netLookup(comp.id, '−') ?? netLookup(comp.id, '-') ?? netLookup(comp.id, 'GND');
     if (neg) negatives.add(neg);
   }
-  for (const group of floatingGroups(floating, cards)) {
+  const floatingGroupByNet = new Map<string, number>();
+  for (const [index, group] of floatingGroups(floating, cards).entries()) {
+    for (const net of group) floatingGroupByNet.set(net, index);
     const ref = group.find((n) => negatives.has(n)) ?? group[0]!;
     cards.push(`R_autopull_${ref} ${ref} 0 100Meg`);
   }
@@ -794,6 +797,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     nets,
     voltageSources,
     sourcedNets,
+    floatingGroupByNet,
     partPoweredNets: poweredBy(boardPinNets, powering, partConnections),
     staticPads,
     analysis: resolved,
