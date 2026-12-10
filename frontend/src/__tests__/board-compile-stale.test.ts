@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { fingerprintSources } from '../utils/sourceFingerprint';
+import { compileOptionsForBoard, compileTargetForBoard } from '../utils/boardCompile';
+import type { BoardInstance, BoardKind } from '../types/board';
 
 const board = { languageMode: 'arduino' as const, boardOptions: undefined };
 
@@ -52,5 +54,33 @@ describe('fingerprintSources (stale-build detection for Flash)', () => {
     expect(fingerprintSources({ ...board, libraries: null as never }, files)).toBe(none);
     // [] builds scoped to no library, null scan-all (services/compilation manifestFieldFor).
     expect(fingerprintSources({ ...board, libraries: [] }, files)).not.toBe(none);
+  });
+});
+
+describe('Raspberry Pi GitHub Actions compile targets', () => {
+  const board = (boardKind: BoardKind, languageMode = 'arduino'): BoardInstance => ({
+    boardKind,
+    languageMode,
+  } as BoardInstance);
+
+  it('uses a Linux target for every supported Raspberry Pi computer board', () => {
+    const kinds = [
+      'raspberry-pi-zero', 'raspberry-pi-1', 'raspberry-pi-2',
+      'raspberry-pi-3', 'raspberry-pi-4', 'raspberry-pi-5',
+    ] as BoardKind[];
+    for (const kind of kinds) {
+      expect(compileTargetForBoard(board(kind))).toBe(`raspberry-pi:linux:${kind}`);
+      expect(compileOptionsForBoard(board(kind)).language).toBe('python');
+    }
+  });
+
+  it('preserves Pico FQBNs and selects Arduino or MicroPython validation', () => {
+    const pico = board('raspberry-pi-pico');
+    const picoW = board('pi-pico-w');
+    expect(compileTargetForBoard(pico)).toBe('rp2040:rp2040:rpipico');
+    expect(compileTargetForBoard(picoW)).toBe('rp2040:rp2040:rpipicow');
+    expect(compileOptionsForBoard(pico).language).toBeUndefined();
+    expect(compileOptionsForBoard(board('raspberry-pi-pico', 'micropython')).language).toBe('micropython');
+    expect(compileOptionsForBoard(board('pi-pico-w', 'micropython')).language).toBe('micropython');
   });
 });

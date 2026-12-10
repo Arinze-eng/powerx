@@ -35,6 +35,7 @@ from app.auth import routes as auth_routes
 from app.billing import service as billing_service
 from app.ai import build_capabilities, compiler_settings
 from app.services import esp32_bundle
+from app.services.raspberry_pi_compiler import raspberry_pi_compiler
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +275,19 @@ def _artifact_prune() -> None:
 def _is_heavy_compile(board_fqbn: str) -> bool:
     """ESP32 boards compile with ESP-IDF when the toolchain is present."""
     return board_fqbn.startswith("esp32:") and espidf_compiler.available
+
+
+_RASPBERRY_PI_LINUX_KINDS = {
+    "raspberry-pi-zero", "raspberry-pi-1", "raspberry-pi-2",
+    "raspberry-pi-3", "raspberry-pi-4", "raspberry-pi-5",
+}
+_RASPBERRY_PI_PICO_KINDS = {"raspberry-pi-pico", "pi-pico-w"}
+
+
+def _is_raspberry_pi_request(request: "CompileRequest") -> bool:
+    """The external action is the compiler for every supported Pi kind."""
+    kind = request.board_kind or ""
+    return kind in (_RASPBERRY_PI_LINUX_KINDS | _RASPBERRY_PI_PICO_KINDS) or request.board_fqbn.startswith("raspberry-pi:")
 
 
 def _build_identity(board_fqbn: str) -> str:
@@ -1176,6 +1190,10 @@ async def _run_compile(
     else:
         allowed_libraries, owner_id = scope
 
+    if _is_raspberry_pi_request(request):
+        result = await _run_raspberry_pi_compile(request, files, progress_callback)
+        return CompileResponse(**result)
+
     pure_idf = request.language == "espidf"
     if pure_idf and not request.board_fqbn.startswith("esp32:"):
         return CompileResponse(
@@ -1276,6 +1294,23 @@ async def _run_compile(
         # incomplete (a needed / transitive lib not declared).
         manifest_incomplete=result.get("manifest_incomplete", False),
         scope=_scope_of(result),
+    )
+
+
+async def _run_raspberry_pi_compile(
+    request: CompileRequest,
+    files: list[dict[str, str]],
+    progress_callback: Any = None,
+) -> dict[str, Any]:
+    """Submit the complete Pi family to the private builder workflow."""
+    action_job_id = uuid.uuid4().hex
+    return await raspberry_pi_compiler.compile(
+        files,
+        request.board_fqbn,
+        request.board_kind,
+        request.language,
+        action_job_id,
+        progress_callback=progress_callback,
     )
 
 

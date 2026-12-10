@@ -8,7 +8,7 @@ import { isChipProgramFile } from '../services/romCompileService';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { useProjectStore } from '../store/useProjectStore';
-import { fqbnForLanguage, type BoardInstance, type LanguageMode } from '../types/board';
+import { fqbnForLanguage, isPiBoardKind, type BoardInstance, type LanguageMode } from '../types/board';
 import { isNoiseBuildLine } from './compilationLogger';
 import { publishCompileOutput } from '../lib/intellisenseRegistry';
 import { fingerprintSources } from './sourceFingerprint';
@@ -67,7 +67,11 @@ export function compileOptionsForBoard(
     libraries: board?.libraries,
     // Pure ESP-IDF mode (issue #139): compile the user's app_main() sources
     // without the arduino-esp32 component.
-    language: board?.languageMode === 'espidf' ? 'espidf' : undefined,
+    language: board && isPiBoardKind(board.boardKind)
+      ? (board.boardKind === 'raspberry-pi-pico' || board.boardKind === 'pi-pico-w')
+        ? (board.languageMode === 'micropython' ? 'micropython' : undefined)
+        : 'python'
+      : board?.languageMode === 'espidf' ? 'espidf' : undefined,
     ...more,
   };
 }
@@ -90,6 +94,18 @@ export function collectSketchFilesForBoard(board: BoardInstance): SketchFile[] {
     .getGroupFiles(board.activeFileGroupId)
     .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
     .map((f) => ({ name: f.name, content: f.content }));
+}
+
+/** Target string consumed by the Raspberry Pi GitHub Actions workflow. */
+export function compileTargetForBoard(board: BoardInstance): string | null {
+  if (
+    isPiBoardKind(board.boardKind) &&
+    board.boardKind !== 'raspberry-pi-pico' &&
+    board.boardKind !== 'pi-pico-w'
+  ) {
+    return `raspberry-pi:linux:${board.boardKind}`;
+  }
+  return fqbnForLanguage(board.boardKind, board.languageMode);
 }
 
 /** Fingerprint of the board's CURRENT sources (compare with compiledSourceHash). */

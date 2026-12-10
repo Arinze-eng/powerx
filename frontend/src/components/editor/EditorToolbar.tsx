@@ -25,7 +25,7 @@ import {
   boardDisplayName,
 } from '../../types/board';
 import { compileCode } from '../../services/compilation';
-import { compileOptionsForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
+import { compileOptionsForBoard, compileTargetForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
 import {
   compileRom,
   isChipProgramFile,
@@ -575,11 +575,50 @@ export const EditorToolbar = ({
     const blog = (type: CompilationLog['type'], message: string) =>
       addLog({ timestamp: new Date(), type, message, target: boardTarget });
 
-    // QEMU-Linux boards don't need arduino-cli compilation
+    // Every Raspberry Pi project is validated by the private GitHub Actions
+    // builder before it is allowed to run. Linux boards use a synthetic target
+    // and Python syntax/pytest; Pico boards use the same workflow's Arduino or
+    // MicroPython branch.
     if (isPiBoardKind(kind)) {
-      blog('info', `${boardLabel}: no compilation needed — run Python scripts directly.`);
-      setMessage({ type: 'success', text: 'Ready (no compilation needed)' });
-      setCompiling(false);
+      const target = activeBoard ? compileTargetForBoard(activeBoard) : null;
+      const piFiles = activeBoard
+        ? useEditorStore.getState().getGroupFiles(activeBoard.activeFileGroupId)
+            .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
+            .map((f) => ({ name: f.name, content: f.content }))
+        : files.map((f) => ({ name: f.name, content: f.content }));
+      if (!target) {
+        blog('error', `No Raspberry Pi compile target for ${kind}`);
+        setMessage({ type: 'error', text: 'Unknown Raspberry Pi target' });
+        setCompiling(false);
+        return;
+      }
+      blog('info', `${boardLabel}: dispatching GitHub Actions compile/test...`);
+      try {
+        const result = await compileCode(
+          piFiles,
+          target,
+          currentProject?.id ?? null,
+          (info) => {
+            const line = info.stdout.split('\n').filter(Boolean).at(-1);
+            if (line) blog('info', line);
+          },
+          compileOptionsForBoard(activeBoard),
+        );
+        if (!result.success) {
+          const message = result.error || result.stderr || 'Raspberry Pi GitHub Actions validation failed';
+          blog('error', message);
+          setMessage({ type: 'error', text: message });
+        } else {
+          blog('success', `${boardLabel}: GitHub Actions compile/test passed.`);
+          setMessage({ type: 'success', text: 'Raspberry Pi compile/test passed' });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        blog('error', message);
+        setMessage({ type: 'error', text: message });
+      } finally {
+        setCompiling(false);
+      }
       return;
     }
 
@@ -1240,15 +1279,14 @@ export const EditorToolbar = ({
     // are sequential, so "board 2 of 3" is the honest headline and the elapsed
     // time should be the run's, not the current board's.
     //
-    // The denominator counts boards that will REALLY reach the backend: Pi and
-    // MicroPython boards are handled locally, and a board with no FQBN is
-    // skipped before it ever compiles, so counting either left the label
-    // stuck at "(2/3)" for a run that only ever built two.
+    // The denominator counts boards that reach the backend. Raspberry Pi
+    // projects now use the GitHub Actions builder, including Linux Python and
+    // Pico MicroPython validation.
     const compilableCount = boardsList.filter(
       (b) =>
-        !isPiBoardKind(b.boardKind) &&
-        b.languageMode !== 'micropython' &&
-        !!fqbnForLanguage(b.boardKind, b.languageMode),
+        !!(isPiBoardKind(b.boardKind)
+          ? compileTargetForBoard(b)
+          : b.languageMode !== 'micropython' && fqbnForLanguage(b.boardKind, b.languageMode)),
     ).length;
     let compiledIndex = 0;
 
@@ -1260,8 +1298,37 @@ export const EditorToolbar = ({
         addLog({ timestamp: new Date(), type, message, target: boardTarget });
 
       if (isPiBoardKind(board.boardKind)) {
-        blog('info', 'skipped (no compilation needed)');
-        ok++;
+        const target = compileTargetForBoard(board);
+        if (!target) {
+          blog('error', 'no Raspberry Pi compile target configured');
+          boardFailed++;
+          continue;
+        }
+        blog('info', 'dispatching GitHub Actions compile/test...');
+        compiledIndex++;
+        compileProgress.begin(MULTI_BOARD_PROGRESS_ID, `${label} (${compiledIndex}/${compilableCount})`);
+        try {
+          const sourceFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId)
+            .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
+            .map((f) => ({ name: f.name, content: f.content }));
+          const result = await compileCode(
+            sourceFiles,
+            target,
+            currentProject?.id ?? null,
+            (info) => compileProgress.update(MULTI_BOARD_PROGRESS_ID, info, info.stdout.split('\n').filter(Boolean).at(-1)),
+            compileOptionsForBoard(board),
+          );
+          if (!result.success) {
+            blog('error', result.error || result.stderr || 'GitHub Actions validation failed');
+            boardFailed++;
+          } else {
+            blog('success', 'GitHub Actions compile/test passed');
+            ok++;
+          }
+        } catch (err) {
+          blog('error', err instanceof Error ? err.message : String(err));
+          boardFailed++;
+        }
         continue;
       }
 
