@@ -18,6 +18,8 @@ export interface SketchFile {
  * (if non-empty) are baked into a SPIFFS partition image via `mkspiffs`.
  */
 export interface CompileExtras {
+  /** ESP32 execution lane; server is the safe default. */
+  compileBackend?: 'server' | 'github_actions';
   boardOptions?: ESP32BoardOptions;
   spiffsFiles?: SpiffsFile[];
   // P2.3 — declared library manifest (the loaded example/project's libraries).
@@ -307,6 +309,10 @@ export async function compileCode(
   const customWifiSsids =
     (window as { __velxio_custom_wifi_ssids__?: () => string[] | null })
       .__velxio_custom_wifi_ssids__?.() ?? null;
+  const compileBackend =
+    extras?.compileBackend ??
+    (window as { __velxio_compile_backend__?: 'server' | 'github_actions' }).__velxio_compile_backend__ ??
+    'server';
 
   let jobId: string;
   // A deployment that seeds its libraries at boot answers 503 + Retry-After
@@ -333,6 +339,7 @@ export async function compileCode(
         libraries,
         language: extras?.language ?? null,
         initiated_by: extras?.initiatedBy ?? null,
+        compile_backend: compileBackend,
         custom_wifi_ssids: customWifiSsids,
         // Absent from a simulator build, whose request stays as it was.
         ...(extras?.forHardware ? { for_hardware: true } : {}),

@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,6 +26,7 @@ from app.core.hooks import (
     record_compile,
 )
 from app.services import build_queue
+from app.services import github_actions_compile
 from app.services import espidf_compiler as espidf_compiler_module
 from app.services.arduino_cli import ArduinoCLIService, python_without_arduino_source
 from app.services.espidf_compiler import espidf_compiler
@@ -720,6 +721,9 @@ class CompileRequest(BaseModel):
     # all, needs the simulator's build. Honoured only where the two builds
     # can differ (_for_hardware_build): elsewhere it is the simulator's.
     for_hardware: bool = False
+    # 'server' uses this deployment's compiler. 'github_actions' dispatches an
+    # ESP32 Arduino build to the isolated repository workflow.
+    compile_backend: Literal["server", "github_actions"] = "server"
 
 
 class CompileResponse(BaseModel):
@@ -1628,6 +1632,35 @@ class CompileStatusResponse(BaseModel):
     priority: bool = False
 
 
+async def _github_actions_compile_job(job_id: str, payload: dict[str, Any]) -> None:
+    job = COMPILE_JOBS[job_id]
+    job["state"] = "running"
+    job["stage"] = "compiling"
+    try:
+        result = await github_actions_compile.compile(payload, job_id)
+        job.update(
+            {
+                "state": "done" if result.get("success") else "error",
+                "stage": "done",
+                "finished_at": time.time(),
+                "result": result,
+                "stdout_buffer": result.get("stdout", ""),
+                "error": result.get("error"),
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - the status endpoint reports the failure
+        logger.exception("[compile] GitHub Actions job %s failed", job_id)
+        job.update(
+            {
+                "state": "error",
+                "stage": "done",
+                "finished_at": time.time(),
+                "error": str(exc),
+                "stdout_buffer": "",
+            }
+        )
+
+
 @router.post("/start", response_model=CompileStartResponse)
 async def compile_start(
     request: CompileRequest,
@@ -1654,6 +1687,33 @@ async def compile_start(
     if refusal is not None:
         return refusal
     _purge_expired_jobs()
+
+    if request.compile_backend == "github_actions":
+        if not request.board_fqbn.lower().startswith("esp32:"):
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "GitHub Actions mode only supports ESP32 boards."},
+            )
+        if not github_actions_compile.enabled():
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "GitHub Actions ESP32 compilation is not configured on this server."},
+            )
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        COMPILE_JOBS[job_id] = {
+            "state": "pending",
+            "stage": "queued",
+            "started_at": now,
+            "key": f"github-actions:{job_id}",
+            "tier": "github_actions",
+            "priority": False,
+            "lane": "github_actions",
+        }
+        payload = request.model_dump(mode="json")
+        payload["files"] = files
+        asyncio.create_task(_github_actions_compile_job(job_id, payload))
+        return CompileStartResponse(job_id=job_id)
 
     spiffs_dicts = (
         [f.model_dump() for f in request.spiffs_files] if request.spiffs_files else None
