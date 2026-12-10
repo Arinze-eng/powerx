@@ -26,7 +26,7 @@ import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 import { assistantSkill } from '../../lib/aiApi';
-import { auditWiring as buildWiringAudit, inferPinContract } from './assistantWiring';
+import { auditWiring as buildWiringAudit, inferPinContract, pageWiringAudit } from './assistantWiring';
 import {
   LOCKED_MESSAGE,
   isDesignLocked,
@@ -589,7 +589,7 @@ function removeWire(args: Record<string, unknown>): ToolOutcome {
   return ok({ removed: wireId });
 }
 
-async function auditCircuitWiring(): Promise<ToolOutcome> {
+async function auditCircuitWiring(args: Record<string, unknown>): Promise<ToolOutcome> {
   const initial = useSimulatorStore.getState();
   const pinBearingPartIds = initial.components
     .filter((part) => (ComponentRegistry.getInstance().getById(part.metadataId)?.pinCount ?? 0) > 0)
@@ -610,7 +610,13 @@ async function auditCircuitWiring(): Promise<ToolOutcome> {
     })),
     sim.wires,
   );
-  return ok(audit);
+  const section = args.section === undefined ? 'all' : args.section;
+  const offset = args.offset === undefined ? 0 : args.offset;
+  const limit = args.limit === undefined ? 20 : args.limit;
+  if (typeof section !== 'string' || typeof offset !== 'number' || typeof limit !== 'number')
+    return fail('Invalid audit pagination arguments.');
+  try { return ok(pageWiringAudit(audit, section, offset, limit)); }
+  catch (err) { return fail(err instanceof Error ? err.message : 'Invalid audit pagination arguments.'); }
 }
 
 // ── design reference, electrical check, spec ────────────────────────────────
@@ -977,7 +983,7 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
       case 'remove_wire':
         return removeWire(args);
       case 'audit_wiring':
-        return await auditCircuitWiring();
+        return await auditCircuitWiring(args);
       case 'compile':
         return await compile();
       case 'start_simulation':

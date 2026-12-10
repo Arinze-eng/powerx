@@ -974,5 +974,33 @@ def test_real_component_skill_does_not_exceed_generated_message_limit(monkeypatc
     state = job()
     run(jobs._execute(None, state))
     assert state['status'] == 'completed'
-    assert len(state['messages'][2]['content']) > jobs.limits.MAX_MESSAGE_CHARS
+    assert len(state['messages'][2]['content']) < jobs.limits.MAX_MESSAGE_CHARS
     assert any(t['function']['name'] == 'add_component' for t in svc.calls[1][1])
+
+
+def test_legacy_wiring_audit_is_bounded_for_next_model_request(monkeypatch):
+    import json
+    svc = Service([{'content': 'Wiring checked'}])
+    setup(monkeypatch, svc)
+    audit = {'complete': False, 'summary': {'blocking_issues': 200},
+             'blockers': [{'component_id': str(i), 'pin': 'GND', 'message': 'x' * 700} for i in range(200)]}
+    text = json.dumps(audit)
+    assert len(text) > jobs.limits.MAX_TOOL_MESSAGE_CHARS
+    history = [{'role': 'user', 'content': 'continue'},
+               {'role': 'assistant', 'content': None, 'tool_calls': [call('audit_wiring', 'audit')]},
+               {'role': 'tool', 'tool_call_id': 'audit', 'content': text}]
+    state = job(messages=copy.deepcopy(history))
+    run(jobs._execute(None, state))
+    sent = json.loads(svc.calls[0][0][-1]['content'])
+    assert sent['summary']['blocking_issues'] == 200 and sent['complete'] is False
+    assert sent['pagination']['blockers']['next_offset'] == 20
+    assert history[2]['content'] == text  # original snapshot stays intact
+    assert state['status'] == 'completed'
+
+
+def test_skill_gate_accepts_original_full_reference_for_restored_tasks():
+    import json
+    full = jobs._full_skill_text()
+    history = [{'role': 'assistant', 'tool_calls': [call('read_component_skill', 'legacy')]},
+               {'role': 'tool', 'tool_call_id': 'legacy', 'content': json.dumps({'loaded': True, 'content': full})}]
+    assert jobs._skill_loaded(history)

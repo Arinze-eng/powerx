@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { auditWiring, newlyUnwiredPartIds } from '../components/assistant/assistantWiring';
+import {
+  auditWiring,
+  newlyUnwiredPartIds,
+  pageWiringAudit,
+} from '../components/assistant/assistantWiring';
 
 const wire = (a: string, ap: string, b: string, bp: string) => ({
   start: { componentId: a, pinName: ap },
@@ -131,5 +135,30 @@ describe('assistant wiring audit', () => {
       { component_id: 'led1', pin: 'A', wire_count: 2 },
     ]);
     expect(report.warnings.some((item) => item.kind === 'multiple_wires_on_pin')).toBe(true);
+  });
+});
+
+describe('bounded wiring audits', () => {
+  it('pages real audit blockers without hiding the full summary', () => {
+    const parts = Array.from({ length: 100 }, (_, i) => ({
+      id: `part-${i}`,
+      type: 'sensor',
+      pins: ['VCC', 'GND', 'OUT', 'SCL', 'SDA', 'IRQ', 'STAT', 'EN', 'NC', 'P1'],
+    }));
+    const full = auditWiring(parts, [], []);
+    expect(JSON.stringify(full).length).toBeGreaterThan(120_000);
+    const first = pageWiringAudit(full);
+    expect(JSON.stringify(first).length).toBeLessThan(60_000);
+    expect(first.complete).toBe(false);
+    expect(first.summary).toEqual(full.summary);
+    const pages = first.pagination as Record<string, { next_offset: number | null; total: number }>;
+    const all = [...(first.blockers as unknown[])];
+    let next = pages.blockers.next_offset;
+    while (next !== null) {
+      const page = pageWiringAudit(full, 'blockers', next, 100);
+      all.push(...(page.blockers as unknown[]));
+      next = (page.pagination as typeof pages).blockers.next_offset;
+    }
+    expect(all).toEqual(full.blockers);
   });
 });

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from functools import lru_cache
@@ -15,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.ai import auth, client as client_mod, compiler_settings, context as context_mod, execution_settings, limits
+from app.ai.audit_budget import compact_legacy_audits, split_large_assistant_text
 from app.ai.pool import KeyPool
 from app.ai.ratelimit import SlidingWindowLimiter, client_ip
 from app.ai.service import AIUnavailable, AIUpstreamRejected, get_service, has_images
@@ -27,6 +29,8 @@ from app.billing import service as billing_service
 
 admin_router = APIRouter()
 assistant_router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 _login_limiter = SlidingWindowLimiter()
 _assistant_limiter = SlidingWindowLimiter()
@@ -632,8 +636,9 @@ def _sanitise_messages(messages: list[_Message]) -> list[dict[str, Any]]:
         content = _content_parts(m, images)
         chars = _text_chars(content)
         message_limit = limits.MAX_TOOL_MESSAGE_CHARS if m.role == "tool" else limits.MAX_MESSAGE_CHARS
-        if chars > message_limit:
-            raise HTTPException(status_code=413, detail="A message is too long.")
+        if chars > message_limit and m.role == 'user':
+            logger.warning('assistant_message_too_long role=%s chars=%d limit=%d', m.role, chars, message_limit)
+            raise HTTPException(status_code=413, detail=f"A {m.role} message is too long ({chars} characters; limit {message_limit}).")
         total += chars
         item: dict[str, Any] = {"role": m.role, "content": content}
         if m.role == "assistant" and m.tool_calls:
@@ -647,6 +652,14 @@ def _sanitise_messages(messages: list[_Message]) -> list[dict[str, Any]]:
         out.append(item)
     if total > limits.MAX_TOTAL_CHARS:
         raise HTTPException(status_code=413, detail="The conversation is too long. Start a new chat.")
+    out = split_large_assistant_text(compact_legacy_audits(out))
+    if len(out) > limits.MAX_MESSAGES:
+        raise HTTPException(status_code=413, detail="The conversation has too many messages.")
+    for item in out:
+        if item['role'] == 'tool' and _text_chars(item['content']) > limits.MAX_TOOL_MESSAGE_CHARS:
+            chars = _text_chars(item['content'])
+            logger.warning('assistant_message_too_long role=tool chars=%d limit=%d', chars, limits.MAX_TOOL_MESSAGE_CHARS)
+            raise HTTPException(status_code=413, detail=f"A tool result is too long ({chars} characters; limit {limits.MAX_TOOL_MESSAGE_CHARS}).")
     return out
 
 
@@ -698,11 +711,29 @@ def _clean_message(msg: dict[str, Any], allowed: frozenset[str]) -> dict[str, An
 
 
 @lru_cache(maxsize=1)
-def _skill_text() -> str | None:
+def _full_skill_text() -> str | None:
     try:
         return SKILL_PATH.read_text(encoding="utf-8")
     except OSError:
         return None
+
+
+@lru_cache(maxsize=1)
+def _skill_text() -> str | None:
+    text = _full_skill_text()
+    if text is None:
+        return None
+    # Keep every board and component name, description, and exact pin. Omit
+    # repeated property lists only in PARTS: describe_part supplies these on demand.
+    preamble, marker, catalogue = text.partition('PARTS (')
+    if not marker:
+        return text  # unknown reference layout: never strip unrecognized text
+    lines = catalogue.splitlines()
+    compact = [line for line in lines if line != '  properties:' and not line.startswith('    - ')]
+    return preamble + marker + '\n'.join(compact) + (
+        '\n\nProperty lists were omitted from this compact reference. '
+        'Call describe_part for exact property names, types, defaults, options, ranges and ratings before use.\n'
+    )
 
 
 @assistant_router.get("/skill", dependencies=[Depends(require_auth_enabled)])

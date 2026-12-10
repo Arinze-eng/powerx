@@ -32,6 +32,7 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                 'syntax compilation only. No execution, simulation, import/runtime check or '
                 'downloadable firmware. MicroPython, ESP32 and other targets are unsupported.')
         elif tool['function']['name'] == 'audit_wiring':
+            tool['function']['parameters'] = {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}
             tool['function']['description'] = (
                 'Inspect saved wire endpoints for missing or ambiguous parts, duplicates, '
                 'and unwired LED and resistor pins. This is a structural snapshot check only. '

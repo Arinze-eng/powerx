@@ -187,8 +187,15 @@ export function parseSpec(
       return { ok: false, error: `targets[${i}]: voltage needs a pin.` };
     let referencePin: string | undefined;
     if (entry.reference_pin !== undefined) {
-      if (quantity !== 'voltage' || typeof entry.reference_pin !== 'string' || !entry.reference_pin.trim())
-        return { ok: false, error: `targets[${i}].reference_pin must be a nonempty pin name for voltage.` };
+      if (
+        quantity !== 'voltage' ||
+        typeof entry.reference_pin !== 'string' ||
+        !entry.reference_pin.trim()
+      )
+        return {
+          ok: false,
+          error: `targets[${i}].reference_pin must be a nonempty pin name for voltage.`,
+        };
       referencePin = entry.reference_pin.trim();
     }
     const min = finiteOrUndefined(entry.min);
@@ -207,13 +214,20 @@ export function parseSpec(
       ...(referencePin ? { reference_pin: referencePin } : {}),
       ...(min !== undefined ? { min } : {}),
       ...(max !== undefined ? { max } : {}),
-      label: label || defaultLabel({ component_id: componentId, quantity, pin, reference_pin: referencePin }),
+      label:
+        label ||
+        defaultLabel({ component_id: componentId, quantity, pin, reference_pin: referencePin }),
     });
   }
   return { ok: true, targets: out };
 }
 
-function defaultLabel(t: { component_id: string; quantity: SpecQuantity; pin?: string; reference_pin?: string }): string {
+function defaultLabel(t: {
+  component_id: string;
+  quantity: SpecQuantity;
+  pin?: string;
+  reference_pin?: string;
+}): string {
   return t.quantity === 'voltage' && t.pin
     ? t.reference_pin
       ? `${t.component_id}.${t.pin} − ${t.component_id}.${t.reference_pin} voltage`
@@ -308,15 +322,31 @@ export function designFeedback(
     `Electrical check (round ${round + 1} of ${maxRounds}). The circuit does not yet meet the design.`,
   );
   if (!report.solved) {
-    lines.push(`The circuit could not be solved: ${report.reason ?? 'unknown reason'}.`);
+    lines.push(
+      `The circuit could not be solved: ${(report.reason ?? 'unknown reason').slice(0, 600)}.`,
+    );
   }
-  for (const f of errors)
-    lines.push(`ERROR [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
-  for (const f of warnings)
-    lines.push(`WARNING [${f.code}]${f.component_id ? ` ${f.component_id}` : ''}: ${f.message}`);
-  for (const m of misses) lines.push(`SPEC MISS: ${m.message}`);
+  // These are synthetic user messages and still face the per-message limit.
+  // Keep representative issues, full counts, and tell the model how to fetch
+  // the rest; never interpret an omitted error as a clean check.
+  const clip = (value: string, max = 500) => (value.length > max ? `${value.slice(0, max)}…` : value);
+  for (const f of errors.slice(0, 20))
+    lines.push(
+      `ERROR [${clip(f.code, 80)}]${f.component_id ? ` ${clip(f.component_id, 128)}` : ''}: ${clip(f.message)}`,
+    );
+  for (const f of warnings.slice(0, 20))
+    lines.push(
+      `WARNING [${clip(f.code, 80)}]${f.component_id ? ` ${clip(f.component_id, 128)}` : ''}: ${clip(f.message)}`,
+    );
+  for (const m of misses.slice(0, 20)) lines.push(`SPEC MISS: ${clip(m.message)}`);
+  if (errors.length > 20 || warnings.length > 20 || misses.length > 20)
+    lines.push(
+      `Showing up to 20 per category: ${errors.length} errors, ${warnings.length} warnings, ${misses.length} spec misses total. Re-run electrical_check to inspect all findings.`,
+    );
   if (warnings.some((warning) => warning.code.startsWith('simplified-'))) {
-    lines.push('Simplified-model warnings describe simulator limitations, not proven component faults. Explain the missing behavior; do not claim it was verified or repeatedly edit the circuit just to remove the warning.');
+    lines.push(
+      'Simplified-model warnings describe simulator limitations, not proven component faults. Explain the missing behavior; do not claim it was verified or repeatedly edit the circuit just to remove the warning.',
+    );
   }
   lines.push(
     report.design_locked

@@ -43,17 +43,23 @@ export interface WiringPinReport {
 }
 
 const NC_RE = /^(?:NC|N\.C\.?)(?:[._-]\d+)?$/i;
-const POWER_RE = /^(?:VCC|VDD|VSS|VIN|VOUT|VM|VBAT|VBUS|3V3|5V|12V|24V|48V|V\+|V-?|\+?BATT(?:ERY)?[+-]?|\+|-)$/i;
+const POWER_RE =
+  /^(?:VCC|VDD|VSS|VIN|VOUT|VM|VBAT|VBUS|3V3|5V|12V|24V|48V|V\+|V-?|\+?BATT(?:ERY)?[+-]?|\+|-)$/i;
 const GROUND_RE = /^(?:GND|GROUND|0V|VSS|COM|B-|BAT-|V-)(?:[._-]\d+)?$/i;
 
 // Functional pins that the generic IC-name heuristic cannot infer reliably.
-const POWER_IC_PIN_CONTRACTS: Record<string, { required: string[]; power: string[]; ground: string[] }> = {
+const POWER_IC_PIN_CONTRACTS: Record<
+  string,
+  { required: string[]; power: string[]; ground: string[] }
+> = {
   'ic-lm317': { required: ['IN', 'OUT', 'ADJ'], power: ['IN'], ground: [] },
   'ic-ina180a1': { required: ['IN+', 'IN-', 'VS', 'OUT', 'GND'], power: ['VS'], ground: ['GND'] },
   'ic-tps22919': { required: ['VIN', 'VOUT', 'ON', 'GND'], power: ['VIN'], ground: ['GND'] },
   'ic-mcp100-300': { required: ['VDD', 'VSS', 'RESET'], power: ['VDD'], ground: ['VSS'] },
   'ic-icl7660': {
-    required: ['V+', 'VOUT', 'GND', 'CAP+', 'CAP-'], power: ['V+'], ground: ['GND'],
+    required: ['V+', 'VOUT', 'GND', 'CAP+', 'CAP-'],
+    power: ['V+'],
+    ground: ['GND'],
   },
 };
 
@@ -86,7 +92,8 @@ export function inferPinContract(type: string, pins: readonly string[]) {
   if (contract) {
     const requiredPins = pins.filter((pin) => contract.required.includes(pin));
     return {
-      requiredPins, ncPins,
+      requiredPins,
+      ncPins,
       optionalPins: pins.filter((pin) => !requiredPins.includes(pin)),
       powerPins: pins.filter((pin) => contract.power.includes(pin)),
       groundPins: pins.filter((pin) => contract.ground.includes(pin)),
@@ -217,23 +224,27 @@ export function auditWiring(
     id: board.id,
     type: board.type,
     pin_metadata_available: Boolean(board.pins?.length),
-    wired_pins: [...(connected.get(board.id) ?? new Set<string>())].filter((pin) =>
-      !board.pins || board.pins.includes(pin),
+    wired_pins: [...(connected.get(board.id) ?? new Set<string>())].filter(
+      (pin) => !board.pins || board.pins.includes(pin),
     ),
-    unwired_pins: board.pins?.filter((pin) => !(connected.get(board.id) ?? new Set()).has(pin)) ?? [],
+    unwired_pins:
+      board.pins?.filter((pin) => !(connected.get(board.id) ?? new Set()).has(pin)) ?? [],
   }));
   const missingRequired = auditedParts.filter((part) => part.missing_required_pins.length > 0);
   const powerPathGaps = auditedParts
     .filter((part) => part.power_pins.length > 0 && part.ground_pins.length > 0)
-    .filter((part) =>
-      part.power_pins.some((pin) => !part.wired_pins.includes(pin)) ||
-      part.ground_pins.some((pin) => !part.wired_pins.includes(pin)),
+    .filter(
+      (part) =>
+        part.power_pins.some((pin) => !part.wired_pins.includes(pin)) ||
+        part.ground_pins.some((pin) => !part.wired_pins.includes(pin)),
     )
     .map((part) => ({
       component_id: part.id,
       type: part.type,
       missing_power_pins: part.missing_required_pins.filter((pin) => part.power_pins.includes(pin)),
-      missing_ground_pins: part.missing_required_pins.filter((pin) => part.ground_pins.includes(pin)),
+      missing_ground_pins: part.missing_required_pins.filter((pin) =>
+        part.ground_pins.includes(pin),
+      ),
       message: 'Power and return/ground connections must both be present for this component.',
     }));
 
@@ -256,7 +267,8 @@ export function auditWiring(
       boards: boards.length,
       wires: wires.length,
       parts_with_no_wires: auditedParts.filter((part) => !part.connected).length,
-      missing_required_connections: blockers.filter((item) => item.kind === 'missing_required_pin').length,
+      missing_required_connections: blockers.filter((item) => item.kind === 'missing_required_pin')
+        .length,
       invalid_endpoints: invalid_endpoints.length,
       duplicate_wires: duplicate_wires.length,
       blocking_issues: blockers.length,
@@ -267,7 +279,8 @@ export function auditWiring(
       ...multi_wired_pins.map((item) => ({
         kind: 'multiple_wires_on_pin',
         ...item,
-        message: 'Multiple wires on a pin can be intentional for shared rails; verify the net is intended.',
+        message:
+          'Multiple wires on a pin can be intentional for shared rails; verify the net is intended.',
       })),
       ...auditedParts.flatMap((part) =>
         part.unwired_pins
@@ -277,7 +290,8 @@ export function auditWiring(
             component_id: part.id,
             type: part.type,
             pin,
-            message: 'Review this unwired pin against the circuit intent; do not connect it merely to silence the audit.',
+            message:
+              'Review this unwired pin against the circuit intent; do not connect it merely to silence the audit.',
           })),
       ),
     ],
@@ -305,4 +319,80 @@ export function newlyUnwiredPartIds(
   return currentPartIds.filter(
     (id) => !initialPartIds.has(id) && wireablePartIds.has(id) && !connected.has(id),
   );
+}
+
+/** Paginate all audit arrays without changing the full-circuit summary or
+ * completeness. Never split JSON strings or silently present a partial audit
+ * as complete. The cap leaves headroom for JSON escaping and server limits. */
+export function pageWiringAudit(
+  audit: ReturnType<typeof auditWiring>,
+  section: string = 'all',
+  offset = 0,
+  limit = 20,
+) {
+  const sections = [
+    'blockers',
+    'warnings',
+    'power_path_gaps',
+    'invalid_endpoints',
+    'duplicate_wires',
+    'multi_wired_pins',
+    'unconnected_parts',
+    'parts',
+    'boards',
+  ] as const;
+  if (section !== 'all' && !sections.includes(section as (typeof sections)[number]))
+    throw new Error('Unknown audit section.');
+  if (section === 'all' && offset !== 0) throw new Error('Choose one audit section to use offset.');
+  if (
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  )
+    throw new Error('Audit offset must be nonnegative and limit must be 1–100.');
+  const out: Record<string, unknown> = {
+    summary: audit.summary,
+    complete: audit.complete,
+    note: 'Full-circuit summary; arrays are paginated. Fetch all blocker pages before claiming an audit is complete.',
+  };
+  const pages: Record<
+    string,
+    {
+      offset: number;
+      total: number;
+      returned: number;
+      next_offset: number | null;
+      oversized_item: boolean;
+    }
+  > = {};
+  let budget = 40_000;
+  for (const key of sections) {
+    const values = audit[key];
+    const start = section === key ? offset : 0;
+    const selected = section === 'all' || section === key;
+    const page: unknown[] = [];
+    if (selected) {
+      for (const item of values.slice(start, start + limit)) {
+        const size = JSON.stringify(item).length + 1;
+        if (size > budget) break;
+        page.push(item);
+        budget -= size;
+      }
+      out[key] = page;
+    }
+    pages[key] = {
+      offset: start,
+      total: values.length,
+      returned: page.length,
+      next_offset:
+        selected && page.length > 0 && start + page.length < values.length
+          ? start + page.length
+          : null,
+      oversized_item: selected && start < values.length && page.length === 0,
+    };
+  }
+  out.pagination = pages;
+  return out;
 }

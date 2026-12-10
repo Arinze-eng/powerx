@@ -30,9 +30,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from app.ai import client as ai_client, execution_settings, limits
+from app.ai.audit_budget import compact_legacy_audits, split_large_assistant_text
 from app.ai.routes import (AssistantBody, _assistant_limiter,
                            _build_system, _clean_message, _sanitise_messages,
-                           _skill_text)
+                           _skill_text, _full_skill_text)
 from app.ai.ratelimit import client_ip
 from app.ai.service import AIUnavailable, get_service, has_images
 from app.ai.tools import SKILL_TOOL_NAME
@@ -577,6 +578,10 @@ def _skill_loaded(messages: list[dict]) -> bool:
     text = _skill_text()
     if not text:
         return False
+    accepted = {text}
+    legacy = _full_skill_text()
+    if legacy:
+        accepted.add(legacy)
     pending = set()
     for message in messages:
         if message.get("role") == "assistant":
@@ -592,7 +597,9 @@ def _skill_loaded(messages: list[dict]) -> bool:
             if isinstance(payload, dict):
                 if payload.get("ok") is False or "error" in payload:
                     continue
-                if payload.get("data") == text or (payload.get("loaded") is True and payload.get("content") == text):
+                if (isinstance(payload.get("data"), str) and payload["data"] in accepted) or (
+                    payload.get("loaded") is True and isinstance(payload.get("content"), str) and payload["content"] in accepted
+                ):
                     return True
     return False
 
@@ -816,8 +823,9 @@ async def _execute(pool, job):
         if job["turns"] >= MAX_TURNS:
             await _save(pool, job, status="failed", error="Job reached the model turn limit.", phase="done")
             return
+        wire_messages = split_large_assistant_text(compact_legacy_audits(job["messages"]))
         try:
-            _check_conversation(job["messages"])
+            _check_conversation(wire_messages)
         except ValueError:
             if await _finish_wiring_fallback(pool, job):
                 return
@@ -866,7 +874,7 @@ async def _execute(pool, job):
             continue
         try:
             # Reasoning is display-only, not part of the OpenAI chat message schema.
-            wire_messages = [{k: v for k, v in m.items() if k != "reasoning"} for m in job["messages"]]
+            wire_messages = [{k: v for k, v in m.items() if k != "reasoning"} for m in wire_messages]
             data = await _complete_cancellable(pool, job, service, [system, *wire_messages], server_tools_for_mode(job["mode"], gate))
             if data is not None:
                 # A provider response is not usable until it has been parsed and

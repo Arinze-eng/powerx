@@ -293,8 +293,9 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "audit_wiring",
-        "Inspect the live circuit after placing or wiring parts. The result includes every part's wired/unwired pins, required versus optional/NC pins, invalid or dangling endpoints, duplicate wires, multiple wires on a pin, blockers, warnings, and power/ground return-path gaps. Call this before claiming a circuit is finished. Resolve every blocker and rerun the audit after each hardware change. Connect all required power, ground/return, and signal pins needed by the design, but do not wire unused GPIOs, NC pins, or deliberately spare/optional pins merely to silence the audit. A clean wiring audit does not validate component ratings, thermal design, isolation, protection, or safety.",
-        {},
+        "Inspect the live circuit after placing or wiring parts. The result includes every part's wired/unwired pins, required versus optional/NC pins, invalid or dangling endpoints, duplicate wires, multiple wires on a pin, blockers, warnings, and power/ground return-path gaps. Call this before claiming a circuit is finished. Resolve every blocker and rerun the audit after each hardware change. Connect all required power, ground/return, and signal pins needed by the design, but do not wire unused GPIOs, NC pins, or deliberately spare/optional pins merely to silence the audit. A clean wiring audit does not validate component ratings, thermal design, isolation, protection, or safety. Arrays are paginated; use section and next_offset to retrieve every blocker. Summary and complete cover the full circuit.",
+        {"section": {"type": "string", "enum": ["all", "blockers", "warnings", "power_path_gaps", "invalid_endpoints", "duplicate_wires", "multi_wired_pins", "unconnected_parts", "parts", "boards"]},
+         "offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}},
         [],
     ),
 ]

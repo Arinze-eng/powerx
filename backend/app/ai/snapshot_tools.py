@@ -1249,7 +1249,9 @@ def _audit_saved_wiring(boards: list, components: list, wires: list) -> dict:
 
 def _execute(name: str, a: dict, ws: dict) -> dict:
     if name == 'read_component_skill':
-        content = (Path(__file__).parent / 'skills' / 'component_skill.txt').read_text(encoding='utf-8')
+        from app.ai.routes import _skill_text
+        content = _skill_text()
+        if content is None: raise ToolError('Component skill is unavailable.')
         return {'loaded': True, 'chars': len(content), 'content': content,
                 'snapshot_limits': 'Offline wiring supports exact pad names on selected Uno, Pico, Raspberry Pi Linux, STM32 and native ESP32 boards (including rotation/scale), unrotated breadboards and selected components, and rotation for static axial, electrolytic and junction elements. Unknown geometry may reuse an unambiguous saved endpoint without verifying it. Routing requires known component obstacle geometry; boards and existing wires are not obstacles. Simulation and electrical checks are unavailable.'}
     if name == 'list_parts':

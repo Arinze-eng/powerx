@@ -707,6 +707,7 @@ export function AssistantPanel() {
       // Design loop: a successful hardware change this turn, the feedback rounds
       // used so far, and whether the last feedback round was answered with no change.
       let changed = false;
+      let taskEffectsOccurred = false;
       let fixRounds = 0;
       let awaitingChange = false;
       if (turnMode === 'act') {
@@ -832,8 +833,10 @@ export function AssistantPanel() {
             if (unconnectedIds.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
               history.current.push({ role: 'assistant', content: msg.content ?? null });
               syncHistory();
+              const shownIds = unconnectedIds.slice(0, 40).map((id) => id.slice(0, 128)).join(', ');
+              const moreIds = unconnectedIds.length > 40 ? ` (${unconnectedIds.length - 40} more; inspect audit_wiring pages)` : '';
               const feedback =
-                `Wiring completeness check: newly placed wireable component(s) ${unconnectedIds.join(', ')} ` +
+                `Wiring completeness check: ${unconnectedIds.length} newly placed wireable component(s), including ${shownIds}${moreIds}, ` +
                 `have no wires attached. Do not finish yet. Inspect their pins and the circuit intent, add the ` +
                 `required connections with add_wire, then call audit_wiring. If a part is intentionally ` +
                 `unconnected, explain why explicitly instead of claiming the circuit is fully wired.`;
@@ -849,7 +852,7 @@ export function AssistantPanel() {
             if (unconnectedIds.length) {
               push({
                 kind: 'notice',
-                text: `Wiring check: component(s) ${unconnectedIds.join(', ')} still have no wires. The circuit may be incomplete; review the connections.`,
+                text: `Wiring check: ${unconnectedIds.length} component(s), including ${unconnectedIds.slice(0, 40).map((id) => id.slice(0, 128)).join(', ')}, still have no wires. The circuit may be incomplete; review the connections.`,
               });
             }
 
@@ -857,21 +860,24 @@ export function AssistantPanel() {
             const blockers = Array.isArray(wiringAudit.data.blockers)
               ? wiringAudit.data.blockers
               : [];
-            if (blockers.length && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
+            const auditSummary = wiringAudit.data.summary as { blocking_issues?: unknown } | undefined;
+            const blockingCount = typeof auditSummary?.blocking_issues === 'number'
+              ? auditSummary.blocking_issues : blockers.length;
+            if (blockingCount && unwiredCorrectionRounds < MAX_UNWIRED_CORRECTION_ROUNDS) {
               history.current.push({ role: 'assistant', content: msg.content ?? null });
               syncHistory();
               const blockerText = blockers
                 .slice(0, 12)
                 .map((blocker) => {
-                  if (!blocker || typeof blocker !== 'object') return String(blocker);
+                  if (!blocker || typeof blocker !== 'object') return String(blocker).slice(0, 128);
                   const item = blocker as Record<string, unknown>;
-                  return `${String(item.kind ?? 'wiring_blocker')}: ${
-                    item.component_id ? `${String(item.component_id)}.` : ''
-                  }${String(item.pin ?? item.reason ?? '')}`;
+                  return `${String(item.kind ?? 'wiring_blocker').slice(0, 128)}: ${
+                    item.component_id ? `${String(item.component_id).slice(0, 128)}.` : ''
+                  }${String(item.pin ?? item.reason ?? '').slice(0, 128)}`;
                 })
                 .join('; ');
               const feedback =
-                `Wiring audit found ${blockers.length} blocking issue(s): ${blockerText}. ` +
+                `Wiring audit found ${blockingCount} blocking issue(s); this page shows ${blockers.length}: ${blockerText}. ` +
                 `Do not finish yet. Inspect the live parts and pins, resolve every invalid endpoint, ` +
                 `duplicate wire, missing required pin, and power/ground return-path gap with add_wire ` +
                 `or remove_wire as appropriate, then call audit_wiring again. Leave unused GPIOs, NC ` +
@@ -879,13 +885,13 @@ export function AssistantPanel() {
               history.current.push({ role: 'user', content: feedback });
               syncHistory();
               unwiredCorrectionRounds++;
-              push({ kind: 'notice', text: `Resolving ${blockers.length} wiring blocker(s)…` });
+              push({ kind: 'notice', text: `Resolving ${blockingCount} wiring blocker(s)…` });
               continue;
             }
-            if (blockers.length) {
+            if (blockingCount) {
               push({
                 kind: 'notice',
-                text: `Wiring audit still reports ${blockers.length} blocker(s); review the circuit before relying on it.`,
+                text: `Wiring audit still reports ${blockingCount} blocker(s); review the circuit before relying on it.`,
               });
             }
           }
@@ -948,6 +954,8 @@ export function AssistantPanel() {
             if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
             const outcome = await executeAssistantTool(call.function.name, call.function.arguments);
             if (outcome.ok && isMutatingTool(call.function.name)) changed = true;
+            if (outcome.ok && (isMutatingTool(call.function.name) || call.function.name === 'write_file'))
+              taskEffectsOccurred = true;
             history.current.push({
               role: 'tool',
               tool_call_id: call.id,
@@ -976,8 +984,8 @@ export function AssistantPanel() {
         if (stopped) {
           push({ kind: 'notice', text: 'Stopped.' });
         } else {
-          // Nothing was answered: drop this user turn and give the text and images back.
-          if (history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
+          // If nothing changed, restore the input; otherwise keep the transcript because earlier tool actions already happened.
+          if (!taskEffectsOccurred && history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
             history.current.length = snapshot;
             syncHistory();
             setInput((cur) => (cur ? cur : text));
@@ -990,6 +998,7 @@ export function AssistantPanel() {
               return prev.filter((_, i) => i !== real);
             });
           }
+          if (taskEffectsOccurred) push({ kind: 'notice', text: 'Some task changes were already applied and remain on the canvas or in files. The conversation was kept; check the project before retrying.' });
           push({ kind: 'error', text: errorMessage(err) });
         }
       } finally {

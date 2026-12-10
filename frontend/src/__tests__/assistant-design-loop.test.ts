@@ -224,3 +224,13 @@ describe('spec state', () => {
     expect(getSpec()).toEqual([]);
   });
 });
+
+
+it('bounds generated feedback while disclosing omitted issue counts', () => {
+  const findings = Array.from({ length: 80 }, () => ({ severity: 'error' as const,
+    code: 'E'.repeat(1000), component_id: 'I'.repeat(1000), message: 'x'.repeat(5000) }));
+  const text = designFeedback({ ...clean, findings }, 0, 4)!;
+  expect(text.length).toBeLessThan(60_000);
+  expect(text).toContain('80 errors');
+  expect(text).toContain('Re-run electrical_check');
+});

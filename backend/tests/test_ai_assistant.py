@@ -953,3 +953,74 @@ def test_per_message_caps_still_reject_oversized_user_and_tool(app_env):
             message['tool_call_id'] = 'call1'
         response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': [message]})
         assert response.status_code == 413, (role, response.text)
+
+
+def test_compact_skill_preserves_component_and_board_pins():
+    from app.ai.routes import _skill_text, _full_skill_text
+    full, compact = _full_skill_text(), _skill_text()
+    assert len(compact) < 50_000 < len(full)
+    assert 'Call describe_part for exact property names' in compact
+    # Every pin line and part header is kept verbatim; properties are queried on demand.
+    assert all(line in compact for line in full.splitlines() if line.startswith('  pins:') or (line.startswith('- ') and ' | ' in line))
+
+
+def test_large_generated_assistant_reply_is_split_without_losing_tool_pair(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({'model': 'gpt-test'})
+    ep = svc.store.create_endpoint('m', 'https://up.example/v1')
+    svc.store.create_key(ep, 'sk-abcdefgh0001', '')
+    text = 'ab' * 35_000
+    call = {'id': 'audit', 'type': 'function', 'function': {'name': 'audit_wiring', 'arguments': '{}'}}
+    messages = [{'role': 'user', 'content': 'Continue'},
+                {'role': 'assistant', 'content': text, 'tool_calls': [call]},
+                {'role': 'tool', 'tool_call_id': 'audit', 'content': '{}'}]
+    response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': messages})
+    assert response.status_code == 200, response.text
+    wire = seen[-1]['body']['messages']
+    chunks = [m for m in wire if m['role'] == 'assistant']
+    assert ''.join(m['content'] for m in chunks) == text
+    assert len(chunks) == 3 and not any('tool_calls' in m for m in chunks[:-1])
+    assert chunks[-1]['tool_calls'] == [call]
+    assert wire[-1]['tool_call_id'] == 'audit'
+
+
+def test_oversized_user_message_is_still_rejected(app_env):
+    from app.ai import limits
+    client, _, _ = app_env
+    response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': [
+        {'role': 'user', 'content': 'x' * (limits.MAX_MESSAGE_CHARS + 1)}]})
+    assert response.status_code == 413
+    assert 'user message' in response.json()['detail']
+
+
+def test_existing_oversized_audit_history_is_compacted_not_rejected(app_env):
+    client, svc, seen = app_env
+    svc.store.update_settings({'model': 'gpt-test'})
+    ep = svc.store.create_endpoint('m', 'https://up.example/v1')
+    svc.store.create_key(ep, 'sk-abcdefgh0001', '')
+    audit = {'complete': False, 'summary': {'blocking_issues': 300},
+             'blockers': [{'component_id': str(i), 'pin': 'GND', 'note': 'x' * 500} for i in range(300)]}
+    raw = json.dumps(audit)
+    assert len(raw) > 120_000
+    messages = [{'role': 'user', 'content': 'Continue'},
+                {'role': 'assistant', 'content': None, 'tool_calls': [
+                    {'id': 'audit', 'type': 'function', 'function': {'name': 'audit_wiring', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'audit', 'content': raw}]
+    response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': messages})
+    assert response.status_code == 200, response.text
+    result = json.loads(seen[-1]['body']['messages'][-1]['content'])
+    assert result['complete'] is False and result['summary']['blocking_issues'] == 300
+    assert result['pagination']['blockers']['next_offset'] == 20
+    assert len(result['blockers']) == 20
+
+
+def test_only_matched_wiring_audit_gets_compacted(app_env):
+    client, _, _ = app_env
+    raw = json.dumps({'complete': False, 'summary': {}, 'blockers': ['x' * 121_000]})
+    response = client.post('/api/assistant/complete', json={'mode': 'act', 'messages': [
+        {'role': 'user', 'content': 'continue'},
+        {'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': 'file', 'type': 'function', 'function': {'name': 'read_file', 'arguments': '{}'}}]},
+        {'role': 'tool', 'tool_call_id': 'file', 'content': raw}]})
+    assert response.status_code == 413
+    assert 'tool result' in response.json()['detail']
