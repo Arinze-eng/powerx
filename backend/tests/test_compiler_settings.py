@@ -69,24 +69,23 @@ def test_admin_default_validation_and_fail_closed(env, monkeypatch):
     assert client.get('/admin/compiler-settings').status_code == 401
     assert client.put('/admin/compiler-settings', json={'compiler_location': 'server'}).status_code == 401
     assert client.get('/admin/compiler-settings', headers=headers).json() == {
-        'compiler_location': 'server', 'browser_available': False}
-    for value in ('browser',):
-        response = client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': value})
-        assert response.status_code == 409
-        assert 'not available' in response.json()['detail']
-        assert pool.conn.value is None
+        'compiler_location': 'server', 'browser_available': True}
+    response = client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'})
+    assert response.status_code == 200
+    assert pool.conn.value == 'browser'
     for value in ('invalid', None, 1):
         assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': value}).status_code == 422
-    # A runtime environment variable must not be capable of enabling unfinished code.
+    # The capability is release-owned; an unrelated environment variable does
+    # not disable or alter the shipped GitHub Actions backend.
     monkeypatch.setenv('ENABLE_BROWSER_COMPILER', 'true')
-    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 409
+    assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'browser'}).status_code == 200
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
     assert pool.conn.value == 'server'
     # Emulate another process/restart: the database row remains authoritative.
     monkeypatch.setattr(compiler_settings, '_schema_ready', False)
     assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'server'
     pool.conn.value = 'browser'
-    assert client.get('/admin/compiler-settings', headers=headers).status_code == 503
+    assert client.get('/admin/compiler-settings', headers=headers).json()['compiler_location'] == 'browser'
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 200
 
 
@@ -124,6 +123,7 @@ def test_esp32_location_fails_closed_on_database_error(monkeypatch):
 def test_esp32_location_reads_stored_browser_only_with_capability(env, monkeypatch):
     _, _, pool = env
     pool.conn.value = 'browser'
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', False)
     with pytest.raises(HTTPException) as err:
         asyncio.run(compiler_settings.esp32_compile_location())
     assert err.value.status_code == 503
@@ -163,6 +163,53 @@ def test_database_failure_does_not_fake_default(env, monkeypatch):
     monkeypatch.setattr(compiler_settings.db, 'get_pool', unavailable)
     assert client.get('/admin/compiler-settings', headers=headers).status_code == 503
     assert client.put('/admin/compiler-settings', headers=headers, json={'compiler_location': 'server'}).status_code == 503
+
+
+def test_admin_browser_location_routes_compile_start_to_github_actions(env, monkeypatch):
+    _, _, pool = env
+    pool.conn.value = 'browser'
+    monkeypatch.setattr(build_capabilities, 'BROWSER_ESP32_COMPILER_AVAILABLE', True)
+
+    async def paid(_user_id):
+        return True
+
+    monkeypatch.setattr(compile_routes.billing_service, 'has_entitlement', paid)
+    monkeypatch.setattr(compile_routes.github_actions_compile, 'enabled', lambda: True)
+    created = []
+
+    def capture(coro):
+        created.append(coro)
+        coro.close()
+        return object()
+
+    monkeypatch.setattr(compile_routes.asyncio, 'create_task', capture)
+    compile_routes.COMPILE_JOBS.clear()
+    compile_routes.JOB_BY_KEY.clear()
+    request = CompileRequest(
+        code='void setup(){} void loop(){}',
+        board_fqbn='esp32:esp32:esp32',
+    )
+    http_request = type('Request', (), {'headers': {}})()
+    response = asyncio.run(compile_routes.compile_start(request, http_request, 'paid-user'))
+
+    assert response.job_id in compile_routes.COMPILE_JOBS
+    assert created
+    assert compile_routes.COMPILE_JOBS[response.job_id]['lane'] == 'github_actions'
+
+
+def test_github_actions_backend_keeps_free_user_entitlement_gate(monkeypatch):
+    async def unpaid(_user_id):
+        return False
+
+    monkeypatch.setattr(compile_routes.billing_service, 'has_entitlement', unpaid)
+    request = CompileRequest(
+        code='void setup(){} void loop(){}',
+        board_fqbn='esp32:esp32:esp32',
+        compile_backend='github_actions',
+    )
+    refusal = asyncio.run(compile_routes._esp32_compile_refusal(request, 'free-user'))
+    assert refusal is not None and refusal.status_code == 402
+    assert b'esp32_entitlement_required' in refusal.body
 
 
 def test_postgres_persistence_and_schema_isolation(monkeypatch):

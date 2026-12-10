@@ -84,13 +84,16 @@ async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
                     created_epoch = calendar.timegm(time.strptime(created, "%Y-%m-%dT%H:%M:%SZ"))
                 except (TypeError, ValueError, OverflowError):
                     created_epoch = 0
-                if candidate.get("name") and candidate.get("id") and created_epoch >= dispatch_started:
+                # GitHub timestamps have second precision while dispatch_started
+                # includes fractions. Compare at the same precision or the run
+                # created in the dispatch second is incorrectly ignored.
+                if candidate.get("name") and candidate.get("id") and created_epoch >= int(dispatch_started):
                     # The newest dispatch is the run created after this request.
                     run = candidate
                     break
             if run:
                 run_response = await _request(client, "GET", f"{_API}/repos/{_REPO}/actions/runs/{run['id']}")
-                run = run_response.json()
+                run = {**run, **run_response.json()}
                 if run.get("status") == "completed":
                     break
             await asyncio.sleep(_POLL_S)

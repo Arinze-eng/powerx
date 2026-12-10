@@ -4,9 +4,9 @@ The backend reads this constant when it decides what it will accept, and the
 frontend learns the value only from the backend (GET /admin/compiler-settings
 `browser_available`), so there is one source of truth per image.
 
-Set BROWSER_ESP32_COMPILER_AVAILABLE to True only in a release that ships a
-browser ESP32 compiler which has been validated in a real browser, with its
-assets served from this deployment. Until then it must stay False.
+The browser mode uses the isolated GitHub Actions ESP32 workflow shipped with
+this repository. Its GitHub token and private build repository remain backend
+configuration; they are never exposed to the browser.
 """
 
-BROWSER_ESP32_COMPILER_AVAILABLE = False
+BROWSER_ESP32_COMPILER_AVAILABLE = True

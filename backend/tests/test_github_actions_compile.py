@@ -1,0 +1,81 @@
+import base64
+import asyncio
+import gzip
+import io
+import json
+import time
+import zipfile
+
+from app.services import github_actions_compile as service
+
+
+class Response:
+    def __init__(self, status_code=200, payload=None, content=b''):
+        self.status_code = status_code
+        self._payload = payload
+        self.content = content
+        self.text = json.dumps(payload) if payload is not None else ''
+
+    def json(self):
+        return self._payload
+
+
+def artifact_zip(payload):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('result.json', json.dumps(payload))
+    return stream.getvalue()
+
+
+class FakeClient:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+        self.run_id = 123
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    async def request(self, method, url, headers, **kwargs):
+        self.calls.append((method, url, kwargs))
+        if method == 'POST':
+            return Response(204)
+        if url.endswith('/runs'):
+            created = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            return Response(200, {'workflow_runs': [{'name': 'ESP32 browser compile', 'id': self.run_id, 'created_at': created}]})
+        if url.endswith(f'/runs/{self.run_id}'):
+            return Response(200, {'status': 'completed', 'conclusion': 'success'})
+        if url.endswith(f'/runs/{self.run_id}/artifacts'):
+            return Response(200, {'artifacts': [{'name': 'esp32-compile-job-1', 'archive_download_url': 'https://api.github.com/archive'}]})
+        if url.endswith('/archive'):
+            return Response(200, content=artifact_zip(self.result))
+        raise AssertionError(f'unexpected request: {method} {url}')
+
+
+def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
+    result = {'success': True, 'binary_content': 'YmluYXJ5', 'binary_type': 'bin'}
+    fake = FakeClient(result)
+    monkeypatch.setattr(service, '_REPO', 'owner/private-builds')
+    monkeypatch.setattr(service, '_WORKFLOW', 'esp32-browser-compile.yml')
+    monkeypatch.setenv('POWERX_GITHUB_ACTIONS_TOKEN', 'token')
+    monkeypatch.setattr(service.httpx, 'AsyncClient', lambda timeout: fake)
+
+    output = asyncio.run(
+        service.compile(
+            {
+                'board_fqbn': 'esp32:esp32:esp32',
+                'files': [{'name': 'sketch.ino', 'content': 'void setup(){}'}],
+            },
+            'job-1',
+        )
+    )
+
+    assert output == result
+    assert [method for method, _url, _kwargs in fake.calls] == ['POST', 'GET', 'GET', 'GET', 'GET']
+    dispatch = fake.calls[0][2]['json']
+    decoded = json.loads(gzip.decompress(base64.b64decode(dispatch['inputs']['request_b64'])))
+    assert decoded['board_fqbn'].startswith('esp32:')
+    assert dispatch['inputs']['job_id'] == 'job-1'

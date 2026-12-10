@@ -959,6 +959,16 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
                 status_code=503,
                 content={"success": False, "error": "ESP32 access is temporarily unavailable."},
             )
+    if request.compile_backend == "github_actions":
+        return JSONResponse(
+            status_code=402,
+            content={
+                "success": False,
+                "error": "ESP32 compilation requires an active ₦15,000 monthly ESP32 plan or an administrator grant.",
+                "code": "esp32_entitlement_required",
+                "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
+            },
+        )
     try:
         location = await compiler_settings.esp32_compile_location()
     except HTTPException:
@@ -988,6 +998,25 @@ async def _esp32_compile_refusal(request: CompileRequest, user_id: str | None) -
             "planAmountNgn": billing_service.ESP32_COMPILE_PRICE_NGN,
         },
     )
+
+
+async def _apply_admin_compiler_location(request: CompileRequest) -> CompileRequest:
+    """Apply the durable admin ESP32 compiler selection to a compile request.
+
+    The frontend sends ``server`` by default for backwards compatibility. The
+    admin setting therefore has to be resolved here rather than relying on a
+    browser-only override. ``browser`` means the isolated GitHub Actions
+    backend for ESP32 requests; non-ESP32 requests and explicit non-default
+    backends are left unchanged.
+    """
+    if (
+        request.compile_backend == "server"
+        and request.board_fqbn.lower().startswith("esp32:")
+    ):
+        location = await compiler_settings.esp32_compile_location()
+        if location == "browser":
+            return request.model_copy(update={"compile_backend": "github_actions"})
+    return request
 
 
 def _manifest_specs(names) -> set[str] | None:
@@ -1499,6 +1528,13 @@ async def compile_for_user(
     """Shared synchronous compile policy. Internal callers supply a verified owner."""
     files = _resolve_files(request)
     request = _with_hardware_decided(request)
+    try:
+        request = await _apply_admin_compiler_location(request)
+    except HTTPException:
+        refusal = await _esp32_compile_refusal(request, user_id)
+        if refusal is not None:
+            return refusal
+        raise
     started = time.monotonic()
     refusal = await _esp32_compile_refusal(request, user_id)
     if refusal is not None:
@@ -1683,6 +1719,13 @@ async def compile_start(
     """
     files = _resolve_files(request)
     request = _with_hardware_decided(request)
+    try:
+        request = await _apply_admin_compiler_location(request)
+    except HTTPException:
+        refusal = await _esp32_compile_refusal(request, user_id)
+        if refusal is not None:
+            return refusal
+        raise
     refusal = await _esp32_compile_refusal(request, user_id)
     if refusal is not None:
         return refusal
@@ -1693,6 +1736,16 @@ async def compile_start(
             return JSONResponse(
                 status_code=422,
                 content={"detail": "GitHub Actions mode only supports ESP32 boards."},
+            )
+        if request.language == "espidf":
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "GitHub Actions mode currently supports Arduino ESP32 sketches only."},
+            )
+        if request.spiffs_files:
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "GitHub Actions mode does not yet support SPIFFS files."},
             )
         if not github_actions_compile.enabled():
             return JSONResponse(

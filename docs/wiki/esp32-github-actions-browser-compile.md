@@ -13,16 +13,16 @@ Create a **private build repository** containing this workflow, then create a fi
 
 ```text
 POWERX_GITHUB_ACTIONS_TOKEN=***
-POWERX_GITHUB_REPOSITORY=Arinze-eng/powerx
+POWERX_GITHUB_REPOSITORY=your-account/your-private-build-repository
 POWERX_GITHUB_REF=main
 POWERX_ESP32_WORKFLOW=esp32-browser-compile.yml
 ```
 
-The workflow file must be present on the selected ref. The token is not sent to the browser and is not included in workflow inputs.
+The workflow file must be present on the selected ref. The token is not sent to the browser and is not included in workflow inputs. The repository must remain private because workflow inputs and result artifacts can contain user source and compiled output.
 
 ## Selecting browser mode
 
-The request accepts `compile_backend: "github_actions"`. The frontend compile service also exposes an integration seam for the admin overlay:
+The request accepts `compile_backend: "github_actions"`. The admin compiler setting maps `browser` to this backend for ESP32 requests, so normal manual and AI compile callers do not need to add an override. The frontend compile service also exposes an integration seam for deployments that need an explicit override:
 
 ```ts
 window.__velxio_compile_backend__ = 'github_actions';
