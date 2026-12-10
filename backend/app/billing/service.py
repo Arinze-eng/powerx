@@ -244,7 +244,7 @@ async def has_entitlement(user_id: str, entitlement: str = ESP32_ENTITLEMENT) ->
         raise RuntimeError("Account database is not configured")
     if entitlement == ESP32_ENTITLEMENT:
         return bool(await pool.fetchval(
-            f"SELECT ({ESP32_EXPIRY_SQL}) IS NOT NULL AND NOT u.blocked FROM users u {ESP32_JOINS_SQL} WHERE u.id = $1::uuid",
+            f"SELECT ({ESP32_EXPIRY_SQL}) IS NOT NULL FROM users u {ESP32_JOINS_SQL} WHERE u.id = $1::uuid",
             user_id,
         ))
     return bool(await pool.fetchval(

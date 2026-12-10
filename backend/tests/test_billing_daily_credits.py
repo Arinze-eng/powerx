@@ -386,3 +386,71 @@ def test_expired_admin_grant_renews_and_duplicate_payments_do_not_extend(monkeyp
         assert await service.has_entitlement(user)
         assert await pool.fetchval("SELECT count(*) FROM powerx_entitlement_audit WHERE user_id = $1::uuid AND entitlement = $2", user, service.ESP32_ENTITLEMENT) == 5
     _run(scenario, monkeypatch)
+
+
+@needs_db
+def test_bulk_esp32_grant_matches_individual_compile_access_and_admin_list(monkeypatch):
+    from app.api.routes import compile as compile_routes
+    from app.auth import store
+    from unittest.mock import AsyncMock
+    from starlette.requests import Request
+
+    async def scenario():
+        admin, individual, bulk, blocked, paid = [await _new_user() for _ in range(5)]
+        pool = await db.get_pool()
+        # Only columns used by the real account app: no overlay-only fields.
+        await pool.execute('''ALTER TABLE users ADD COLUMN role text DEFAULT 'user',
+            ADD COLUMN last_seen timestamptz, ADD COLUMN recovery_confirmed_at timestamptz''')
+        await pool.execute('UPDATE users SET blocked = true WHERE id = $1::uuid', blocked)
+        await service.grant_esp32_access(individual, admin)
+        await service.grant_esp32_access(paid, admin)
+        paid_until = await pool.fetchval('''UPDATE powerx_entitlements
+            SET source = 'payment', expires_at = now() + interval '60 days'
+            WHERE user_id = $1::uuid RETURNING expires_at''', paid)
+        assert not await service.has_entitlement(bulk)
+        assert await service.set_all_esp32_access(True, admin) == 5
+        assert await service.set_all_esp32_access(True, admin) == 0
+        assert await service.has_entitlement(bulk)
+        assert await service.has_entitlement(individual)
+        assert not await service.has_entitlement(blocked)
+        assert not (await service.wallet(blocked))['esp32CompileAccess']
+        assert (await service.wallet(bulk))['esp32CompileAccess']
+        assert (await service.entitlement_status(paid))['expiresAt'] == paid_until.isoformat()
+        assert (await service.entitlements_for(bulk))[service.ESP32_ENTITLEMENT]['active']
+        rows = {str(row['id']): row for row in await store.list_users()}
+        assert rows[bulk]['esp32_compile_expires_at'] is not None
+        assert rows[blocked]['esp32_compile_expires_at'] is None
+        assert (await store.list_users(rows[bulk]['email']))[0]['id'] == rows[bulk]['id']
+        future = await _new_user()
+        assert not await service.has_entitlement(future)
+
+        monkeypatch.setattr(compile_routes.auth_routes.crypto, 'jwt_secret_configured', lambda: True)
+        location = AsyncMock(return_value='server')
+        monkeypatch.setattr(compile_routes.compiler_settings, 'esp32_compile_location', location)
+        monkeypatch.setattr(compile_routes, 'COMPILE_JOBS', {})
+        monkeypatch.setattr(compile_routes, 'JOB_BY_KEY', {})
+        monkeypatch.setattr(compile_routes, '_resolve_queue_priority', AsyncMock(return_value=(100, 'free', None)))
+        monkeypatch.setattr(compile_routes, '_resolve_compile_scope', AsyncMock(return_value=(None, None)))
+        monkeypatch.setattr(compile_routes, '_admit_compile', AsyncMock(return_value=(None, False, None, None)))
+        monkeypatch.setattr(compile_routes, '_compile_job', AsyncMock())
+        monkeypatch.setattr(compile_routes, '_github_actions_compile_job', AsyncMock())
+        monkeypatch.setattr(compile_routes.github_actions_compile, 'enabled', lambda: True)
+        body = compile_routes.CompileRequest(code='void setup(){} void loop(){}', board_fqbn='esp32:esp32:esp32')
+        request = Request({'type': 'http', 'method': 'POST', 'path': '/compile/start', 'headers': []})
+        for mode, lane in [('server', 'light'), ('browser', 'github_actions')]:
+            location.return_value = mode
+            for user in (bulk, individual):
+                job = await compile_routes.compile_start(body, request, user_id=user)
+                assert compile_routes.COMPILE_JOBS[job.job_id]['lane'] == lane
+                assert (await compile_routes.compile_status(job.job_id, user_id=user)).state == 'pending'
+            denied = await compile_routes.compile_start(body, request, user_id=future)
+            assert denied.status_code == 402
+        await pool.execute("UPDATE powerx_esp32_bulk_overrides SET expires_at = now() - interval '1 day' WHERE user_id = $1::uuid", bulk)
+        assert not await service.has_entitlement(bulk)
+        assert await service.set_all_esp32_access(True, admin) == 2  # expired + new signup
+        assert await service.has_entitlement(bulk)
+        await service.set_all_esp32_access(False, admin)
+        assert not await service.has_entitlement(bulk)
+        assert await service.grant_esp32_access(bulk, admin)
+        assert await service.has_entitlement(bulk)
+    _run(scenario, monkeypatch)
