@@ -32,6 +32,10 @@ for _part in _CATALOGUE:
         _part.update(description='SPICE probe: measures current through its body; connect in series.',
                      tags=['ammeter', 'meter', 'probe', 'instrument', 'spice', 'current', 'multimeter', 'dmm'])
 _PARTS = {p['id']: p for p in _CATALOGUE}
+# The generated public registry reports zero for these real pinInfo arrays.
+# Correct the offline tool's view without changing the embedded source copy.
+for _id, _count in (('hc-sr04', 4), ('servo', 3), ('pushbutton', 4)):
+    _PARTS[_id] = {**_PARTS[_id], 'pinCount': _count}
 # pinInfo from @wokwi/elements 1.9.2, as pinned by frontend/package.json.
 # Only component wrappers with source-verified static layout are transformed.
 # Board rotation/scale use the editor footprint-centre transform.
@@ -1002,18 +1006,48 @@ def _component_box(kind: str):
     return {'capacitor': (71, 23), 'inductor': (71, 23),
             'capacitor-electrolytic': (46, 65), 'junction': (22, 22)}.get(kind)
 
+
+def _fixed_wokwi_properties(kind: str, props: dict) -> bool:
+    # Unknown saved properties are assigned directly to the web element by
+    # DynamicComponent and may override DOM/pinInfo or alter the label. Never
+    # infer geometry for such snapshots. distance occurs in imported examples.
+    allowed = {'hc-sr04': {'rotation', 'distance'},
+               'servo': {'rotation', 'angle', 'horn', 'hornColor'},
+               'pushbutton': {'rotation', 'color', 'pressed', 'label', 'xray'}}.get(kind)
+    if allowed is None or not set(props) <= allowed:
+        return False
+    # A nonempty button label changes the element's intrinsic height and can
+    # wrap. It is not the fixed metadata-name label below the element.
+    if kind == 'pushbutton' and props.get('label') not in (None, ''):
+        return False
+    return all(v is None or isinstance(v, (str, bool, int, float)) and
+               (not isinstance(v, float) or math.isfinite(v))
+               for v in props.values())
+
 def _routing_box(kind: str, props: dict):
     """Conservative unrotated obstacle geometry, separate from pin rotation.
 
-    The pinned wokwi LED renders a 40x50 SVG in a 40px flex container. Its
-    editor wrapper adds 12px; allow another 10px vertically for the empty
-    label line. A user-supplied label can wrap unpredictably, and a rotated
-    wrapper's true center depends on the label height, so fail closed there.
+    Dimensions include DynamicComponent's metadata-name label and the
+    element's own label line. A nonempty element label can wrap unpredictably.
     """
     if kind == 'led':
-        if props.get('label') not in (None, '') or _rotation(props):
+        if (not set(props) <= {'rotation', 'value', 'brightness', 'color', 'lightColor', 'label', 'flip'}
+                or props.get('label') not in (None, '') or _rotation(props)):
             return None
-        return (52, 72)
+        # Chromium measures 52 x 89.5 with the editor label and 1.5 line-height.
+        return (52, 90)
+    if kind == 'pushbutton':
+        if not _fixed_wokwi_properties(kind, props):
+            return None
+        # Chromium + Wokwi 1.9.2 + editor wrapper: 79.28125 x 84.84375.
+        return (80, 85)
+    if kind in ('hc-sr04', 'servo'):
+        if not _fixed_wokwi_properties(kind, props):
+            return None
+        # Chromium, Wokwi 1.9.2, DynamicComponent + 1.5 line-height:
+        # 182.078x133.984 (HC-SR04), 182.078x159.031 (servo). Ceil
+        # dimensions; _route adds 9px clearance for CSSOM centre rounding.
+        return {'hc-sr04': (183, 135), 'servo': (183, 160)}[kind]
     return _component_box(kind)
 
 
@@ -1124,9 +1158,11 @@ def _pin(ws: dict, item_id: str, pin: str, components: list, boards: list, wires
                 raise ToolError(f'Pin geometry for {kind} is overridden; use the editor.')
             if pin not in static_pins:
                 raise ToolError(f'Pin "{pin}" is not a supported exact pad name for {kind}.')
+            px, py = static_pins[pin]
+            if kind in ('hc-sr04', 'servo', 'pushbutton') and not _fixed_wokwi_properties(kind, props):
+                raise ToolError(f'Pin geometry for {kind} has unsupported properties; use the editor.')
             if angle:
                 raise ToolError(f'Rotated pin geometry for {kind} is unavailable offline; use the editor.')
-            px, py = static_pins[pin]
             return {'componentId':item_id, 'pinName':pin, 'x':x+6+px, 'y':y+6+py}, False
         box = _component_box(kind)
         if not angle or box is not None:
@@ -1231,7 +1267,7 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         if re.search(r'(?<![\w.])\d+(?:\.\d+)?\s*(?:[km]?[vaw]|volts?|amps?|watts?)\b', query, re.I):
             raise ToolError('Rating-filtered catalogue search is unavailable offline; inspect part ratings and verify datasheets.')
         words = query.lower().split()
-        parts = [p for p in _CATALOGUE if (not category or p.get('category') == category.lower()) and all(word in ' '.join([p.get('id',''),p.get('name',''),p.get('description',''), *p.get('tags',[])]).lower() for word in words)]
+        parts = [p for p in _PARTS.values() if (not category or p.get('category') == category.lower()) and all(word in ' '.join([p.get('id',''),p.get('name',''),p.get('description',''), *p.get('tags',[])]).lower() for word in words)]
         return {'query': query, 'total':len(parts), 'shown': min(limit,len(parts)), 'parts': [dict(id=p['id'],name=p['name'],category=p['category'],pins=p.get('pinCount') or None,**({'ratings':p['ratings']} if p.get('ratings') else {})) for p in parts[:limit]], 'note':'Offline catalogue search uses exact substring matching; editor-injected custom/pro parts and fuzzy matches are unavailable.'}
     if name == 'describe_part':
         kind = _need(a,'type'); p = _PARTS.get(kind)
