@@ -77,7 +77,7 @@ it('confirms bulk actions, reports results and refreshes all visible users', asy
   await render();
   await click('Allow all');
   expect(m.bulk).toHaveBeenCalledWith(true);
-  expect(container.textContent).toContain('Allowed ESP32 access for 12 accounts');
+  expect(container.textContent).toContain('Updated 12 account records');
   expect(m.users).toHaveBeenCalledTimes(2);
   await click('Suspend all');
   expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining('including paid users'));
@@ -101,4 +101,25 @@ it('does not promise 30 days when an individual grant restores a short paid enti
   await click('ESP32 · Grant');
   expect(container.textContent).toContain('ESP32 compile access is active');
   expect(container.textContent).not.toContain('Granted 30 days');
+});
+
+
+it('refreshes access after a bulk grant even if payment history fails', async () => {
+  m.bulk.mockResolvedValue({ changed: 1 });
+  await render();
+  m.payments.mockRejectedValue(new Error('Payments unavailable'));
+  m.users.mockResolvedValue(response({ ...user, esp32CompileAccess: true, esp32CompileExpiresAt: active.expiresAt }));
+  await click('Allow all');
+  expect(button('ESP32 · Revoke')).toBeTruthy();
+  expect(container.textContent).toContain('Updated 1 account record');
+  expect(container.textContent).not.toContain('Could not load users');
+});
+
+it('distinguishes a committed bulk update from a failed list refresh', async () => {
+  m.bulk.mockResolvedValue({ changed: 0 });
+  await render();
+  m.users.mockRejectedValue(new Error('Users unavailable'));
+  await click('Allow all');
+  expect(container.textContent).toContain('Updated 0 account records');
+  expect(container.textContent).toContain('Could not refresh the user list');
 });

@@ -69,10 +69,14 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
     const sequence = ++loadSequence.current;
     const revisions = { ...entitlementRevisions.current };
     try {
-      const [r, paymentResult] = await Promise.all([
-        authApi.adminUsers(search.trim()),
-        creditsApi.adminPayments(),
-      ]);
+      // Payment history is independent of the access state. Do not leave the
+      // table stale after a successful bulk action just because payments fail.
+      void creditsApi.adminPayments().then((result) => {
+        if (sequence === loadSequence.current) setPayments(result.payments);
+      }).catch(() => {
+        if (sequence === loadSequence.current) setPayments([]);
+      });
+      const r = await authApi.adminUsers(search.trim());
       if (sequence !== loadSequence.current) return;
       setUsers((prev) => r.users.map((user) => {
         // A grant/revoke completed while this list request was in flight.
@@ -85,9 +89,10 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
         return user;
       }));
       setStats(r.stats);
-      setPayments(paymentResult.payments);
+      return true;
     } catch (err) {
       if (sequence === loadSequence.current) setError(err instanceof AuthError ? err.message : 'Could not load users.');
+      return false;
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
@@ -146,6 +151,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
     try {
       const r = await authApi.adminSetBlocked(u.id, !u.blocked);
       setUsers((prev) => prev.map((x) => (x.id === r.id ? { ...x, blocked: r.blocked } : x)));
+      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update that user.');
     } finally {
@@ -230,7 +236,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
 
   const setAllEsp32 = async (grant: boolean) => {
     const message = grant
-      ? 'Allow ESP32 compilation for existing accounts and lift bulk suspensions? New or expired bulk allowances last 30 days; repeating an active allowance does not extend it. Existing paid time is preserved and continues running. Future signups are not included.'
+      ? 'Allow ESP32 compilation for existing accounts and lift bulk suspensions? New or expired bulk allowances last 30 days; repeating an active allowance does not extend it. Existing paid time is preserved and continues running. Blocked accounts still cannot compile. Future signups are not included.'
       : 'Suspend ESP32 compilation for all existing accounts, including paid users? Paid time is preserved but continues running. Suspension also blocks later purchases until lifted by an admin. Future signups are not included.';
     if (!window.confirm(message)) return;
     setBulkBusy(true);
@@ -240,8 +246,9 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
       const result = await creditsApi.adminSetAllEsp32(grant);
       // Invalidate any list response that started before the bulk change.
       ++loadSequence.current;
-      setNotice(`${grant ? 'Allowed' : 'Suspended'} ESP32 access for ${result.changed.toLocaleString()} accounts. Refreshing the list.`);
-      await load();
+      const summary = `${grant ? 'Bulk allowance' : 'Bulk suspension'} applied. Updated ${result.changed.toLocaleString()} account ${result.changed === 1 ? 'record' : 'records'}.`;
+      const refreshed = await load();
+      setNotice(refreshed === false ? `${summary} Could not refresh the user list; try Refresh.` : summary);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update ESP32 access.');
     } finally {
@@ -372,7 +379,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                       className="users-btn"
                       title="ESP32 compilation — free admin grant, no payment"
                       onClick={() => void toggleEsp32Access(u)}
-                      disabled={bulkBusy || busyId === u.id}
+                      disabled={u.blocked || bulkBusy || busyId === u.id}
                     >
                       ESP32 ·{' '}
                       {u.esp32CompileAccess
@@ -382,7 +389,7 @@ export function UsersPanel({ viewer }: { viewer: PublicUser }) {
                     <div className="users-muted">
                       {(() => {
                         const exp = u.esp32CompileExpiresAt;
-                        return u.esp32CompileAccess
+                        return u.blocked ? 'Unavailable (blocked)' : u.esp32CompileAccess
                           ? exp ? `until ${new Date(exp).toLocaleDateString()}` : 'active'
                           : 'locked';
                       })()}

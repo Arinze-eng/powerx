@@ -3,7 +3,6 @@ import asyncio
 import gzip
 import io
 import json
-import time
 import zipfile
 
 import pytest
@@ -33,7 +32,7 @@ class FakeClient:
     def __init__(self, result):
         self.result = result
         self.calls = []
-        self.run_id = 123
+        self.artifact_polls = 0
         self.private = True
 
     async def __aenter__(self):
@@ -48,13 +47,17 @@ class FakeClient:
             return Response(200, {'private': self.private})
         if method == 'POST':
             return Response(204)
-        if url.endswith('/runs'):
-            created = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-            return Response(200, {'workflow_runs': [{'name': 'ESP32 browser compile', 'id': self.run_id, 'created_at': created}]})
-        if url.endswith(f'/runs/{self.run_id}'):
-            return Response(200, {'status': 'completed', 'conclusion': 'success'})
-        if url.endswith(f'/runs/{self.run_id}/artifacts'):
-            return Response(200, {'artifacts': [{'name': 'esp32-compile-job-1', 'archive_download_url': 'https://api.github.com/archive'}]})
+        if url.endswith('/actions/artifacts'):
+            assert kwargs['params'] == {'name': 'esp32-compile-job-1'}
+            self.artifact_polls += 1
+            # Concurrent job and expired matching artifact cannot satisfy this request.
+            artifacts = [
+                {'name': 'esp32-compile-job-2', 'archive_download_url': 'https://api.github.com/wrong'},
+                {'name': 'esp32-compile-job-1', 'expired': True, 'archive_download_url': 'https://api.github.com/expired'},
+            ]
+            if self.artifact_polls > 1:
+                artifacts.append({'name': 'esp32-compile-job-1', 'archive_download_url': 'https://api.github.com/archive'})
+            return Response(200, {'artifacts': artifacts})
         if url.endswith('/archive'):
             return Response(200, content=artifact_zip(self.result))
         raise AssertionError(f'unexpected request: {method} {url}')
@@ -65,6 +68,7 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     fake = FakeClient(result)
     monkeypatch.setattr(service, '_REPO', 'owner/private-builds')
     monkeypatch.setattr(service, '_WORKFLOW', 'esp32-browser-compile.yml')
+    monkeypatch.setattr(service, '_POLL_S', 0)
     monkeypatch.setenv('POWERX_GITHUB_ACTIONS_TOKEN', 'token')
     client_kwargs = {}
 
@@ -88,7 +92,7 @@ def test_dispatch_polls_run_and_reads_result_artifact(monkeypatch):
     )
 
     assert output == result
-    assert [method for method, _url, _kwargs in fake.calls] == ['GET', 'POST', 'GET', 'GET', 'GET', 'GET']
+    assert [method for method, _url, _kwargs in fake.calls] == ['GET', 'POST', 'GET', 'GET', 'GET']
     dispatch = fake.calls[1][2]['json']
     decoded = json.loads(gzip.decompress(base64.b64decode(dispatch['inputs']['request_b64'])))
     assert decoded['board_fqbn'].startswith('esp32:')

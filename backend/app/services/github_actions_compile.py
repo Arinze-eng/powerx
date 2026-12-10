@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import calendar
 import gzip
 import io
 import json
@@ -63,15 +62,14 @@ async def _request(client: httpx.AsyncClient, method: str, url: str, **kwargs: A
 
 async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
     """Dispatch and await one workflow run, returning a CompileResponse dict."""
-    started = time.time()
+    started = time.monotonic()
     dispatch_input = {
         "request_b64": _input_payload(request),
         "job_id": job_id,
     }
     workflow_url = f"{_API}/repos/{_REPO}/actions/workflows/{_WORKFLOW}/dispatches"
-    runs_url = f"{_API}/repos/{_REPO}/actions/workflows/{_WORKFLOW}/runs"
+    artifacts_url = f"{_API}/repos/{_REPO}/actions/artifacts"
     artifact_name = f"esp32-compile-{job_id}"
-    dispatch_started = time.time()
 
     # GitHub's artifact endpoint responds with a short-lived 302 URL. HTTPX
     # does not follow redirects by default, so without this the response body
@@ -81,39 +79,22 @@ async def compile(request: dict[str, Any], job_id: str) -> dict[str, Any]:
         if repo.json().get("private") is not True:
             raise GitHubActionsCompileError("ESP32 source can only be sent to a private builder repository.")
         await _request(client, "POST", workflow_url, json={"ref": _REF, "inputs": dispatch_input})
-        run = None
-        while time.time() - started < _MAX_S:
-            response = await _request(client, "GET", runs_url, params={"branch": _REF, "event": "workflow_dispatch", "per_page": 20})
-            for candidate in response.json().get("workflow_runs", []):
-                created = candidate.get("created_at", "")
-                try:
-                    created_epoch = calendar.timegm(time.strptime(created, "%Y-%m-%dT%H:%M:%SZ"))
-                except (TypeError, ValueError, OverflowError):
-                    created_epoch = 0
-                # GitHub timestamps have second precision while dispatch_started
-                # includes fractions. Compare at the same precision or the run
-                # created in the dispatch second is incorrectly ignored.
-                if candidate.get("name") and candidate.get("id") and created_epoch >= int(dispatch_started):
-                    # The newest dispatch is the run created after this request.
-                    run = candidate
-                    break
-            if run:
-                run_response = await _request(client, "GET", f"{_API}/repos/{_REPO}/actions/runs/{run['id']}")
-                run = {**run, **run_response.json()}
-                if run.get("status") == "completed":
-                    break
+        # A dispatch can return 204 with no run ID. Matching the newest run
+        # (or even its timestamp) races with every other user's compilation.
+        # The private builder already publishes this exact per-job artifact.
+        while time.monotonic() - started < _MAX_S:
+            response = await _request(client, "GET", artifacts_url, params={"name": artifact_name})
+            artifact = next((a for a in response.json().get("artifacts", [])
+                             if a.get("name") == artifact_name and not a.get("expired")), None)
+            if artifact is not None:
+                break
             await asyncio.sleep(_POLL_S)
+        else:
+            raise GitHubActionsCompileError(
+                "GitHub Actions did not upload this ESP32 job's result before the timeout. "
+                "Check the private builder workflow logs."
+            )
 
-        if not run:
-            raise GitHubActionsCompileError("GitHub Actions run was not created before the timeout.")
-        if run.get("status") != "completed":
-            raise GitHubActionsCompileError("GitHub Actions compile timed out.")
-
-        artifacts = await _request(client, "GET", f"{_API}/repos/{_REPO}/actions/runs/{run['id']}/artifacts")
-        artifact = next((a for a in artifacts.json().get("artifacts", []) if a.get("name") == artifact_name), None)
-        if not artifact:
-            conclusion = run.get("conclusion") or "unknown"
-            raise GitHubActionsCompileError(f"GitHub Actions compile failed ({conclusion}); no result artifact was uploaded.")
         zip_response = await _request(client, "GET", artifact["archive_download_url"])
         try:
             with zipfile.ZipFile(io.BytesIO(zip_response.content)) as archive:

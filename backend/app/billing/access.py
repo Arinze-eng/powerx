@@ -3,7 +3,7 @@
 # Bulk overrides are independent of the underlying entitlement. A deny wins;
 # a time-limited allow augments (never shortens) an active paid/admin period.
 ESP32_EXPIRY_SQL = """CASE
-  WHEN o.allowed = FALSE THEN NULL
+  WHEN u.blocked OR o.allowed = FALSE THEN NULL
   ELSE GREATEST(
     CASE WHEN o.allowed = TRUE AND o.expires_at > now() THEN o.expires_at END,
     CASE WHEN e.active AND e.expires_at > now() THEN e.expires_at END)
