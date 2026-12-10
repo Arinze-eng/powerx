@@ -27,14 +27,14 @@ class GitHubActionsCompileError(RuntimeError):
 
 _API = "https://api.github.com"
 _WORKFLOW = os.environ.get("POWERX_ESP32_WORKFLOW", "esp32-browser-compile.yml")
-_REPO = os.environ.get("POWERX_GITHUB_REPOSITORY", "Arinze-eng/powerx")
+_REPO = os.environ.get("POWERX_GITHUB_REPOSITORY", "").strip()
 _REF = os.environ.get("POWERX_GITHUB_REF", "main")
 _POLL_S = 4.0
 _MAX_S = 20 * 60
 
 
 def enabled() -> bool:
-    return bool(os.environ.get("POWERX_GITHUB_ACTIONS_TOKEN", "").strip())
+    return bool(os.environ.get("POWERX_GITHUB_ACTIONS_TOKEN", "").strip() and _REPO)
 
 
 def _headers() -> dict[str, str]:

@@ -9,7 +9,7 @@ The browser never receives a GitHub token. The PowerX backend dispatches the wor
 
 ## Deployment configuration
 
-Create a fine-grained GitHub token for the repository with Actions read and write access. Store it only in the PowerX backend environment:
+Create a **private build repository** containing this workflow, then create a fine-grained GitHub token for that repository with Actions read and write access. Do not dispatch user source to the public `Arinze-eng/powerx` repository: workflow inputs and artifacts can expose source to repository readers. Store the token only in the PowerX backend environment:
 
 ```text
 POWERX_GITHUB_ACTIONS_TOKEN=***
