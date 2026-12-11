@@ -840,7 +840,7 @@ async def _execute(pool, job):
             elif name == SKILL_TOOL_NAME:
                 text = _skill_text()
                 result = {"ok": True, "data": text, "snapshot_limits": (
-                    "Offline wiring supports exact pin names on selected boards and components. "
+                    "Offline wiring supports exact pin names on selected boards and components, and GND as an alias for GND.1 on supported boards without an exact GND pad. "
                     "Known obstacles are routed around; unknown obstacle geometry, rotations with uncertain pin layout, or "
                     "unsupported pins may require the live editor. "
                     "Use audit_wiring for structural checks. Library search and installation are restricted to provisioned offline caches; MicroPython supports Pico/Pico W and classic ESP32 (esp32) with board-vetted packages, no version argument, runtime check or downloads. " +

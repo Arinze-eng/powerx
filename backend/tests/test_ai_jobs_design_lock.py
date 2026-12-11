@@ -156,3 +156,28 @@ def test_real_postgres_persists_owner_lock_if_configured(monkeypatch):
             await admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
             await admin.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('locked', [True, False])
+def test_ground_alias_6mm_wire_obeys_lock_through_real_snapshot_dispatch(monkeypatch, locked):
+    from backend.tests.test_snapshot_tools import good, workspace
+
+    ws = workspace()
+    button = good(ws, 'add_component', type='pushbutton-6mm', x=500, y=300)['id']
+    setup(monkeypatch, Service([{'content': 'done'}]))
+    action = call('add_wire', 'ground')
+    action['function']['arguments'] = json.dumps({
+        'from_component_id': 'uno', 'from_pin': 'GND',
+        'to_component_id': button, 'to_pin': '2.r',
+    })
+    state = job(phase='tools', design_locked=locked, workspace=ws,
+                messages=[{'role': 'assistant', 'tool_calls': [action]}])
+    asyncio.run(jobs._execute(None, state))
+    result = next(json.loads(m['content']) for m in state['messages'] if m['role'] == 'tool')
+    if locked:
+        assert result == {'ok': False, 'error': jobs._LOCKED_MESSAGE}
+        assert state['workspace']['wires_json'] == '[]'
+    else:
+        assert result['ok'], result
+        saved = json.loads(state['workspace']['wires_json'])
+        assert [(w['start']['pinName'], w['end']['pinName']) for w in saved] == [('GND.1', '2.r')]

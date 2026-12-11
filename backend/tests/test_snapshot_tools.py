@@ -390,7 +390,7 @@ def test_visual_aliases_cannot_create_electrically_misleading_board_wires():
     ws = workspace()
     pico = good(ws, 'add_board', type='raspberry-pi-pico', x=0, y=0)['id']
     led = good(ws, 'add_component', type='led', x=500, y=0)['id']
-    for pin in ('D13', '3.3V', '5V', 'GND'):
+    for pin in ('D13', '3.3V', '5V', 'GND2', 'GP013', 'gnd'):
         before = copy.deepcopy(ws)
         result = call(ws, 'add_wire', from_component_id=pico, from_pin=pin,
                       to_component_id=led, to_pin='A')
@@ -810,12 +810,11 @@ def test_wokwi_labeled_geometry_source_contract():
     assert "border: '2px solid transparent'" in dynamic and "padding: '4px'" in dynamic
 
 
-def test_wired_6mm_button_label_only_without_guessing_its_geometry():
+def test_wired_6mm_button_label_preserves_unrotated_pin_coordinates():
     ws = workspace()
     button = good(ws, 'add_component', type='pushbutton-6mm', x=400, y=250)['id']
-    ws['wires_json'] = json.dumps([{'id': 'saved',
-        'start': {'componentId': button, 'pinName': '1.l', 'x': 406, 'y': 258.2},
-        'end': {'componentId': 'uno', 'pinName': '13', 'x': 225, 'y': 209}}])
+    good(ws, 'add_wire', from_component_id=button, from_pin='1.l',
+         to_component_id='uno', to_pin='13')
     saved = ws['wires_json']
     assert good(ws, 'set_property', component_id=button, key='label', value='START')['value'] == 'START'
     assert ws['wires_json'] == saved
@@ -828,3 +827,51 @@ def test_wired_6mm_button_label_only_without_guessing_its_geometry():
     before = copy.deepcopy(ws)
     assert not call(ws, 'set_property', component_id=button, key='label', value='NEXT')['ok']
     assert ws == before
+
+
+def test_editor_ground_alias_saves_exact_pad_on_transformed_board_and_preserves_exact_gnd():
+    ws = workspace()
+    pico = good(ws, 'add_board', type='raspberry-pi-pico', x=300, y=100)['id']
+    pi = good(ws, 'add_board', type='raspberry-pi-3', x=570, y=100)['id']
+    boards = json.loads(ws['boards_json'])
+    next(b for b in boards if b['id'] == pico).update(rotation=90, scale=0.5)
+    ws['boards_json'] = json.dumps(boards)
+    led = good(ws, 'add_component', type='led', x=800, y=200)['id']
+    result = good(ws, 'add_wire', from_component_id=pico, from_pin='GND',
+                  to_component_id=led, to_pin='C')
+    assert result['from'] == pico + '.GND.1'
+    good(ws, 'add_wire', from_component_id=led, from_pin='A',
+         to_component_id=pi, to_pin='GND')
+    wires = json.loads(ws['wires_json'])
+    # Pico GND.1 (8,42), rotated and scaled about (52.5,132).
+    assert wires[0]['start'] == {'componentId': pico, 'pinName': 'GND.1', 'x': 397.5, 'y': 209.75}
+    assert wires[0]['color'] == '#000000'
+    # The Pi's first exact GND is physical header pad 6, not a suffix alias.
+    assert wires[1]['end']['pinName'] == 'GND'
+    import pytest
+    assert (wires[1]['end']['x'], wires[1]['end']['y']) == pytest.approx((623.58, 106.3))
+
+
+def test_canonical_ground_alias_rejects_self_and_reversed_duplicate_without_mutating():
+    ws = workspace()
+    led = good(ws, 'add_component', type='led', x=500, y=200)['id']
+    before = copy.deepcopy(ws)
+    result = call(ws, 'add_wire', from_component_id='uno', from_pin='GND',
+                  to_component_id='uno', to_pin='GND.1')
+    assert not result['ok'] and 'different pins' in result['data']['error']
+    assert ws == before
+    good(ws, 'add_wire', from_component_id=led, from_pin='C',
+         to_component_id='uno', to_pin='GND')
+    wires = json.loads(ws['wires_json'])
+    assert wires[0]['end']['pinName'] == 'GND.1'
+    for saved_name, requested_name in [('GND.1', 'GND'), ('GND', 'GND.1')]:
+        wires[0]['end']['pinName'] = saved_name
+        ws['wires_json'] = json.dumps(wires)
+        before = copy.deepcopy(ws)
+        result = call(ws, 'add_wire', from_component_id='uno', from_pin=requested_name,
+                      to_component_id=led, to_pin='C')
+        assert not result['ok'] and 'already connected' in result['data']['error']
+        assert ws == before
+    # GND.2 is still a different physical pad, even though it is also ground.
+    good(ws, 'add_wire', from_component_id='uno', from_pin='GND.2',
+         to_component_id=led, to_pin='C')

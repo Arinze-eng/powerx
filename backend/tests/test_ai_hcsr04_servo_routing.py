@@ -3,7 +3,8 @@
 Chromium measurements with DynamicComponent's border, padding and label, and
 frontend's global 1.5 line height: HC-SR04 182.078125 x 133.984375;
 servo 182.078125 x 159.03125; pushbutton 79.28125 x 84.84375;
-LED 52 x 89.5. Measurements include the visible-in-layout editor label.
+LED 52 x 89.5 (earlier fixture). Pushbutton 6mm, including the actual canvas
+label CSS and bundled Inter: 116.453125 x 67.171875.
 """
 import copy
 import json
@@ -44,6 +45,7 @@ def assert_clear(w, components):
     # Check the real measured unrotated wrapper, not the router's enlarged box.
     sizes = {'hc-sr04': (182.078125, 133.984375), 'servo': (182.078125, 159.03125),
              'pushbutton': (79.28125, 84.84375), 'led': (52, 89.5),
+             'pushbutton-6mm': (116.453125, 67.171875),
              'resistor': (71, 23), 'resistor-220': (71, 23)}
     points = [(w['start']['x'], w['start']['y'])]
     points.extend((p['x'], p['y']) for p in w['waypoints'])
@@ -120,7 +122,7 @@ def test_unknown_obstacles_and_overridden_geometry_fail_atomically():
     ws = workspace()
     a = add(ws, 'hc-sr04', 400, 200)
     b = add(ws, 'servo', 700, 200)
-    unknown = add(ws, 'pushbutton-6mm', 1100, 100)
+    unknown = add(ws, 'breadboard-mini', 1100, 100)
     before = copy.deepcopy(ws)
     result = wire(ws, 'uno', '13', a, 'TRIG')
     assert not result['ok'] and 'Obstacle geometry' in str(result)
@@ -285,3 +287,87 @@ def test_common_sensor_and_servo_properties_retain_pins_and_bounds():
     assert (wires[1]['end']['x'], wires[1]['end']['y']) == pytest.approx((706, 115))
     for w in wires:
         assert_clear(w, components)
+
+
+@pytest.mark.parametrize('pin,offset', [
+    ('1.l', (6, 8.2)), ('2.l', (6, 27)), ('1.r', (34, 8.2)), ('2.r', (34, 27)),
+])
+def test_6mm_button_four_exact_pads_with_label_and_flags(pin, offset):
+    ws = workspace()
+    assert good(ws, 'describe_part', type='pushbutton-6mm')['pins'] == 4
+    assert good(ws, 'list_parts', query='pushbutton-6mm')['parts'][0]['pins'] == 4
+    button = add(ws, 'pushbutton-6mm', 400, 300, color='blue', pressed=True, xray=True, label='START NOW')
+    assert wire(ws, 'uno', 'GND', button, pin)['ok']
+    w = json.loads(ws['wires_json'])[0]
+    assert w['start']['pinName'] == 'GND.1'
+    assert w['end']['pinName'] == pin
+    assert (w['end']['x'], w['end']['y']) == pytest.approx((400 + offset[0], 300 + offset[1]))
+    before = copy.deepcopy(ws)
+    assert not wire(ws, 'uno', '12', button, '1')['ok']
+    assert ws == before
+
+
+def test_small_button_obstacle_includes_canvas_label_not_only_svg():
+    ws = workspace()
+    # Both pins are at y=9. Only the wrapper's metadata label, not the 6mm
+    # SVG or a 12px-inset SVG box, lies across this horizontal route.
+    other = good(ws, 'add_board', type='arduino-uno', x=600, y=0)['id']
+    add(ws, 'pushbutton-6mm', 300, -47)
+    assert wire(ws, 'uno', '13', other, '13')['ok']
+    w = json.loads(ws['wires_json'])[0]
+    assert w['waypoints']
+    assert_clear(w, json.loads(ws['components_json']))
+
+
+def test_6mm_label_overflow_blocks_route_through_endpoint_atomically():
+    ws = workspace()
+    sensor = add(ws, 'hc-sr04', 600, 150)
+    # Chromium verified that a long word paints past the 28px inner box.
+    # The conservatively expanded rectangle reaches the Uno header.
+    button = add(ws, 'pushbutton-6mm', 155, -24, label='START_NOW_LONG_UNBROKEN')
+    before = copy.deepcopy(ws)
+    result = wire(ws, 'uno', '13', sensor, 'TRIG')
+    assert not result['ok'] and 'inside another component obstacle' in str(result)
+    assert ws == before
+    good(ws, 'set_property', component_id=button, key='label', value='')
+    assert wire(ws, 'uno', '13', sensor, 'TRIG')['ok']
+
+
+@pytest.mark.parametrize('props,endpoint_error', [
+    ({'style': 'unknown'}, 'unsupported properties'),
+    ({'pinInfo': []}, 'overridden'),
+    ({'rotation': 90, 'label': 'START'}, 'Rotated pin geometry'),
+])
+def test_unverified_small_button_fails_as_obstacle_and_endpoint(props, endpoint_error):
+    ws = workspace()
+    sensor = add(ws, 'hc-sr04', 600, 150)
+    button = add(ws, 'pushbutton-6mm', 400, 40)
+    parts = json.loads(ws['components_json'])
+    parts[-1]['properties'].update(props)
+    ws['components_json'] = json.dumps(parts)
+    before = copy.deepcopy(ws)
+    result = wire(ws, 'uno', '13', sensor, 'TRIG')
+    assert not result['ok'] and 'Obstacle geometry' in str(result)
+    assert ws == before
+    result = wire(ws, 'uno', '13', button, '1.l')
+    assert not result['ok'] and endpoint_error in str(result)
+    assert ws == before
+
+
+def test_6mm_unlabelled_rotated_obstacle_uses_canvas_wrapper_not_svg():
+    ws = workspace()
+    other = good(ws, 'add_board', type='arduino-uno', x=600, y=0)['id']
+    add(ws, 'pushbutton-6mm', 300, -68, rotation=90)
+    assert wire(ws, 'uno', '13', other, '13')['ok']
+    w = json.loads(ws['wires_json'])[0]
+    assert w['waypoints']
+    # Independent Chromium DOMRect at x=100, y=360 was
+    # (124.640625, 335.359375, 67.171875, 116.453125).
+    l, t, r, b = 324.640625, -92.640625, 391.8125, 23.8125
+    start, end = w['start'], w['end']
+    points = [(start['x'], start['y'])]
+    for p in w['waypoints'] + [end]:
+        points.extend([(p['x'], points[-1][1]), (p['x'], p['y'])])
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        assert not (y1 == y2 and t < y1 < b and max(min(x1, x2), l) < min(max(x1, x2), r))
+        assert not (x1 == x2 and l < x1 < r and max(min(y1, y2), t) < min(max(y1, y2), b))

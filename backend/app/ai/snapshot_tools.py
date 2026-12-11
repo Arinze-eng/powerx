@@ -34,7 +34,7 @@ for _part in _CATALOGUE:
 _PARTS = {p['id']: p for p in _CATALOGUE}
 # The generated public registry reports zero for these real pinInfo arrays.
 # Correct the offline tool's view without changing the embedded source copy.
-for _id, _count in (('hc-sr04', 4), ('servo', 3), ('pushbutton', 4)):
+for _id, _count in (('hc-sr04', 4), ('servo', 3), ('pushbutton', 4), ('pushbutton-6mm', 4)):
     _PARTS[_id] = {**_PARTS[_id], 'pinCount': _count}
 # pinInfo from @wokwi/elements 1.9.2, as pinned by frontend/package.json.
 # Only component wrappers with source-verified static layout are transformed.
@@ -945,13 +945,21 @@ def _property(meta: dict, key: str, value: Any) -> None:
         if field in entry and isinstance(value, (int,float)) and not isinstance(value,bool) and op(value, entry[field]):
             raise ToolError(f'{key} is outside its allowed range.')
 
+def _board_pad_name(kind: str | None, pin: str) -> str:
+    # The editor assistant checks exact names first, then accepts GND for
+    # GND.1. The covered board elements don't describe GPIO aliases; do not
+    # copy drawing-only fallbacks (e.g. D13 -> GP13 or 5V -> VIN).
+    if pin == 'GND':
+        _, pins = _BOARD_GEOMETRY.get(kind, (None, {}))
+        if pin not in pins and 'GND.1' in pins:
+            return 'GND.1'
+    return pin
+
+
 def _board_pin(obj: dict, pin: str):
     geometry = _BOARD_GEOMETRY.get(obj.get('boardKind'))
     if not geometry: return None
     size, pins = geometry
-    # The editor's visual fallback aliases do not necessarily have the same
-    # simulation meaning. For example Pico D13 draws at GP13 but the simulation
-    # maps D13 to GPIO6; 5V can also draw at VBUS or VIN. Require a real pad.
     pos = pins.get(pin)
     if pos is None: return None
     rotation = obj.get('rotation', 0)
@@ -1033,6 +1041,13 @@ def _routing_box(kind: str, props: dict):
             return None
         # Chromium measures 52 x 89.5 with the editor label and 1.5 line-height.
         return (52, 90)
+    if kind == 'pushbutton-6mm':
+        if not _fixed_wokwi_properties(kind, props):
+            return None
+        # Chromium with DynamicComponent, SimulatorCanvas.css and Inter:
+        # 116.453125 x 67.171875; measured Arial fallback: 111.15625 x 68.171875.
+        # The metadata-name label is wider than the 28px button itself.
+        return (117, 69)
     if kind == 'pushbutton':
         if not _fixed_wokwi_properties(kind, props):
             return None
@@ -1053,7 +1068,7 @@ def _routing_rect(kind: str, props: dict, x: float, y: float):
     if box is None:
         return None
     angle = _rotation(props)
-    label = props.get('label') if kind in ('led', 'pushbutton') else None
+    label = props.get('label') if kind in ('led', 'pushbutton', 'pushbutton-6mm') else None
     if label not in (None, ''):
         # Wokwi places the text in normal flow under the SVG. Its wrapper is
         # narrow and a long unbreakable word can PAINT OUTSIDE it. CSS rotates
@@ -1062,12 +1077,12 @@ def _routing_rect(kind: str, props: dict, x: float, y: float):
         if (angle or not isinstance(label, str) or len(label) > 128 or
                 any(ord(ch) < 32 or ord(ch) > 126 for ch in label)):
             return None
-        # Wokwi 1.9.2: fixed inner widths 40px / 17.802mm; line heights
+        # Wokwi 1.9.2: fixed inner widths 40px / 17.802mm / 7.413mm; line heights
         # 10px / 12px. ASCII glyphs conservatively budgeted at 16px each;
         # every character may occupy its own 12px line. Expand both sides
         # for overflowing text and below for wrapping. This is deliberately
         # much larger than the measured DOM for ordinary labels.
-        inner_width = 40 if kind == 'led' else 67
+        inner_width = {'led': 40, 'pushbutton': 67, 'pushbutton-6mm': 28}[kind]
         overflow = max(0, 16 * len(label) - inner_width)
         return (x - overflow, y, x + box[0] + overflow,
                 y + box[1] + 12 * len(label))
@@ -1163,8 +1178,10 @@ def _pin(ws: dict, item_id: str, pin: str, components: list, boards: list, wires
     x, y = _number(obj.get('x'), 'component x'), _number(obj.get('y'), 'component y')
     pos = None
     if 'boardKind' in obj:
-        pos = _board_pin(obj, pin)
-        if pos is not None: return {'componentId':item_id, 'pinName':pin, 'x':x+pos[0], 'y':y+pos[1]}, False
+        pad = _board_pad_name(obj.get('boardKind'), pin)
+        pos = _board_pin(obj, pad)
+        if pos is not None:
+            return {'componentId':item_id, 'pinName':pad, 'x':x+pos[0], 'y':y+pos[1]}, False
         if obj.get('boardKind') in _BOARD_GEOMETRY:
             raise ToolError(f'Pin "{pin}" is not an exact pad name for {obj.get("boardKind")}; use the editor to inspect its pins. Visual aliases can map to a different electrical pin.')
     else:
@@ -1181,7 +1198,7 @@ def _pin(ws: dict, item_id: str, pin: str, components: list, boards: list, wires
             if pin not in static_pins:
                 raise ToolError(f'Pin "{pin}" is not a supported exact pad name for {kind}.')
             px, py = static_pins[pin]
-            if kind in ('hc-sr04', 'servo', 'pushbutton') and not _fixed_wokwi_properties(kind, props):
+            if kind in ('hc-sr04', 'servo', 'pushbutton', 'pushbutton-6mm') and not _fixed_wokwi_properties(kind, props):
                 raise ToolError(f'Pin geometry for {kind} has unsupported properties; use the editor.')
             if angle:
                 raise ToolError(f'Rotated pin geometry for {kind} is unavailable offline; use the editor.')
@@ -1277,7 +1294,7 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         content = _skill_text()
         if content is None: raise ToolError('Component skill is unavailable.')
         return {'loaded': True, 'chars': len(content), 'content': content,
-                'snapshot_limits': 'Offline wiring supports exact pad names on selected Uno, Pico, Raspberry Pi Linux, STM32 and native ESP32 boards (including rotation/scale), unrotated breadboards and selected components, and rotation for static axial, electrolytic and junction elements. Unknown geometry may reuse an unambiguous saved endpoint without verifying it. Routing requires known component obstacle geometry; boards and existing wires are not obstacles. Simulation and electrical checks are unavailable.'}
+                'snapshot_limits': 'Offline wiring supports exact pad names on selected Uno, Pico, Raspberry Pi Linux, STM32 and native ESP32 boards (including rotation/scale and GND for GND.1 when no exact GND exists), unrotated breadboards and selected components, and rotation for static axial, electrolytic and junction elements. Unknown geometry may reuse an unambiguous saved endpoint without verifying it. Routing requires known component obstacle geometry; boards and existing wires are not obstacles. Simulation and electrical checks are unavailable.'}
     if name == 'list_parts':
         query = a.get('query', '')
         category = a.get('category', '')
@@ -1439,7 +1456,18 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         start, start_reused = _pin(ws,f,fp,components,boards,wires); end, end_reused = _pin(ws,t,tp,components,boards,wires)
         for ep in (start, end):
             _number(ep['x'], 'wire x'); _number(ep['y'], 'wire y')
-        if any({(w['start']['componentId'],w['start']['pinName']),(w['end']['componentId'],w['end']['pinName'])} == {(f,fp),(t,tp)} for w in wires): raise ToolError('Those pins are already connected by a wire.')
+        fp, tp = start['pinName'], end['pinName']
+        if (f,fp) == (t,tp): raise ToolError('A wire needs two different pins.')
+        # Compare physical pad identity in both directions. Legacy wires can
+        # contain the safe alias too; don't rewrite them or trust their x/y.
+        board_kinds = {b['id']: b.get('boardKind') for b in boards if b.get('id') in (f, t)}
+
+        def endpoint_key(ep):
+            ident, pin = ep['componentId'], ep['pinName']
+            return ident, _board_pad_name(board_kinds.get(ident), pin)
+
+        if any({endpoint_key(w['start']), endpoint_key(w['end'])} == {(f,fp),(t,tp)} for w in wires):
+            raise ToolError('Those pins are already connected by a wire.')
         lower=fp.lower(); color = '#000000' if 'gnd' in lower or lower in ('ground','-') else '#cc0000' if any(s in lower for s in ('vcc','5v','3.3v','3v3','vbus','vin')) or lower in ('power','+') or lower.startswith('v+') else '#22c55e'
         waypoints = _route(start, end, components, {f, t})
         wire={'id':str(uuid.uuid4()),'start':start,'end':end,'waypoints':waypoints,'color':color,'autoRouted':True}
