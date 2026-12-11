@@ -40,12 +40,21 @@ export interface Esp32ChipSpec {
   readonly imageChipId: number;
   /** Flash offset the second-stage bootloader is written to on this chip. */
   readonly bootloaderOffset: number;
+  /**
+   * Flash a typical board of this family carries, which the image header must
+   * agree with. The RISC-V parts and the S3 size their heap and MMU from the
+   * header's flash-size field, so a build made for another variant boots with
+   * the wrong amount of usable RAM.
+   */
+  readonly flashBytes: number;
 }
 
+const MB = 1024 * 1024;
+
 export const ESP32_CHIPS: Record<Esp32Chip, Esp32ChipSpec> = {
-  ESP32: { chip: 'ESP32', imageChipId: 0, bootloaderOffset: 0x1000 },
-  'ESP32-S3': { chip: 'ESP32-S3', imageChipId: 9, bootloaderOffset: 0x0 },
-  'ESP32-C3': { chip: 'ESP32-C3', imageChipId: 5, bootloaderOffset: 0x0 },
+  ESP32: { chip: 'ESP32', imageChipId: 0, bootloaderOffset: 0x1000, flashBytes: 4 * MB },
+  'ESP32-S3': { chip: 'ESP32-S3', imageChipId: 9, bootloaderOffset: 0x0, flashBytes: 8 * MB },
+  'ESP32-C3': { chip: 'ESP32-C3', imageChipId: 5, bootloaderOffset: 0x0, flashBytes: 4 * MB },
 };
 
 export interface Esp32BoardSpec {

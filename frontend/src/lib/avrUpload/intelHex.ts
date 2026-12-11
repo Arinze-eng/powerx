@@ -6,7 +6,13 @@
 import { AvrUploadError } from './avrLink';
 
 export interface FlashImage {
-  /** Flash contents, 0xFF where the program has no data. Length = flashSize. */
+  /**
+   * Flash contents, 0xFF where the program has no data. Only as long as the
+   * program needs: `dataEnd` rounded up to a page boundary. AVR hex files are
+   * dense from address 0, but a sparse one (a bootloader image, a hand-edited
+   * file with a high record) would otherwise cost a full 256 KiB allocation on
+   * the Mega for a few hundred bytes of data.
+   */
   data: Uint8Array;
   /** One past the highest programmed byte address. */
   dataEnd: number;
@@ -14,12 +20,24 @@ export interface FlashImage {
 
 const HEX_LINE = /^[0-9A-Fa-f]*$/;
 
-export function parseIntelHex(text: string, flashSize: number, protectedFrom: number): FlashImage {
-  const data = new Uint8Array(flashSize).fill(0xff);
+export function parseIntelHex(
+  text: string,
+  flashSize: number,
+  protectedFrom: number,
+  pageSize = 1,
+): FlashImage {
+  const chunks: Array<{ at: number; bytes: Uint8Array }> = [];
   let base = 0;
   let dataEnd = 0;
   let sawEof = false;
   let bytes = 0;
+
+  // Never allocate more than the program can fill: the largest AVR in this app
+  // is the Mega's 256 KiB, and even that is only worth allocating when the hex
+  // actually reaches that far.
+  const page = Math.max(1, pageSize);
+  const allocation = (end: number) => Math.min(flashSize, Math.ceil(end / page) * page);
+
   const lines = text.split(/\r?\n/);
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
@@ -54,8 +72,8 @@ export function parseIntelHex(text: string, flashSize: number, protectedFrom: nu
           if (byteAddress >= flashSize) {
             throw new AvrUploadError('input', `${where} writes past the end of flash (0x${flashSize.toString(16)}).`);
           }
-          data[byteAddress] = payload[i];
         }
+        chunks.push({ at: base + address, bytes: Uint8Array.from(payload) });
         bytes += count;
         dataEnd = Math.max(dataEnd, base + address + count);
         break;
@@ -83,6 +101,12 @@ export function parseIntelHex(text: string, flashSize: number, protectedFrom: nu
   }
   if (!sawEof) throw new AvrUploadError('input', 'The HEX file has no end-of-file record; it may be truncated.');
   if (bytes === 0) throw new AvrUploadError('input', 'The HEX file contains no program data.');
+
+  // Erased flash reads 0xFF, and the protocols send whole pages from address 0
+  // upward, so gaps inside the program are filled with 0xFF here. Records
+  // later in the file win, which is what a linker emitting an overlap expects.
+  const data = new Uint8Array(allocation(dataEnd)).fill(0xff);
+  for (const chunk of chunks) data.set(chunk.bytes, chunk.at);
   return { data, dataEnd };
 }
 

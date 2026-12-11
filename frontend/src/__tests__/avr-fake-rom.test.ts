@@ -67,10 +67,13 @@ describe('Arduino Uno over Optiboot (STK500 v1)', () => {
 
     const result = await upload('arduino-uno', board, SMALL_PROGRAM);
 
-    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 300 });
+    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 300, verified: true });
     expect(board.pages.map((p) => p.address)).toEqual([0, 128, 256]);
     expect(firstDiff(board.flash, expectedFlash(old, SMALL_PROGRAM, 128))).toBe(-1);
-    expect(board.mode).toBe('application');
+    // The bootloader is still in its loop: LEAVE_PROGMODE is acknowledged, the
+    // chip only restarts on its own watchdog timeout. That is what lets the
+    // verify pass read flash over the same session.
+    expect(board.mode).toBe('bootloader');
     expect(board.resets).toBe(1);
   }, TEST_TIMEOUT_MS);
 
@@ -85,8 +88,9 @@ describe('Arduino Uno over Optiboot (STK500 v1)', () => {
     expect(error.message).toContain('1e 98 01');
     expect(board.pages).toEqual([]);
     expect(firstDiff(board.flash, old)).toBe(-1);
-    // The host sends leave-programming on the way out, so the sketch starts.
-    expect(board.mode).toBe('application');
+    // Leave-programming was sent on the way out, but the bootloader keeps
+    // answering until it times out, exactly as a real one does.
+    expect(board.mode).toBe('bootloader');
   }, TEST_TIMEOUT_MS);
 
   it('does not reset the board when the user declines at confirm', async () => {
@@ -135,7 +139,7 @@ describe('Arduino Nano baud fallback', () => {
 
     const result = await upload('arduino-nano', board, SMALL_PROGRAM);
 
-    expect(result).toEqual({ baud: 57600, pages: 3, bytes: 300 });
+    expect(result).toEqual({ baud: 57600, pages: 3, bytes: 300, verified: true });
     expect(board.resets).toBe(2);
     expect(board.pages.map((p) => p.address)).toEqual([0, 128, 256]);
     expect(firstDiff(board.flash, expectedFlash(old, SMALL_PROGRAM, 128))).toBe(-1);
@@ -149,10 +153,12 @@ describe('Arduino Mega 2560 over stk500boot (STK500 v2)', () => {
 
     const result = await upload('arduino-mega', board, MEGA_PROGRAM);
 
-    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 600 });
+    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 600, verified: true });
     expect(board.pages.map((p) => p.address)).toEqual([0, 256, 512]);
     expect(firstDiff(board.flash, expectedFlash(old, MEGA_PROGRAM, 256))).toBe(-1);
-    expect(board.mode).toBe('application');
+    // stk500boot keeps answering after leave-programming-mode too: the verify
+    // pass depends on that.
+    expect(board.mode).toBe('bootloader');
   }, TEST_TIMEOUT_MS);
 
   it('sends the AVR068 ISP command bytes (0xAC 0x53) when entering programming mode', async () => {

@@ -9,7 +9,7 @@ import { parseIntelHex, pagesToWrite } from '../../lib/avrUpload/intelHex';
 import { uploadAvrHex } from '../../lib/avrUpload/uploadAvr';
 import { WebSerialLink, getSerial, type SerialPortLike } from '../../lib/avrUpload/webSerialLink';
 import { describePort, identifyPort, usbIdsOf, avrPortMatchRank } from '../../lib/avrUpload/usbPortIdentity';
-import { knownPorts, idsFrom } from '../../lib/avrUpload/grantedPort';
+import { knownPorts, idsFrom, releasePort } from '../../lib/avrUpload/grantedPort';
 import { confirmText, displayName } from '../../lib/avrUpload/uploadPrompt';
 import './ArduinoUploadDialog.css';
 
@@ -96,6 +96,11 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
         // ids are only a hint. Read after the picker, so requestPort stays first.
         chosen = await serial.requestPort();
       }
+      // requestPort() resolves even when the user picks a port another tab (or
+      // an earlier attempt that did not close) still holds. port.open() would
+      // then fail with InvalidStateError and the upload would die before it
+      // started. releasePort() closes a port only this page can be holding.
+      await releasePort(serial, chosen);
       const port = identifyPort(usbIdsOf(chosen));
       setStatus(describePort(port));
       let hex: string;
@@ -116,7 +121,10 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
         confirm: async (info) => window.confirm(confirmText(info, sourceName, port)),
         onStatus: (message) => setStatus(message),
       });
-      setStatus(`Uploaded ${result.pages} page(s), ${result.bytes} bytes at ${result.baud} baud. The board was restarted. This confirms the bootloader accepted the program, not that the program works.`);
+      const checked = result.verified
+        ? 'The program was read back and matched.'
+        : 'It was too large to read back, so it was not checked against the board.';
+      setStatus(`Uploaded ${result.pages} page(s), ${result.bytes} bytes at ${result.baud} baud. ${checked} The board was restarted. This confirms the flash contents, not that the program works.`);
     } catch (e) {
       if (e instanceof AvrUploadError) {
         if (e.kind === 'cancelled') { setStatus('Upload cancelled; nothing was written.'); return; }
@@ -173,7 +181,7 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
             const spec = AVR_BOARDS[board];
             void f.text().then((text) => {
               if (read !== fileRead.current) return;
-              const parsed = parseIntelHex(text, spec.flashSize, spec.protectedFrom);
+              const parsed = parseIntelHex(text, spec.flashSize, spec.protectedFrom, spec.pageSize);
               setLocalHex({ name: f.name, text, pages: pagesToWrite(parsed.dataEnd, spec.pageSize), bytes: parsed.dataEnd });
             }).catch((err) => { if (read === fileRead.current) setError(displayName(err instanceof Error ? err.message : String(err))); });
           }} />

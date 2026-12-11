@@ -64,6 +64,35 @@ function hasImageHeader(data: Uint8Array, offset: number): boolean {
   return offset >= 0 && offset + HEADER_BYTES <= data.length && data[offset] === ESP32_IMAGE_MAGIC;
 }
 
+/** Offset of the image-header field that holds the flash size code. */
+const HEADER_FLASH_SIZE_AT = 3;
+
+/**
+ * Flash size codes, from esptool's ESP_FLASH_SIZES.
+ *
+ * esp_image_header_t packs three nibbles into byte 2: flash_mode (high),
+ * flash_size_freq (the two middle), and the low nibble in byte 3 is the
+ * flash_size. The bootloader's RAM layout is fixed at board level (a classic
+ * ESP32 always maps 4 MB), but S3 / C3 / C6 / H2 read this field and lay out
+ * their heap and MMU from it. A wrong code there means a board that boots and
+ * then has less (or more) usable RAM than the hardware has.
+ */
+const FLASH_SIZE_CODES: Record<number, number> = {
+  0x0: 1 * 1024 * 1024,
+  0x1: 2 * 1024 * 1024,
+  0x2: 4 * 1024 * 1024,
+  0x3: 8 * 1024 * 1024,
+  0x4: 16 * 1024 * 1024,
+  0x5: 32 * 1024 * 1024,
+  0x6: 64 * 1024 * 1024,
+  0x7: 128 * 1024 * 1024,
+};
+
+function flashSizeFromHeader(data: Uint8Array, offset: number): number | null {
+  const code = data[offset + HEADER_FLASH_SIZE_AT] & 0x0f;
+  return FLASH_SIZE_CODES[code] ?? null;
+}
+
 /**
  * Length of the image at `offset` and its chip id. Walks the segments and
  * checks the XOR checksum, so a cut or corrupt image is refused here. The
@@ -108,6 +137,29 @@ function requireChip(what: string, chipId: number, chip: Esp32Chip): void {
   if (chipId !== expected) {
     throw inputError(`The ${what} is built for chip id ${chipId}, not ${chip} (${expected}). It is not a build for this board.`);
   }
+}
+
+/**
+ * Refuse a bootloader whose flash-size header disagrees with the chip.
+ *
+ * The field is advisory on the classic ESP32, where the bootloader maps a fixed
+ * 4 MB window, but the RISC-V parts and the S3 size their heap and MMU from it.
+ * A build with the wrong code there produces a board that starts and then runs
+ * with the wrong amount of RAM — the kind of failure nobody blames on the
+ * flasher. A 0 code (an old build that left the field erased) is tolerated,
+ * because esptool's own merge writes `detect` and lets the header stand.
+ */
+function requireFlashSize(what: string, data: Uint8Array, offset: number, chip: Esp32Chip): void {
+  const code = data[offset + HEADER_FLASH_SIZE_AT] & 0x0f;
+  const declared = flashSizeFromHeader(data, offset);
+  const actual = ESP32_CHIPS[chip].flashBytes;
+  // A 0 code is an erased field, not a claim about the hardware: esptool's own
+  // merge writes "detect" and leaves whatever the build put there.
+  if (code === 0 || declared === null || declared === actual) return;
+  throw inputError(
+    `The ${what} claims ${declared / (1024 * 1024)} MB of flash, but ${chip} has ${actual / (1024 * 1024)} MB. ` +
+      'The build was made for a different board variant; rebuild it for this board.',
+  );
 }
 
 interface PartitionEntry { type: number; subtype: number; offset: number; size: number }
@@ -163,6 +215,7 @@ export function prepareEsp32Image(image: Uint8Array, chip: Esp32Chip): PreparedE
   }
   const bootloader = readImageAt(image, bootloaderSource, 'bootloader');
   requireChip('bootloader', bootloader.chipId, chip);
+  requireFlashSize('bootloader', image, bootloaderSource, chip);
   if (bootloader.length > BOOTLOADER_LIMIT) throw inputError('The bootloader is larger than its flash region.');
 
   // Partition table: magic, then the app partition it names.

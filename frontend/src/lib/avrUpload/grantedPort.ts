@@ -94,3 +94,26 @@ export async function findGrantedPort(
   const found = ports.find((entry) => matches(entry.ids));
   return found?.port ?? null;
 }
+
+/**
+ * Close `target` if this page is still holding it.
+ *
+ * `requestPort()` resolves even when the chosen port is already open — by a
+ * previous upload that did not reach its close(), or by the same tab keeping
+ * the port after an error. `port.open()` then rejects with InvalidStateError
+ * and the upload dies before a byte is sent, which looks like "the board is
+ * not detected" to the user. `getPorts()` only lists ports this page may
+ * open, so an identity match there means closing it is both safe and ours to
+ * do; a port that is not in that list is left alone.
+ */
+export async function releasePort(
+  serial: SerialWithPorts | null,
+  target: SerialPortLike,
+): Promise<void> {
+  const ports = await knownPorts(serial);
+  const held = ports.some((entry) => entry.port === target || sameUsbIds(entry.ids, idsFrom(target)));
+  if (!held) return;
+  // A port that is already closed rejects here; that is the common case and
+  // is not an error.
+  await target.close().catch(() => undefined);
+}

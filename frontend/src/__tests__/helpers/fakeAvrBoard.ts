@@ -172,8 +172,11 @@ export class FakeAvrBoard {
           this.send([INSYNC, ...this.spec.signature, OK]);
         } else {
           this.send([INSYNC, OK]);
-          // Leave-programming starts the sketch once the reply is out.
-          if (cmd === 0x51) this.mode = 'application';
+          // A real Optiboot does NOT leave its command loop on LEAVE_PROGMODE:
+          // the command is acknowledged and the bootloader keeps answering
+          // until its watchdog timeout restarts the chip. avrdude depends on
+          // that — its verify pass runs after leave-programming-mode, on the
+          // same session. So the mode stays 'bootloader' here too.
         }
         continue;
       }
@@ -200,6 +203,22 @@ export class FakeAvrBoard {
         const ok = memtype === FLASH_MEMTYPE && eop === EOP && this.writePage(this.loadWord * 2, size, data);
         this.send([INSYNC, ok ? OK : FAILED]);
         this.afterPage();
+        continue;
+      }
+      if (cmd === 0x74) {
+        // READ_PAGE: size (big endian), memory type, EOP. Optiboot answers with
+        // INSYNC, the bytes, OK — the command the verify pass uses.
+        if (q.length < 5) return;
+        const size = (q[1] << 8) | q[2];
+        const memtype = q[3];
+        const eop = q[4];
+        this.take(5);
+        if (memtype !== FLASH_MEMTYPE || eop !== EOP) {
+          this.send([NOSYNC]);
+          continue;
+        }
+        const at = (this.loadWord * 2) % this.flash.length;
+        this.send([INSYNC, ...Array.from(this.flash.subarray(at, at + size)), OK]);
         continue;
       }
       // Anything else is not a command this bootloader knows.
@@ -261,8 +280,10 @@ export class FakeAvrBoard {
         return;
       }
       case 0x11: {
+        // LEAVE_PROGMODE_ISP. Like Optiboot, stk500boot acknowledges and stays
+        // in its loop until the watchdog restarts the chip; the verify pass
+        // reads flash over the same session right after this.
         this.reply2(seq, [id, STATUS_OK]);
-        this.mode = 'application';
         return;
       }
       case 0x06: {
@@ -296,6 +317,15 @@ export class FakeAvrBoard {
         const accepted = this.writePage(this.loadWord * 2, size, data);
         this.reply2(seq, [id, accepted ? STATUS_OK : STATUS_FAILED]);
         this.afterPage();
+        return;
+      }
+      case 0x14: {
+        // READ_FLASH_ISP: size(2), then the memory type. Reply is
+        // [id, status, size hi, size lo, bytes...] per AVR068.
+        const size = (body[1] << 8) | body[2];
+        const at = (this.loadWord * 2) % this.flash.length;
+        const bytes = Array.from(this.flash.subarray(at, at + size));
+        this.reply2(seq, [id, STATUS_OK, (size >> 8) & 0xff, size & 0xff, ...bytes]);
         return;
       }
       default:

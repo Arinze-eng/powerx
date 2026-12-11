@@ -7,10 +7,18 @@ import { uploadEsp32, type Esp32Session, type Esp32UploadInfo } from '../lib/esp
 // ---- synthetic flash images (same layout esptool writes) -------------------
 
 /** One ESP image: 24-byte header, segments (addr, size, data), XOR checksum, padding, SHA-256 slot. */
-function buildImage(chipId: number, segments: Array<{ addr: number; data: Uint8Array }>): Uint8Array {
+function buildImage(
+  chipId: number,
+  segments: Array<{ addr: number; data: Uint8Array }>,
+  opts: { flashSizeCode?: number; flashMode?: number } = {},
+): Uint8Array {
   const header = new Uint8Array(24);
   header[0] = 0xe9;
   header[1] = segments.length;
+  // Byte 2 packs flash_mode (high nibble) and flash_size_freq (middle), byte 3
+  // holds the flash-size code in its low nibble — esp_image_header_t.
+  header[2] = ((opts.flashMode ?? 2) << 4) | ((opts.flashSizeCode ?? 2) << 0) | 0x00;
+  header[3] = opts.flashSizeCode ?? 2;
   header[12] = chipId & 0xff;
   header[13] = (chipId >> 8) & 0xff;
   header[23] = 1; // hash appended
@@ -64,6 +72,8 @@ interface Layout {
   table?: Entry[];
   appSubtype?: number;
   appPartSize?: number;
+  /** Flash-size code written into the bootloader header. */
+  flashSizeCode?: number;
 }
 
 /** A merged flash image as the compile service returns it. */
@@ -71,7 +81,8 @@ function merged(layout: Layout = {}): Uint8Array {
   const chipId = layout.chipId ?? 0;
   const bootAt = layout.bootAt ?? 0x1000;
   const appAt = layout.appAt ?? 0x10000;
-  const boot = buildImage(chipId, [{ addr: 0x40080000, data: pattern(0x3000, 1) }]);
+  const flashOpts = { flashSizeCode: layout.flashSizeCode ?? 2 };
+  const boot = buildImage(chipId, [{ addr: 0x40080000, data: pattern(0x3000, 1) }], flashOpts);
   const app = buildImage(chipId, [
     { addr: 0x3f400000, data: pattern(0x4000, 2) },
     { addr: 0x3ffb0000, data: pattern(0x100, 3) },
@@ -115,7 +126,7 @@ describe('prepareEsp32Image', () => {
   });
 
   it('moves an ESP32-S3 bootloader found at 0x1000 to 0x0, the offset that chip boots from', () => {
-    const image = merged({ chipId: 9, bootAt: 0x1000 });
+    const image = merged({ chipId: 9, bootAt: 0x1000, flashSizeCode: 3 });
     const prepared = prepareEsp32Image(image, 'ESP32-S3');
     expect(prepared.parts[0].address).toBe(0x0);
     expect(prepared.bootloaderRelocatedFrom).toBe(0x1000);
@@ -128,8 +139,26 @@ describe('prepareEsp32Image', () => {
     expect(prepared.bootloaderRelocatedFrom).toBeNull();
   });
 
+  it('refuses a bootloader whose flash-size header is for another variant', () => {
+    // The S3 and the RISC-V parts size their heap and MMU from this field, so
+    // a 4 MB build flashed to an 8 MB S3 would boot with half the RAM it has.
+    const error = refusal(() =>
+      prepareEsp32Image(merged({ chipId: 9, bootAt: 0, flashSizeCode: 2 }), 'ESP32-S3'),
+    );
+    expect(error.kind).toBe('input');
+    expect(error.message).toContain('4 MB');
+    expect(error.message).toContain('8 MB');
+  });
+
+  it('accepts a matching flash-size header and ignores an erased one', () => {
+    // Code 3 = 8 MB, which is what an S3 carries.
+    expect(prepareEsp32Image(merged({ chipId: 9, bootAt: 0, flashSizeCode: 3 }), 'ESP32-S3').parts).toHaveLength(3);
+    // Code 0 is an erased field, not a claim about the hardware.
+    expect(prepareEsp32Image(merged({ chipId: 0, flashSizeCode: 0 }), 'ESP32').parts).toHaveLength(3);
+  });
+
   it('refuses an image built for another chip, and names both', () => {
-    const error = refusal(() => prepareEsp32Image(merged({ chipId: 9, bootAt: 0x1000 }), 'ESP32'));
+    const error = refusal(() => prepareEsp32Image(merged({ chipId: 9, bootAt: 0x1000, flashSizeCode: 3 }), 'ESP32'));
     expect(error.kind).toBe('input');
     expect(error.message).toContain('chip id 9');
     expect(error.message).toContain('Nothing was written.');
@@ -277,7 +306,7 @@ describe('uploadEsp32', () => {
   it('uses the board default reset mode, and the user override when given', async () => {
     const { session } = fakeSession({ chipName: 'ESP32-S3' });
     const d = deps(session);
-    await uploadEsp32('xiao-esp32-s3', merged({ chipId: 9, bootAt: 0 }), d);
+    await uploadEsp32('xiao-esp32-s3', merged({ chipId: 9, bootAt: 0, flashSizeCode: 3 }), d);
     expect(d.connect).toHaveBeenLastCalledWith('native-usb', expect.any(Function), false);
 
     const second = fakeSession();
@@ -289,7 +318,7 @@ describe('uploadEsp32', () => {
   it('refuses a bad image before asking for confirmation or touching the board', async () => {
     const { session } = fakeSession();
     const d = deps(session);
-    const error = await uploadEsp32('esp32', merged({ chipId: 9, bootAt: 0 }), d).catch((e: unknown) => e);
+    const error = await uploadEsp32('esp32', merged({ chipId: 9, bootAt: 0, flashSizeCode: 3 }), d).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Esp32UploadError);
     expect((error as Esp32UploadError).kind).toBe('input');
     expect(d.confirm).not.toHaveBeenCalled();
@@ -363,7 +392,7 @@ describe('uploadEsp32', () => {
 
   it('reports where the bootloader was relocated for an S3 image', async () => {
     const { session, written } = fakeSession({ chipName: 'ESP32-S3' });
-    const result = await uploadEsp32('esp32-s3', merged({ chipId: 9, bootAt: 0x1000 }), deps(session));
+    const result = await uploadEsp32('esp32-s3', merged({ chipId: 9, bootAt: 0x1000, flashSizeCode: 3 }), deps(session));
     expect(result.bootloaderRelocatedFrom).toBe(0x1000);
     expect(written[0].address).toBe(0);
   });

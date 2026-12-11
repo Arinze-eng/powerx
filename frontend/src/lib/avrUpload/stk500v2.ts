@@ -6,7 +6,7 @@
  * call reaches it, counting up from address 0, so pages are sent contiguously
  * from 0 with no gaps.
  */
-import { AvrUploadError, type AvrLink, type WriteGate } from './avrLink';
+import { AvrUploadError, type AvrLink, type FlashReader, type WriteGate } from './avrLink';
 import type { AvrBoardSpec } from './boards';
 
 const START = 0x1b;
@@ -22,6 +22,7 @@ const CMD_ENTER_PROGMODE_ISP = 0x10;
 const CMD_LEAVE_PROGMODE_ISP = 0x11;
 const CMD_LOAD_ADDRESS = 0x06;
 const CMD_PROGRAM_FLASH_ISP = 0x13;
+const CMD_READ_FLASH_ISP = 0x14;
 const CMD_READ_SIGNATURE_ISP = 0x1b;
 
 function frame(body: number[]): Uint8Array {
@@ -38,8 +39,16 @@ function frame(body: number[]): Uint8Array {
   return out;
 }
 
-/** Read one reply frame. Resolves null on timeout; throws on a corrupt frame. */
-async function receive(link: AvrLink, timeoutMs: number): Promise<Uint8Array | null> {
+/**
+ * Read one reply frame, reporting a corrupt one as `malformed` instead of
+ * throwing: during sync a half frame from the reset is normal and must not be
+ * fatal, while anywhere else it is a real protocol error the caller decides
+ * about.
+ */
+async function receiveFrame(
+  link: AvrLink,
+  timeoutMs: number,
+): Promise<{ body: Uint8Array } | { malformed: string } | null> {
   const deadline = Date.now() + timeoutMs;
   const left = () => Math.max(0, deadline - Date.now());
   for (;;) {
@@ -50,15 +59,23 @@ async function receive(link: AvrLink, timeoutMs: number): Promise<Uint8Array | n
   }
   const head = await link.read(4, left());
   if (!head) return null;
-  if (head[3] !== TOKEN) throw new AvrUploadError('protocol', 'Malformed reply from the bootloader.');
+  if (head[3] !== TOKEN) return { malformed: 'Malformed reply from the bootloader.' };
   const size = (head[1] << 8) | head[2];
   const rest = await link.read(size + 1, left());
   if (!rest) return null;
   let check = START;
   for (const b of head) check ^= b;
   for (let i = 0; i < size; i++) check ^= rest[i];
-  if (check !== rest[size]) throw new AvrUploadError('protocol', 'Reply from the bootloader failed its checksum.');
-  return rest.subarray(0, size);
+  if (check !== rest[size]) return { malformed: 'Reply from the bootloader failed its checksum.' };
+  return { body: rest.subarray(0, size) };
+}
+
+/** Read one reply frame. Resolves null on timeout; throws on a corrupt frame. */
+async function receive(link: AvrLink, timeoutMs: number): Promise<Uint8Array | null> {
+  const result = await receiveFrame(link, timeoutMs);
+  if (result === null) return null;
+  if ('malformed' in result) throw new AvrUploadError('protocol', result.malformed);
+  return result.body;
 }
 
 async function exchange(link: AvrLink, body: number[], timeoutMs: number, what: string): Promise<Uint8Array> {
@@ -72,8 +89,12 @@ async function exchange(link: AvrLink, body: number[], timeoutMs: number, what: 
 async function sync(link: AvrLink): Promise<void> {
   for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
     link.drain();
-    try {
-      await exchange(link, [CMD_SIGN_ON], SYNC_TIMEOUT_MS, 'sign-on');
+    await link.write(frame([CMD_SIGN_ON]));
+    const result = await receiveFrame(link, SYNC_TIMEOUT_MS);
+    // A timeout, a corrupt frame or a rejection is all just "not up yet" during
+    // sync: the reset line is still settling. Keep trying until the attempts
+    // run out, then report it as a sync failure rather than a protocol one.
+    if (result !== null && !('malformed' in result) && result.body[0] === CMD_SIGN_ON && result.body[1] === 0x00) {
       if (attempt > 0) {
         // A retried sign-on can leave a late reply in flight. Let it land and
         // drop it so the next command does not read it as its own answer.
@@ -81,9 +102,6 @@ async function sync(link: AvrLink): Promise<void> {
         link.drain();
       }
       return;
-    } catch (error) {
-      // Noise or a half-frame from the reset: try again. Anything else is fatal.
-      if (!(error instanceof AvrUploadError) || error.kind !== 'protocol') throw error;
     }
   }
   throw new AvrUploadError(
@@ -138,4 +156,28 @@ export async function programStk500v2(
     throw error;
   }
   await exchange(link, [CMD_LEAVE_PROGMODE_ISP, 1, 1], CMD_TIMEOUT_MS, 'leave programming mode');
+}
+
+/**
+ * Read `count` bytes of flash back, for the verify pass.
+ *
+ * CMD_READ_FLASH_ISP (0x14) per AVR068: size hi/lo plus the memory type
+ * (0x20 = flash). The reply carries the bytes after its two status bytes.
+ */
+export async function readFlashStk500v2(link: AvrLink, address: number, count: number): Promise<Uint8Array> {
+  const word = address >> 1;
+  await exchange(link, [CMD_LOAD_ADDRESS, (word >>> 24) & 0xff, (word >>> 16) & 0xff, (word >>> 8) & 0xff, word & 0xff], CMD_TIMEOUT_MS, 'the load address');
+  const reply = await exchange(
+    link,
+    [CMD_READ_FLASH_ISP, (count >> 8) & 0xff, count & 0xff, 0x20],
+    PAGE_TIMEOUT_MS,
+    `the read at 0x${address.toString(16)}`,
+  );
+  // reply[0] cmd, reply[1] status, reply[2] size hi, reply[3] size lo, then data.
+  return reply.subarray(4, 4 + count);
+}
+
+/** The verify-capable view of this protocol, for ./verify. */
+export function stk500v2Reader(link: AvrLink): FlashReader {
+  return { readFlash: (address, count) => readFlashStk500v2(link, address, count) };
 }

@@ -13,7 +13,7 @@ import { MAX_ESP32_IMAGE_BYTES, prepareEsp32Image } from '../../lib/esp32Upload/
 import { confirmText, displayName } from '../../lib/esp32Upload/uploadPrompt';
 import { describeEsp32Port, esp32PortMismatch, identifyEsp32Port } from '../../lib/esp32Upload/usbPortIdentity';
 import { usbIdsOf } from '../../lib/avrUpload/usbPortIdentity';
-import { knownPorts } from '../../lib/avrUpload/grantedPort';
+import { knownPorts, releasePort } from '../../lib/avrUpload/grantedPort';
 import { uploadEsp32 } from '../../lib/esp32Upload/uploadEsp32';
 import { connectEsp32 } from '../../lib/esp32Upload/esptoolSession';
 import './Esp32UploadDialog.css';
@@ -161,6 +161,11 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
       } else {
         image = localImage!.bytes;
       }
+      // Picked BEFORE the compile: an ESP32 in download mode leaves the
+      // bootloader after ~1 s, so the reset has to follow the port choice as
+      // closely as possible. Compiling in between would make the board miss
+      // the window and the flasher fail to sync.
+      await releasePort(serial, chosen);
       const result = await uploadEsp32(board, image, {
         connect: (mode, log, eraseAll) => connectEsp32(chosen, mode, log, { eraseAll }),
         confirm: async (info) => window.confirm(confirmText(info, sourceName, board, port)),

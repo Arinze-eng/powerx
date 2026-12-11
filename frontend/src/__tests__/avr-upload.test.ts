@@ -87,6 +87,13 @@ function v1Respond(board: SimBoard, b: Uint8Array): number[] | null {
     board.writes.push({ address: board.loadWord * 2, data: [...b.subarray(4, 4 + size)] });
     return ok;
   }
+  // STK_READ_PAGE (0x74), which optiboot answers: INSYNC, the bytes, OK.
+  if (b[0] === 0x74) {
+    const size = (b[1] << 8) | b[2];
+    const flash = flashFrom(board);
+    const at = board.loadWord * 2;
+    return [0x14, ...Array.from(flash.subarray(at, at + size)), 0x10];
+  }
   if (b[0] === 0x51) {
     board.running = true;
     return ok;
@@ -124,6 +131,13 @@ function v2Respond(board: SimBoard, b: Uint8Array): number[] | null {
       const n = (body[1] << 8) | body[2];
       board.writes.push({ address: board.loadWord * 2, data: [...body.subarray(10, 10 + n)] });
       return reply([0x13, 0x00]);
+    }
+    // CMD_READ_FLASH_ISP (0x14): cmd, status, size hi, size lo, then the bytes.
+    case 0x14: {
+      const n = (body[1] << 8) | body[2];
+      const flash = flashFrom(board);
+      const at = board.loadWord * 2;
+      return reply([0x14, 0x00, (n >> 8) & 0xff, n & 0xff, ...Array.from(flash.subarray(at, at + n))]);
     }
     case 0x11:
       board.running = true;
@@ -169,12 +183,15 @@ function flashFrom(board: SimBoard): Uint8Array {
 
 describe('Intel HEX parser', () => {
   const uno = AVR_BOARDS['arduino-uno'];
-  const parse = (text: string) => parseIntelHex(text, uno.flashSize, uno.protectedFrom);
+  const parse = (text: string) => parseIntelHex(text, uno.flashSize, uno.protectedFrom, uno.pageSize);
 
   it('parses a valid program and reports its end', () => {
     const image = parse(toHex(program));
     expect(image.dataEnd).toBe(300);
     expect(Array.from(image.data.subarray(0, 300))).toEqual(Array.from(program));
+    // Only the pages the program needs are allocated, and the rest of the last
+    // page is erased 0xFF, which is what the chip holds anyway.
+    expect(image.data.length).toBe(3 * uno.pageSize);
     expect(image.data[300]).toBe(0xff);
     expect(pagesToWrite(image.dataEnd, uno.pageSize)).toBe(3);
   });
@@ -208,7 +225,7 @@ describe('Intel HEX parser', () => {
 
   it('honours extended linear addresses for the Mega', () => {
     const mega = AVR_BOARDS['arduino-mega'];
-    const image = parseIntelHex(`${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0, [0xaa])}\n${EOF}`, mega.flashSize, mega.protectedFrom);
+    const image = parseIntelHex(`${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0, [0xaa])}\n${EOF}`, mega.flashSize, mega.protectedFrom, mega.pageSize);
     expect(image.data[0x30000]).toBe(0xaa);
     expect(image.dataEnd).toBe(0x30001);
   });
@@ -218,7 +235,7 @@ describe('Intel HEX parser', () => {
     // The shipped stk500boot_v2_mega2560.hex starts at 0x3E000, which is the
     // core's upload.maximum_size (253952). A byte at the boundary is refused.
     const text = `${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0xe000, [1])}\n${EOF}`;
-    expect(() => parseIntelHex(text, mega.flashSize, mega.protectedFrom)).toThrow(/bootloader area/);
+    expect(() => parseIntelHex(text, mega.flashSize, mega.protectedFrom, mega.pageSize)).toThrow(/bootloader area/);
   });
 
   it('still accepts Mega data just below the bootloader', () => {
@@ -226,7 +243,7 @@ describe('Intel HEX parser', () => {
     // 0x3DFFF is the last program byte; it must parse. This is the 8 KiB the
     // old 0x3C000 limit wrongly refused.
     const text = `${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0xdff0, [0xaa])}\n${EOF}`;
-    const image = parseIntelHex(text, mega.flashSize, mega.protectedFrom);
+    const image = parseIntelHex(text, mega.flashSize, mega.protectedFrom, mega.pageSize);
     expect(image.data[0x3dff0]).toBe(0xaa);
   });
 
@@ -241,8 +258,8 @@ describe('Intel HEX parser', () => {
     expect(uno.flashSize - uno.protectedFrom).toBe(512);
     expect(nano.flashSize - nano.protectedFrom).toBe(2048);
     const text = `${record(0x00, 0x7a00, [0xaa])}\n${EOF}`;
-    expect(parseIntelHex(text, uno.flashSize, uno.protectedFrom).data[0x7a00]).toBe(0xaa);
-    expect(() => parseIntelHex(text, nano.flashSize, nano.protectedFrom)).toThrow(/bootloader area/);
+    expect(parseIntelHex(text, uno.flashSize, uno.protectedFrom, uno.pageSize).data[0x7a00]).toBe(0xaa);
+    expect(() => parseIntelHex(text, nano.flashSize, nano.protectedFrom, nano.pageSize)).toThrow(/bootloader area/);
   });
 
   it('matches the core upload.maximum_size for every AVR board', () => {
@@ -250,6 +267,19 @@ describe('Intel HEX parser', () => {
     expect(AVR_BOARDS['arduino-uno'].protectedFrom).toBe(32256);
     expect(AVR_BOARDS['arduino-nano'].protectedFrom).toBe(30720);
     expect(AVR_BOARDS['arduino-mega'].protectedFrom).toBe(253952);
+  });
+
+  it('allocates only the pages the program reaches', () => {
+    // A sparse hex is what costs memory: a 300-byte program on the Mega used to
+    // mean a 256 KiB Uint8Array up front. It now stops at the last page written.
+    const mega = AVR_BOARDS['arduino-mega'];
+    const image = parseIntelHex(`${record(0x00, 0x200, [0xaa])}\n${EOF}`, mega.flashSize, mega.protectedFrom, mega.pageSize);
+    expect(image.dataEnd).toBe(0x201);
+    // 0x201 is past the second page, so three pages are needed — not all 1024.
+    expect(image.data.length).toBe(3 * mega.pageSize);
+    expect(image.data[0x200]).toBe(0xaa);
+    // Everything the program does not cover still reads as erased flash.
+    expect(image.data[0]).toBe(0xff);
   });
 });
 
@@ -261,7 +291,7 @@ describe('uploadAvrHex', () => {
       openLink: sim.openLink,
       confirm: async (info) => { infos.push(info); return true; },
     });
-    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 300 });
+    expect(result).toEqual({ baud: 115200, pages: 3, bytes: 300, verified: true });
     expect(infos).toEqual([{ board: 'arduino-uno', label: 'Arduino Uno', pages: 3, bytes: 300 }]);
     expect(sim.board.writes.map((w) => w.address)).toEqual([0, 128, 256]);
     expect(sim.board.writes.every((w) => w.data.length === 128)).toBe(true);
@@ -277,7 +307,7 @@ describe('uploadAvrHex', () => {
       openLink: sim.openLink,
       confirm: async () => true,
     });
-    expect(result).toEqual({ baud: 115200, pages: 2, bytes: 300 });
+    expect(result).toEqual({ baud: 115200, pages: 2, bytes: 300, verified: true });
     expect(sim.board.writes.map((w) => w.address)).toEqual([0, 256]);
     expect(sim.board.writes.every((w) => w.data.length === 256)).toBe(true);
     expect(Array.from(flashFrom(sim.board).subarray(0, 300))).toEqual(Array.from(program));
@@ -319,7 +349,7 @@ describe('uploadAvrHex', () => {
   it('falls back to 57600 for a Nano whose bootloader is the older one', async () => {
     const sim = makeBoard('arduino-nano', { baud: 57600 });
     const result = await uploadAvrHex('arduino-nano', toHex(program), { openLink: sim.openLink, confirm: async () => true });
-    expect(result).toEqual({ baud: 57600, pages: 3, bytes: 300 });
+    expect(result).toEqual({ baud: 57600, pages: 3, bytes: 300, verified: true });
     expect(sim.openedBauds).toEqual([115200, 57600]);
     expect(sim.links[0].closed).toBe(true);
     expect(Array.from(flashFrom(sim.board).subarray(0, 300))).toEqual(Array.from(program));

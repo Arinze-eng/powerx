@@ -4,7 +4,7 @@
  * so the protocols can be tested against a fake board.
  */
 
-export type AvrUploadErrorKind = 'sync' | 'signature' | 'protocol' | 'cancelled' | 'input';
+export type AvrUploadErrorKind = 'sync' | 'signature' | 'protocol' | 'cancelled' | 'input' | 'verify';
 
 export class AvrUploadError extends Error {
   readonly kind: AvrUploadErrorKind;
@@ -32,6 +32,23 @@ export interface AvrLink {
   resetBoard(): Promise<void>;
   sleep(ms: number): Promise<void>;
   close(): Promise<void>;
+}
+
+/**
+ * Reading flash back, for the verify pass. Optional: a link that cannot read
+ * flash simply cannot verify, and the upload still completes.
+ *
+ * Both bootloaders implement STK_READ_PAGE (0x74), and Optiboot even patches
+ * the reset vector back on the way out so avrdude's verify sees the original
+ * bytes (optiboot.c, STK_READ_PAGE + VIRTUAL_BOOT_PARTITION).
+ */
+export interface FlashReader {
+  /** `count` bytes starting at byte address `address`. */
+  readFlash(address: number, count: number): Promise<Uint8Array>;
+}
+
+export function isFlashReader(link: AvrLink): link is AvrLink & FlashReader {
+  return typeof (link as Partial<FlashReader>).readFlash === 'function';
 }
 
 /** What the protocol runner asks the caller before it writes flash. */
