@@ -21,6 +21,7 @@ def test_workflow_assembles_all_arduino_esp32_flash_parts():
     assert "0x10000" in workflow
     assert "bootloader, partition table, and application binaries" in workflow
     assert "'arduino'" in workflow
+    assert "root_sketches[0].rename(sketch / 'powerx-sketch.ino')" in workflow
 
 
 def test_classic_image_places_boot_partition_and_app_and_erases_coredump_region():
