@@ -61,7 +61,7 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                     if external else ' ESP32 requires a separately configured external worker.'))
         elif tool['function']['name'] == 'install_library':
             tool['function']['description'] = (
-                'Activate vetted offline libraries for the active board. Arduino supports AVR/Pico and ESP32 via verified local compiler and entitlement; GitHub Actions ESP32 and ESP-IDF are unsupported. MicroPython source installation supports Pico/Pico W with a separately provisioned cache. No downloads or MicroPython runtime checks; compile or test for compatibility.')
+                'Activate vetted offline libraries for the active board. Arduino supports AVR/Pico and ESP32 via verified local compiler and entitlement; Arduino GitHub Actions and ESP-IDF activation are unsupported. MicroPython source installation supports Pico/Pico W and classic ESP32 (esp32) with a separately provisioned cache and board-vetted packages. No downloads or MicroPython runtime checks; compile or test for compatibility.')
             tool['function']['parameters']['additionalProperties'] = False
         elif tool['function']['name'] == 'search_libraries':
             tool['function']['description'] = (

@@ -50,7 +50,7 @@ An independently gated [interactive Uno firmware fixture](server-ai-uno-fixture.
 
 The worker also supports independently gated [analog snapshot checks, probes, waveforms and job-only specs](OFFLINE_ANALOG_WORKER.md); these do not observe running firmware. With `POWERX_AI_JOB_RUNNER=external`, tool feature flags belong on the dedicated assistant runner and the board worker. A common environment template can also set them on the web process, but it does not run either runtime.
 
-For MicroPython on Pico/Pico W, a separately provisioned offline package cache is supported; see [Offline MicroPython packages](OFFLINE_MICROPYTHON_PACKAGES.md). This is not an ESP32 MicroPython installer.
+For MicroPython on Pico/Pico W and classic ESP32 (`esp32`), a separately provisioned offline source cache is supported; see [Offline MicroPython packages](OFFLINE_MICROPYTHON_PACKAGES.md). Classic ESP32 requires explicit board approval for the entire package closure. This copies Python source only; no MicroPython runtime or ESP32 Arduino build runs at installation.
 
 A separately gated experimental [Uno resistive co-simulation](OFFLINE_UNO_RESISTIVE_COSIM.md) compiles the current sketch and samples a constrained saved Uno/resistor network. It is not general circuit simulation or interactive live measurements.
 
