@@ -80,7 +80,7 @@ beforeEach(async () => {
   mocks.project.currentProject = null; mocks.project.currentExampleId = null; mocks.project.workspaceVersion = 1;
   mocks.confirm.mockReturnValue(false);
   mocks.account.token = 'owner-token';
-  mocks.claim.mockReset().mockResolvedValue('lease');
+  mocks.claim.mockReset().mockResolvedValue({ lease_token: 'lease', lease_seconds: 60 });
   mocks.result.mockReset().mockResolvedValue(undefined);
   mocks.runBrowser.mockReset().mockResolvedValue({ ok: true, serial: 'boot\n' });
   mocks.runReadOnly.mockReset().mockResolvedValue({ ok: true, data_json: '{\"boards\":[]}' });
@@ -530,7 +530,7 @@ describe('intermediary browser handoff', () => {
     expect(button('Open assistant')).toBeTruthy();
     expect(mocks.claim).toHaveBeenCalledWith('job-1', pending.browser_step, 'owner-token', expect.any(AbortSignal));
     expect(mocks.claim.mock.invocationCallOrder[0]).toBeLessThan(mocks.load.mock.invocationCallOrder[0]);
-    expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.any(Object), expect.any(Function), expect.any(AbortSignal));
+    expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.any(Object), expect.any(Function), expect.any(AbortSignal), expect.any(Number));
     expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, serial: 'boot\n' }, 'owner-token', expect.any(AbortSignal));
   });
 
@@ -625,11 +625,11 @@ describe('intermediary browser handoff', () => {
 
   it('never executes after the local lease deadline, even if claim returns late', async () => {
     vi.useFakeTimers();
-    let release!: (value: string) => void;
+    let release!: (value: { lease_token: string; lease_seconds: number }) => void;
     mocks.checkpoint.mockResolvedValue(checkpoint);
     mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
     await returnToEditor();
-    await act(async () => { await vi.advanceTimersByTimeAsync(40000); release('lease'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(40000); release({ lease_token: 'lease', lease_seconds: 60 }); });
     expect(mocks.runBrowser).not.toHaveBeenCalled();
     expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', expect.objectContaining({ ok: false }), 'owner-token', expect.any(AbortSignal));
   });
@@ -647,24 +647,24 @@ describe('intermediary browser handoff', () => {
   });
 
   it('does not apply or execute if the editor changes during claim', async () => {
-    let release!: (value: string) => void;
+    let release!: (value: { lease_token: string; lease_seconds: number }) => void;
     mocks.checkpoint.mockResolvedValue(checkpoint);
     mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
     await returnToEditor();
     mocks.text.value = 'typed during claim';
-    await act(async () => release('lease'));
+    await act(async () => release({ lease_token: 'lease', lease_seconds: 60 }));
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.runBrowser).not.toHaveBeenCalled();
     expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.any(String) }, 'owner-token', expect.any(AbortSignal));
   });
 
   it('does not apply, execute, or deliver after the signed-in account changes', async () => {
-    let release!: (value: string) => void;
+    let release!: (value: { lease_token: string; lease_seconds: number }) => void;
     mocks.checkpoint.mockResolvedValue(checkpoint);
     mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
     await returnToEditor();
     mocks.account.token = 'new-token';
-    await act(async () => release('lease'));
+    await act(async () => release({ lease_token: 'lease', lease_seconds: 60 }));
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.runBrowser).not.toHaveBeenCalled();
     expect(mocks.result).not.toHaveBeenCalled();
@@ -720,7 +720,7 @@ describe('intermediary browser handoff', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(49_999); });
     expect(mocks.result).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: 'interrupted' }, 'owner-token', expect.any(AbortSignal));
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.stringContaining('interrupted') }, 'owner-token', expect.any(AbortSignal));
     expect(mocks.runBrowser).toHaveBeenCalledOnce();
   });
 
@@ -741,15 +741,124 @@ describe('intermediary browser handoff', () => {
   it('reserves the build and delivery budget after a slow claim', async () => {
     vi.useFakeTimers();
     const longStep = { ...pending, execution_location: 'intermediary', browser_step: { ...pending.browser_step, seconds: 10 } };
-    let release!: (value: string) => void;
+    let release!: (value: { lease_token: string; lease_seconds: number }) => void;
     mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
     mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: longStep.browser_step });
     await act(async () => root.unmount());
     mocks.latest.mockResolvedValue({ job: longStep }); mocks.get.mockResolvedValue(longStep);
     mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
     root = createRoot(container); await act(async () => root.render(createElement(AssistantPanel)));
-    await act(async () => { await vi.advanceTimersByTimeAsync(7000); release('lease'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); release({ lease_token: 'lease', lease_seconds: 60 }); });
     expect(mocks.runBrowser.mock.calls[0][0]).toBeLessThanOrEqual(6);
+    expect(mocks.result).toHaveBeenCalledOnce();
+  });
+
+  it('keeps polling independently and allows a long execution within the claim lease', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 900 });
+    mocks.runBrowser.mockImplementation(() => new Promise(resolve =>
+      setTimeout(() => resolve({ ok: true, serial: 'late' }), 360_000)));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(360_000); });
+    expect(mocks.get.mock.calls.length).toBeGreaterThan(2);
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).toHaveBeenCalledOnce();
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, serial: 'late' }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('aborts a running lease when polling observes a different server revision, and never delivers its result', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 900 });
+    let release!: (result: { ok: boolean; serial: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    mocks.get.mockResolvedValue({ ...pending, workspace_revision: 'rev-2', browser_step: { ...pending.browser_step, revision: 'rev-2' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release({ ok: true, serial: 'stale' }); });
+    expect(mocks.result).not.toHaveBeenCalled();
+  });
+
+  it('aborts on remote cancellation without delivering or replaying the browser step', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 1500 });
+    let release!: (result: { ok: boolean; serial: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    mocks.get.mockResolvedValue({ ...pending, status: 'cancelled', browser_step: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release({ ok: true, serial: 'stale' }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(mocks.result).not.toHaveBeenCalled();
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).toHaveBeenCalledOnce();
+  });
+
+  it('passes a monotonic deadline unaffected by wall-clock changes', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 1500 });
+    mocks.runBrowser.mockReturnValue(new Promise(() => {}));
+    const before = performance.now();
+    await returnToEditor();
+    const deadline = mocks.runBrowser.mock.calls[0][5] as number;
+    expect(deadline).toBeGreaterThanOrEqual(before + 1_490_000);
+    expect(deadline).toBeLessThanOrEqual(performance.now() + 1_490_000);
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(signal.aborted).toBe(false);
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).toHaveBeenCalledOnce();
+  });
+
+  it('aborts a long operation when the workspace changes and rejects its stale success', async () => {
+    vi.useFakeTimers(); mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 900 });
+    let release!: (result: { ok: boolean; serial: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    mocks.text.value = 'user edit';
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release({ ok: true, serial: 'stale' }); });
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.stringContaining('interrupted') }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('cancellation aborts the running operation and suppresses late result delivery', async () => {
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 900 });
+    let release!: (result: { ok: boolean; serial: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    mocks.cancel.mockResolvedValue({});
+    await returnToEditor();
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    await click('Open assistant');
+    await click('Cancel job');
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release({ ok: true, serial: 'stale' }); });
+    expect(mocks.result).not.toHaveBeenCalled();
+  });
+
+  it('uses claim dispatch time for the long operation deadline', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    let release!: (value: { lease_token: string; lease_seconds: number }) => void;
+    mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    mocks.runBrowser.mockImplementation((_seconds, _owner, _snapshot, _matches, signal: AbortSignal) =>
+      new Promise(resolve => signal.addEventListener('abort', () => resolve({ ok: false, error: 'interrupted' }), { once: true })));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); release({ lease_token: 'lease', lease_seconds: 900 }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(882_999); });
+    expect(mocks.result).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(mocks.result).toHaveBeenCalledOnce();
   });
 

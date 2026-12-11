@@ -142,7 +142,7 @@ describe('assistant job API', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect(await assistantJobsApi.get('a/b')).toEqual(waiting);
     expect(isTerminalAssistantJob(waiting.status)).toBe(false);
-    expect(await assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).toBe('lease');
+    expect(await assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).toEqual({ lease_token: 'lease', lease_seconds: 60 });
     await assistantJobsApi.submitBrowserResult('a/b', step.id, 'lease', { ok: true, serial: 'A' }, 'owner');
     expect(fetchMock.mock.calls.slice(1).map(([url, init]) => [url, init.headers.Authorization, JSON.parse(init.body)])).toEqual([
       ['/api/assistant/jobs/a%2Fb/browser-step/claim', 'Bearer owner', { step_id: 'step-1', revision: 'rev' }],
@@ -152,6 +152,21 @@ describe('assistant job API', () => {
     await expect(assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).rejects.toThrow('Account changed');
     await expect(assistantJobsApi.submitBrowserResult('a/b', step.id, 'lease', { ok: false }, 'owner')).rejects.toThrow('Account changed');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [900, 900], [1200, 1200], [1500, 1500], [1800, 1800], [9999, 1800], [30, 30],
+  ])('uses a bounded explicit lease duration %s', async (input, expected) => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ lease_token: 'lease', lease_seconds: input }))));
+    await expect(assistantJobsApi.claimBrowserStep('id', { id: 's', revision: 'r', seconds: 3 }, 'owner'))
+      .resolves.toEqual({ lease_token: 'lease', lease_seconds: expected });
+  });
+
+  it.each([0, -1, null, '900', {}, []])('rejects an invalid explicit duration %s', async (lease_seconds) => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ lease_token: 'lease', lease_seconds }))));
+    await expect(assistantJobsApi.claimBrowserStep('id', { id: 's', revision: 'r', seconds: 3 }, 'owner')).rejects.toThrow('Invalid browser step lease duration');
   });
 
   it('accepts per-job execution locations and legacy views but rejects unknown values', async () => {

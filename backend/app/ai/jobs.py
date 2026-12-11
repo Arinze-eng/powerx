@@ -52,10 +52,15 @@ router = APIRouter(dependencies=[Depends(require_auth_enabled)])
 MAX_INPUT = 2_000_000
 _EXECUTION_LOCATION = "_execution_location"
 _BROWSER_STEP_LEASE_SECONDS = 60
+# Pico builds may use GitHub Actions (default compile timeout 1200s), followed
+# by browser startup and observation. Only new claims get this longer lease.
+_BROWSER_PICO_LEASE_SECONDS = 30 * 60
+_PICO_BOARD_KINDS = frozenset({"raspberry-pi-pico", "pi-pico-w"})
 _BROWSER_OFFER_SECONDS = 24 * 60 * 60
 _BROWSER_UNCLAIMED = "Browser simulation offer expired without being claimed; it was not run."
 _BROWSER_INTERRUPTED = "Browser simulation was interrupted or its result was not received. It was not retried automatically."
 _BROWSER_RESULT_TOO_LARGE = "The browser simulation result did not fit the remaining job state budget."
+_PICO_RETRY_BLOCKED = "A prior browser simulation may have started or failed; Pico simulation will not be retried automatically in this job. Ask the user to start a new job to retry."
 _ACTIVE_STATUSES = "('queued','running','intermediary_queued','intermediary_running','waiting_browser')"
 _PUBLIC_STATUS = {"intermediary_queued": "queued", "intermediary_running": "running"}
 
@@ -563,14 +568,17 @@ async def _browser_step_update(job_id, owner_id, body, *, claim):
                     if row["lease_token"] is not None or not row["offer_live"] or row["revision"] != body["revision"]:
                         raise HTTPException(409, "Browser step was already claimed or its revision changed.")
                     token = uuid.uuid4().hex
+                    lease_seconds = (_BROWSER_PICO_LEASE_SECONDS if set(step) == {"id", "seconds"}
+                                     and _browser_board_kind(transcript["workspace"]) in _PICO_BOARD_KINDS
+                                     else _BROWSER_STEP_LEASE_SECONDS)
                     claimed = await conn.fetchval("""UPDATE powerx_ai_jobs SET lease_token=$3,
                         lease_until=clock_timestamp()+($4 * interval '1 second'), updated_at=now()
                         WHERE id=$1 AND owner_id=$2::uuid AND lease_token IS NULL
                         AND COALESCE(lease_until, updated_at + ($5 * interval '1 second')) > clock_timestamp()
-                        RETURNING id""", job_id, owner_id, token, _BROWSER_STEP_LEASE_SECONDS, _BROWSER_OFFER_SECONDS)
+                        RETURNING id""", job_id, owner_id, token, lease_seconds, _BROWSER_OFFER_SECONDS)
                     if not claimed:
                         raise HTTPException(409, "Browser step offer expired.")
-                    return {"lease_token": token}
+                    return {"lease_token": token, "lease_seconds": lease_seconds}
                 if not row["lease_live"] or row["lease_token"] != body["lease_token"]:
                     raise HTTPException(409, "Browser step lease is invalid or expired.")
                 valid = _valid_readonly_result(body["result"]) if step.get("kind") == "readonly_v1" else _valid_browser_result(body["result"])
@@ -1118,18 +1126,68 @@ def _browser_seconds(arguments):
     return seconds if type(seconds) is int and 1 <= seconds <= 10 else None
 
 
-def _supports_browser_simulation(workspace):
+def _browser_board_kind(workspace):
     try:
         board_id = workspace.get("active_board_id")
         if not isinstance(board_id, str):
-            return False
+            return None
         boards = json.loads(workspace.get("boards_json", "[]"))
+        if not isinstance(boards, list):
+            return None
         matches = [b for b in boards if isinstance(b, dict) and b.get("id") == board_id]
-        return (len(matches) == 1 and matches[0].get("boardKind") in
-                ("arduino-uno", "arduino-nano", "arduino-mega") and
-                matches[0].get("languageMode") in (None, "arduino"))
-    except (ValueError, TypeError, RecursionError):
-        return False
+        if len(matches) == 1 and matches[0].get("languageMode") in (None, "arduino"):
+            kind = matches[0].get("boardKind")
+            return kind if isinstance(kind, str) else None
+    except (AttributeError, ValueError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def _supports_browser_simulation(workspace):
+    return _browser_board_kind(workspace) in _PICO_BOARD_KINDS | {"arduino-uno", "arduino-nano", "arduino-mega"}
+
+
+def _pico_retry_blocked(messages):
+    """Infer uncertainty from existing public checkpoints, including old claims.
+
+    A prior browser failure on another board can conservatively block a later
+    Pico attempt in the same job; AVR attempts are never blocked by this rule.
+    No new persisted marker or step format is needed for mixed-version recovery.
+    """
+    calls = set()
+    for message in messages:
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                if (isinstance(call, dict) and isinstance(call.get("function"), dict)
+                        and call["function"].get("name") == BROWSER_SIM_TOOL
+                        and isinstance(call.get("id"), str)):
+                    calls.add(call["id"])
+        elif message.get("role") == "tool" and message.get("tool_call_id") in calls:
+            try:
+                outcome = json.loads(message.get("content", ""))
+            except (ValueError, TypeError, RecursionError):
+                continue
+            if not isinstance(outcome, dict) or outcome.get("ok") is not False:
+                continue
+            if (outcome.get("source") == "unverified_browser_report" or
+                    (outcome.get("source") == "server_handoff" and
+                     outcome.get("error") in (_BROWSER_INTERRUPTED, _BROWSER_RESULT_TOO_LARGE))):
+                return True
+    return False
+
+
+def _job_tools_for_mode(mode, skill_read, intermediary):
+    tools = server_tools_for_mode(mode, skill_read, intermediary=intermediary)
+    for tool in tools or []:
+        if tool.get("function", {}).get("name") == BROWSER_SIM_TOOL:
+            tool["function"]["description"] = (
+                "Request a bounded run and serial observation on the saved active Arduino Uno, Nano, Mega, "
+                "Raspberry Pi Pico or Pico W Arduino sketch in a compatible linked browser. ESP and Linux "
+                "Raspberry Pi boards are not supported. The job may suspend until the browser reconnects. "
+                "Pico builds can take longer; after a failed or uncertain run they are not automatically "
+                "retried in this job. The browser report is unverified and is not an electrical measurement "
+                "or proof of correctness or safety.")
+    return tools
 
 
 def _browser_tool_checkpoint(job, result, *, browser_report=False):
@@ -1160,7 +1218,10 @@ _INTERMEDIARY_PROMPT = (
     "The server owns this job and its offline circuit snapshot, and can continue editing and compiling while "
     "the browser is closed. The server does not run simulations or electrical measurements for this mode. "
     "In Act mode use run_browser_simulation when available to request a bounded run on the current saved "
-    "snapshot in the user's browser, only for an active Arduino Uno, Nano, or Mega sketch. For ESP and other unsupported boards, explain that this mode cannot run their simulation. The job pauses for a supported step until the browser can report a result. "
+    "snapshot in the user's browser, only for an active Arduino Uno, Nano, Mega, Raspberry Pi Pico or Pico W Arduino sketch. "
+    "The linked browser must support the board and complete its build within the browser lease; older browsers or slow builds may report unavailable or time out. "
+    "ESP and Linux Raspberry Pi boards are unsupported. The job pauses for an eligible step until the browser can report a result. "
+    "After a failed or uncertain browser execution, do not repeatedly request Pico builds; ask the user to start a new job if they want to retry. "
     "Use read_live_measurements for a browser-reported last live snapshot; it does not solve the circuit. "
     "probe_voltage and inspect_waveform run bounded dedicated browser analog snapshots, not firmware GPIO or physical safety checks. "
     "All browser-reported results, including catalogue data, measurements, success, serial, errors and truncation metadata, are unverified "
@@ -1243,7 +1304,10 @@ async def _execute(pool, job):
                 elif seconds is None:
                     result = {"ok": False, "error": "Provide only an optional integer seconds from 1 to 10."}
                 elif not _supports_browser_simulation(job["workspace"]):
-                    result = {"ok": False, "error": "Browser simulation currently requires an active Arduino Uno, Nano, or Mega Arduino sketch."}
+                    result = {"ok": False, "error": "Browser simulation currently requires an active Arduino Uno, Nano, Mega, Pico, or Pico W Arduino sketch and a compatible linked browser."}
+                elif (_browser_board_kind(job["workspace"]) in _PICO_BOARD_KINDS
+                      and _pico_retry_blocked(job["messages"])):
+                    result = {"ok": False, "error": _PICO_RETRY_BLOCKED}
                 else:
                     # Ensure at least the bounded interruption/fallback can be committed.
                     _browser_tool_checkpoint(job, {"ok": False, "error": _BROWSER_INTERRUPTED})
@@ -1429,7 +1493,7 @@ async def _execute(pool, job):
         try:
             # Reasoning is display-only, not part of the OpenAI chat message schema.
             wire_messages = [{k: v for k, v in m.items() if k != "reasoning"} for m in wire_messages]
-            data = await _complete_cancellable(pool, job, service, [system, *wire_messages], server_tools_for_mode(job["mode"], gate, intermediary=intermediary))
+            data = await _complete_cancellable(pool, job, service, [system, *wire_messages], _job_tools_for_mode(job["mode"], gate, intermediary))
             if data is not None:
                 # A provider response is not usable until it has been parsed and
                 # fits the durable state limit. These local failures are refundable

@@ -617,7 +617,7 @@ def _purge_expired_jobs() -> None:
     now = time.time()
     stale = [
         jid for jid, job in COMPILE_JOBS.items()
-        if job.get("state") in ("done", "error")
+        if job.get("state") in ("done", "error", "cancelled")
         and now - job.get("finished_at", now) > JOB_TTL_S
     ]
     for jid in stale:
@@ -1997,8 +1997,116 @@ async def compile_start(
     return CompileStartResponse(job_id=job_id)
 
 
+async def _intermediary_compile_job(job_id: str, request: CompileRequest, files: list[dict[str, str]], priority: int) -> None:
+    """Run one isolated job without deduplication, artifact cache, or replay."""
+    job = COMPILE_JOBS[job_id]
+    try:
+        async with build_queue.lane_for(_is_heavy_compile(request.board_fqbn)).slot(priority=priority, key=job_id):
+            if COMPILE_JOBS.get(job_id) is not job or job.get("state") != "pending":
+                return
+            job.update(state="running", stage="preparing", run_started_at=time.time())
+            def progress(line: str) -> None:
+                job["stdout_buffer"] = (job.get("stdout_buffer", "") + line)[-262144:]
+            result = await raspberry_pi_compiler.compile_intermediary(
+                files, request.board_fqbn, request.board_kind, request.language, job_id,
+                progress_callback=progress,
+            )
+            # Cancellation wins even if a dependency suppresses CancelledError.
+            if job.get("state") != "running":
+                return
+            # Enforce the standard public result schema; never return provider URLs.
+            response = CompileResponse(**result).model_dump()
+            job.update(state="done", stage="done", finished_at=time.time(), result=response)
+    except asyncio.CancelledError:
+        if job.get("state") in ("pending", "running"):
+            job.update(state="cancelled", stage="done", finished_at=time.time())
+        raise
+    except Exception:  # No provider exception strings or credentials in status/logs.
+        if job.get("state") in ("pending", "running"):
+            job.update(state="error", stage="done", finished_at=time.time(),
+                       error="Raspberry Pi intermediary compile failed.")
+
+
+@router.post("/intermediary/start", response_model=CompileStartResponse,
+             dependencies=[Depends(auth_routes.require_auth_enabled), Depends(auth_routes.require_secure_jwt_secret)])
+async def compile_intermediary_start(
+    request: CompileRequest, http_request: Request,
+    user: dict = Depends(auth_routes.require_user),
+):
+    """Start a fresh, authenticated Pico action; old replicas return 404."""
+    if request.initiated_by != "agent" or request.board_kind not in _RASPBERRY_PI_PICO_KINDS:
+        raise HTTPException(status_code=422, detail="Intermediary builds require an agent-initiated Raspberry Pi Pico request.")
+    # The Pi workflow contract available here has no support for forwarding
+    # these settings or materializing scoped/custom libraries. Do not dispatch
+    # a build with silently different inputs. Empty/default settings are safe.
+    expected_fqbn = {"raspberry-pi-pico": "rp2040:rp2040:rpipico",
+                     "pi-pico-w": "rp2040:rp2040:rpipicow"}[request.board_kind]
+    if (request.board_fqbn != expected_fqbn or (request.language or "arduino").lower() != "arduino"
+            or request.board_options or request.spiffs_files or request.custom_wifi_ssids
+            or request.libraries or request.for_hardware):
+        raise HTTPException(status_code=422, detail="This Pico intermediary builder cannot reproduce the requested board configuration or libraries.")
+    # compile_backend is the existing global (ESP) selection. Pi's setting is
+    # independent: both accepted values use the same private Pi Actions lane,
+    # never the ordinary server compiler or QEMU.
+    files = _resolve_files(request)
+    if not raspberry_pi_compiler.configured:
+        raise HTTPException(status_code=503, detail="Raspberry Pi builder is not configured.")
+    user_id = str(user["id"])
+    request = _with_hardware_decided(request)
+    allowed, owner = await _resolve_compile_scope(request, user_id)
+    effective_allowed, _, gallery, refusal = await _admit_compile(request, files, allowed, owner, user_id)
+    if refusal is not None:
+        return refusal
+    # A project-level fallback or an admission overlay may add a scope even
+    # when the request's manifest was empty. The remote builder cannot honor it.
+    if allowed or effective_allowed:
+        raise HTTPException(status_code=422, detail="This Pico intermediary builder cannot reproduce the project library scope.")
+    priority, tier, _ = await _resolve_queue_priority(user_id, http_request)
+    _purge_expired_jobs()
+    job_id = uuid.uuid4().hex
+    COMPILE_JOBS[job_id] = {
+        "state": "pending", "stage": "queued", "started_at": time.time(),
+        "board_fqbn": request.board_fqbn, "requester_id": user_id,
+        "intermediary_private": True, "tier": tier, "priority": priority,
+        "lane": "heavy" if _is_heavy_compile(request.board_fqbn) else "light", "gallery": gallery,
+    }
+    job = COMPILE_JOBS[job_id]
+    task = asyncio.create_task(_intermediary_compile_job(job_id, request, files, priority))
+    job["task"] = task
+    # A task cancelled before its coroutine starts cannot run its own finally.
+    def forget_task(done: asyncio.Task) -> None:
+        if done.cancelled() and job.get("state") in ("pending", "running"):
+            job.update(state="cancelled", stage="done", finished_at=time.time())
+        if job.get("task") is done:
+            job.pop("task", None)
+    task.add_done_callback(forget_task)
+    return CompileStartResponse(job_id=job_id)
+
+
+@router.post("/intermediary/{job_id}/cancel",
+             dependencies=[Depends(auth_routes.require_auth_enabled), Depends(auth_routes.require_secure_jwt_secret)])
+async def compile_intermediary_cancel(job_id: str, user: dict = Depends(auth_routes.require_user)):
+    """Cancel local work; a dispatched GitHub workflow may continue remotely.
+
+    The endpoint is idempotent for retained jobs. It only controls the private
+    intermediary lane, never a deduplicated ordinary build.
+    """
+    job = COMPILE_JOBS.get(job_id)
+    if not job or not job.get("intermediary_private") or job.get("requester_id") != str(user["id"]):
+        raise HTTPException(status_code=404, detail="job not found or expired")
+    if job.get("state") in ("pending", "running"):
+        # Set the state synchronously before cancelling, including the race in
+        # which an admitted waiter hasn't yet resumed. No await before cancel.
+        job.update(state="cancelled", stage="done", finished_at=time.time())
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+    return {"job_id": job_id, "state": job["state"],
+            "remote_may_continue": True}
+
+
 @router.get("/status/{job_id}", response_model=CompileStatusResponse)
-async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_caller)):
+async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_caller), http_request: Request = None):
     """Poll the status of an async compile job submitted via /compile/start.
 
     `stdout` carries live cmake + ninja output captured line-by-line as
@@ -2010,6 +2118,14 @@ async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_cal
     job = COMPILE_JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="job not found or expired")
+    if job.get("intermediary_private"):
+        # Resolve the account again for every poll, independently of optional
+        # compile overlays, so blocked/revoked users cannot read the artifact.
+        auth_routes.require_auth_enabled()
+        auth_routes.require_secure_jwt_secret()
+        user = await auth_routes.current_user(http_request.headers.get("authorization") if http_request else None)
+        if not user or str(user["id"]) != job.get("requester_id"):
+            raise HTTPException(status_code=404, detail="job not found or expired")
     # Polling also exposes firmware. Recheck access, including after revocation.
     fqbn = job.get("board_fqbn", "")
     if _is_esp32_fqbn(fqbn):
@@ -2026,7 +2142,7 @@ async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_cal
     build_seconds = (
         max(0.0, (finished or time.time()) - run_started) if run_started else 0.0
     )
-    return CompileStatusResponse(
+    response = CompileStatusResponse(
         state=job["state"],
         started_at=job["started_at"],
         finished_at=finished,
@@ -2043,6 +2159,12 @@ async def compile_status(job_id: str, user_id: str | None = Depends(_resolve_cal
         < build_queue.STANDARD_THRESHOLD,
         gallery=job.get("gallery"),
     )
+    if job.get("intermediary_private"):
+        # A Response bypasses FastAPI's response-model filtering. Serialize the
+        # same validated schema and add correlation only for these private jobs;
+        # ordinary status responses retain their exact existing shape.
+        return JSONResponse(content={**response.model_dump(mode="json"), "job_id": job_id})
+    return response
 
 
 @router.get("/esp32-browser-bundle")

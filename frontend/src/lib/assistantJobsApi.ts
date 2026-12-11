@@ -149,11 +149,15 @@ export const assistantJobsApi = {
   },
   claimBrowserStep: async (id: string, step: AssistantBrowserStep, owner: string, signal?: AbortSignal) => {
     if (!validBrowserStep(step)) throw new Error('Invalid browser step.');
-    const result = await request<{ lease_token: string }>(`/${encodeURIComponent(id)}/browser-step/claim`, 'POST',
+    const result = await request<{ lease_token: string; lease_seconds?: unknown }>(`/${encodeURIComponent(id)}/browser-step/claim`, 'POST',
       JSON.stringify({ step_id: step.id, revision: step.revision }), owner, signal);
     if (getToken() !== owner) throw new Error('Account changed.');
     if (!result || typeof result.lease_token !== 'string' || !result.lease_token) throw new Error('Invalid browser step lease.');
-    return result.lease_token;
+    // A missing duration is the legacy 60-second protocol. Never extend a
+    // short server lease; cap unusually long leases to bound local execution.
+    const seconds = result.lease_seconds === undefined ? 60 : result.lease_seconds;
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) throw new Error('Invalid browser step lease duration.');
+    return { lease_token: result.lease_token, lease_seconds: Math.min(seconds, 1800) };
   },
   submitBrowserResult: async (id: string, stepId: string, leaseToken: string, result: AssistantBrowserResult, owner: string, signal?: AbortSignal) => {
     if (result.data_json !== undefined) {

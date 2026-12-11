@@ -429,6 +429,7 @@ export function AssistantPanel() {
       const draft = liveDraft.current;
       if ((event.key === ASSISTANT_WORKSPACE_EPOCH_KEY || event.key === null) &&
           draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+        browserController.current?.abort();
         setLiveNotice(FENCE_MISMATCH_NOTICE);
       }
     };
@@ -565,14 +566,17 @@ export function AssistantPanel() {
     if (!jobId || reconnectNeeded || (!liveDraft.current && isTerminalAssistantJob(polledStatus.current ?? ''))) return;
     let alive = true;
     let timer: number | undefined;
+    let browserBusy = false;
+    let activeBrowserKey: string | null = null;
+    let activeWorkspaceMatches: (() => boolean) | null = null;
     const id = jobId;
     const poll = async () => {
       const owner = jobOwner.current;
       const ownerMatches = () => alive && jobOwner.current === owner && getToken() === owner;
-      if (!ownerMatches()) return;
+      if (!ownerMatches()) { browserController.current?.abort(); return; }
       try {
         let current = await assistantJobsApi.get(id);
-        if (!ownerMatches()) return;
+        if (!ownerMatches()) { browserController.current?.abort(); return; }
         const draft = liveDraft.current;
         const projectStart = useProjectStore.getState();
         const beforeVersion = projectStart.workspaceVersion;
@@ -631,6 +635,17 @@ export function AssistantPanel() {
           });
           return true;
         };
+        // Poll independently while the browser operation is running. A changed
+        // server step/status fences the old lease and aborts its operation.
+        const currentKey = current.status === 'waiting_browser' && current.browser_step &&
+          current.workspace_revision === current.browser_step.revision
+          ? JSON.stringify([id, current.browser_step]) : null;
+        if (browserBusy && (currentKey !== activeBrowserKey || !linked())) {
+          activeBrowserKey = null;
+          browserController.current?.abort();
+        } else if (browserBusy && activeWorkspaceMatches && !activeWorkspaceMatches()) {
+          browserController.current?.abort();
+        }
         const browserStep = async () => {
           if (browserCancelJob.current === id) return;
           // Older handoff responses had no location. A waiting_browser view with
@@ -650,6 +665,7 @@ export function AssistantPanel() {
             return;
           }
           const key = JSON.stringify([id, step.id, step.revision]);
+          const stepCurrent = () => ownerMatches() && activeBrowserKey === JSON.stringify([id, step]) && browserCancelJob.current !== id && linked();
           let attempt = browserAttempt.current;
           if (attempt?.key !== key) attempt = null;
           if (attempt?.done) return;
@@ -663,7 +679,7 @@ export function AssistantPanel() {
             const explainBlocked = () => setBrowserNotice('The editor no longer matches the linked workspace. Save your work first, then return to the original workspace and revision; or cancel this job and submit again.');
             if (!mayApply()) { explainBlocked(); return; }
             const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
-            if (!ownerMatches()) return;
+            if (!stepCurrent()) return;
             if (checkpoint.status !== 'waiting_browser' || checkpoint.workspace_revision !== step.revision ||
                 checkpoint.browser_step?.id !== step.id || checkpoint.browser_step.revision !== step.revision ||
                 JSON.stringify(checkpoint.browser_step) !== JSON.stringify(step)) {
@@ -695,12 +711,10 @@ export function AssistantPanel() {
             }
             const controller = new AbortController();
             browserController.current = controller;
-            // The 60s lease starts no earlier than claim dispatch. Bound claim
-            // latency to 8s, operation to 50s, and result delivery to 56s from
-            // dispatch, leaving four seconds for network/server commit latency.
-            const started = Date.now();
-            const operationDeadline = started + 50_000;
-            const resultDeadline = started + 56_000;
+            // Dispatch is the earliest possible server claim time. Start all
+            // monotonic deadlines here rather than extending them by response latency
+            // or letting wall-clock changes extend the lease.
+            const started = performance.now();
             let leaseTimer = window.setTimeout(() => controller.abort(), 8_000);
             // A lost claim response is uncertain: never claim the same step again locally.
             browserAttempt.current = { key, done: true };
@@ -708,12 +722,15 @@ export function AssistantPanel() {
               setBrowserNotice('Requesting the browser step…');
               const lease = await assistantJobsApi.claimBrowserStep(id, step, owner, controller.signal);
               window.clearTimeout(leaseTimer);
-              leaseTimer = window.setTimeout(() => controller.abort(), Math.max(0, operationDeadline - Date.now()));
-              if (!ownerMatches()) return;
-              attempt = { key, lease, resultDeadline };
+              const leaseDeadline = started + lease.lease_seconds * 1000;
+              const operationDeadline = leaseDeadline - 10_000;
+              const resultDeadline = leaseDeadline - 4_000;
+              leaseTimer = window.setTimeout(() => controller.abort(), Math.max(0, operationDeadline - performance.now()));
+              if (!stepCurrent()) return;
+              attempt = { key, lease: lease.lease_token, resultDeadline };
               browserAttempt.current = attempt;
               try {
-                if (controller.signal.aborted || browserCancelJob.current === id || !mayApply() ||
+                if (controller.signal.aborted || performance.now() >= operationDeadline || !stepCurrent() || !mayApply() ||
                     liveWorkspaceFingerprint() !== beforeClaim || hasBrowserAssistantTurn() || browserSimulationBlock()) {
                   attempt.result = { ok: false, error: 'The linked editor changed or was busy before the simulation could start.' };
                 } else if (!applyCheckpoint(checkpoint, step.revision)) {
@@ -727,6 +744,7 @@ export function AssistantPanel() {
                     useSimulatorStore.getState().activeBoardId === checkpoint.workspace?.active_board_id &&
                     (step.kind === 'readonly_v1' ? liveWorkspaceFingerprint() === draft.expectedHash :
                       withoutRuntimeBaud(liveWorkspaceFingerprint()) === withoutRuntimeBaud(draft.expectedHash));
+                  activeWorkspaceMatches = matches;
                   if (step.kind === 'readonly_v1') {
                     setBrowserNotice('Reading the linked workspace in this browser…');
                     attempt.result = await runAssistantBrowserReadOnly(step, matches, controller.signal);
@@ -735,13 +753,18 @@ export function AssistantPanel() {
                     setBrowserNotice('Building and observing serial in this browser…');
                     // The build can use 35s. Reserve 2s for setup/cleanup and
                     // shorten observation rather than run beyond the lease.
-                    const seconds = Math.min(step.seconds, Math.max(0, (operationDeadline - Date.now() - 37_000) / 1000));
+                    const seconds = Math.min(step.seconds, Math.max(0, (operationDeadline - performance.now() - 37_000) / 1000));
                     attempt.result = seconds > 0
-                      ? await runAssistantBrowserSimulation(seconds, owner, snapshot, matches, controller.signal)
+                      ? await runAssistantBrowserSimulation(seconds, owner, snapshot, matches, controller.signal, operationDeadline)
                       : { ok: false, error: 'The browser step timed out before the simulation could start.' };
                   }
+                  // Never forward a stale or late success, including from an
+                  // executor that did not promptly honor its AbortSignal.
+                  if (!matches() || controller.signal.aborted || performance.now() >= operationDeadline) {
+                    attempt.result = { ok: false, error: 'The linked browser operation changed or was interrupted.' };
+                  }
                   // Rebase only the observed runtime baud; do not accept user edits.
-                  if (step.kind !== 'readonly_v1' && matches()) {
+                  if (step.kind !== 'readonly_v1' && matches() && !controller.signal.aborted) {
                     draft.expectedHash = liveWorkspaceFingerprint();
                     void writeLiveDraft(owner, { ...draft }).catch(() => {});
                   }
@@ -764,11 +787,12 @@ export function AssistantPanel() {
               }
               return;
             } finally {
+              activeWorkspaceMatches = null;
               window.clearTimeout(leaseTimer);
               if (browserController.current === controller) browserController.current = null;
             }
           }
-          if (!attempt?.lease || !attempt.result || attempt.done || !ownerMatches()) return;
+          if (!attempt?.lease || !attempt.result || attempt.done || !stepCurrent()) return;
           // Do not replay a result when delivery is uncertain.
           attempt.done = true;
           // A fresh controller permits an interrupted operation to report its
@@ -776,7 +800,7 @@ export function AssistantPanel() {
           // The marker remains durable even if this delivery is uncertain.
           const delivery = new AbortController();
           browserController.current = delivery;
-          const remaining = (attempt.resultDeadline ?? 0) - Date.now();
+          const remaining = (attempt.resultDeadline ?? 0) - performance.now();
           if (remaining <= 0) {
             if (browserController.current === delivery) browserController.current = null;
             setBrowserNotice('The browser result deadline passed. Waiting for server status without retrying.');
@@ -802,7 +826,7 @@ export function AssistantPanel() {
           }
         };
         if (draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) setLiveNotice(FENCE_MISMATCH_NOTICE);
-        if (current.status !== 'waiting_browser' && linked() && current.workspace_revision &&
+        if (!browserBusy && current.status !== 'waiting_browser' && linked() && current.workspace_revision &&
             (liveRevision.current !== current.workspace_revision || isTerminalAssistantJob(current.status))) {
           const revision = current.workspace_revision;
           const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
@@ -822,10 +846,17 @@ export function AssistantPanel() {
         setJob((previous) => !previous || previous.job_id !== id ||
           (isTerminalAssistantJob(previous.status) && !isTerminalAssistantJob(current.status)) ? previous : current);
         setJobError(null);
-        if (current.status === 'waiting_browser') await browserStep();
-        else if (ownerMatches()) { setBrowserNotice(null); browserAttempt.current = null; }
+        if (current.status === 'waiting_browser' && !browserBusy) {
+          browserBusy = true;
+          activeBrowserKey = currentKey;
+          void browserStep().catch((err) => {
+            if (ownerMatches()) setBrowserNotice(`Browser step failed: ${errorMessage(err)}`);
+          }).finally(() => { browserBusy = false; activeBrowserKey = null; activeWorkspaceMatches = null; });
+        } else if (current.status !== 'waiting_browser' && ownerMatches() && !browserBusy) {
+          setBrowserNotice(null); browserAttempt.current = null;
+        }
         if (!ownerMatches()) return;
-        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, liveDraft.current ? 1500 : 5000);
+        if (!isTerminalAssistantJob(current.status) || browserBusy) timer = window.setTimeout(poll, liveDraft.current ? 1500 : 5000);
         else window.dispatchEvent(new Event('credits-balance-update'));
       } catch (err) {
         if (ownerMatches()) {

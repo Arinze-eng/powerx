@@ -25,13 +25,31 @@ def test_browser_simulation_arguments(arguments, expected):
 
 @pytest.mark.parametrize(("kind", "language", "expected"), [
     ("arduino-uno", "arduino", True), ("arduino-nano", None, True),
-    ("arduino-mega", "arduino", True), ("esp32", "arduino", False),
+    ("arduino-mega", "arduino", True), ("raspberry-pi-pico", "arduino", True),
+    ("pi-pico-w", None, True), ("pi-pico-w", "arduino", True),
+    ("esp32", "arduino", False), ("raspberry-pi-3", "arduino", False),
+    ("pi-pico-2", "arduino", False), ("raspberry-pi-pico", "micropython", False),
     ("arduino-uno", "micropython", False),
 ])
 def test_browser_simulation_board_gate(kind, language, expected):
     snapshot = {"active_board_id": "a", "boards_json": json.dumps([
         {"id": "a", "boardKind": kind, "languageMode": language}])}
     assert jobs._supports_browser_simulation(snapshot) is expected
+
+
+@pytest.mark.parametrize("snapshot", [
+    {}, {"active_board_id": None, "boards_json": "[]"},
+    {"active_board_id": "a", "boards_json": "not json"},
+    {"active_board_id": "a", "boards_json": "null"},
+    {"active_board_id": "a", "boards_json": "{}"},
+    {"active_board_id": "a", "boards_json": json.dumps([
+        {"id": "a", "boardKind": "raspberry-pi-pico"},
+        {"id": "a", "boardKind": "raspberry-pi-pico"}])},
+    {"active_board_id": "other", "boards_json": json.dumps([
+        {"id": "a", "boardKind": "raspberry-pi-pico"}])},
+])
+def test_browser_simulation_rejects_invalid_or_ambiguous_board(snapshot):
+    assert not jobs._supports_browser_simulation(snapshot)
 
 
 @pytest.mark.parametrize(("result", "valid"), [
@@ -44,6 +62,47 @@ def test_browser_simulation_board_gate(kind, language, expected):
 ])
 def test_browser_result_bounds_and_optional_truncation(result, valid):
     assert jobs._valid_browser_result(result) is valid
+
+
+@pytest.mark.parametrize(("outcome", "blocked"), [
+    ({"ok": True, "source": "unverified_browser_report"}, False),
+    ({"ok": False, "source": "unverified_browser_report", "error": "build failed"}, True),
+    ({"ok": False, "source": "server_handoff", "error": jobs._BROWSER_INTERRUPTED}, True),
+    ({"ok": False, "source": "server_handoff", "error": jobs._BROWSER_RESULT_TOO_LARGE}, True),
+    ({"ok": False, "source": "server_handoff", "error": jobs._BROWSER_UNCLAIMED}, False),
+    ({"ok": False, "source": "server_handoff", "error": jobs._PICO_RETRY_BLOCKED}, False),
+])
+def test_retry_uncertainty_uses_legacy_public_transcript(outcome, blocked):
+    transcript = [
+        {"role": "assistant", "tool_calls": [{"id": "call", "function": {"name": jobs.BROWSER_SIM_TOOL}}]},
+        {"role": "tool", "tool_call_id": "call", "content": json.dumps(outcome)},
+    ]
+    assert jobs._pico_retry_blocked(transcript) is blocked
+    # A failed read-only call is not a browser simulation failure.
+    transcript[0]["tool_calls"][0]["function"]["name"] = "read_live_measurements"
+    assert not jobs._pico_retry_blocked(transcript)
+
+
+def test_oversized_valid_report_is_reduced_and_still_blocks_pico_retry(monkeypatch):
+    state = {"workspace": {"active_board_id": "p", "boards_json": json.dumps([
+        {"id": "p", "boardKind": "pi-pico-w", "languageMode": "arduino"}])},
+        "messages": [{"role": "assistant", "tool_calls": [{"id": "call", "function": {
+            "name": jobs.BROWSER_SIM_TOOL, "arguments": "{}"}}]}], "tool_index": 0, "events": []}
+    fallback = jobs._browser_tool_checkpoint(state, {"ok": False, "error": jobs._BROWSER_RESULT_TOO_LARGE})
+    limit = len(jobs._encode(state["workspace"]).encode()) + len(jobs._encode(fallback["messages"]).encode())
+    monkeypatch.setattr(jobs, "MAX_STATE", limit)
+    report = {"ok": True, "serial": "x" * 8000}
+    assert jobs._valid_browser_result(report)
+    checkpoint = jobs._browser_tool_checkpoint(state, report, browser_report=True)
+    assert json.loads(checkpoint["messages"][-1]["content"])["error"] == jobs._BROWSER_RESULT_TOO_LARGE
+    assert jobs._pico_retry_blocked(checkpoint["messages"])
+
+
+def test_actual_intermediary_tool_description():
+    tools = jobs._job_tools_for_mode("act", True, True)
+    description = next(t["function"]["description"] for t in tools if t["function"]["name"] == jobs.BROWSER_SIM_TOOL)
+    assert all(s in description for s in ("Pico", "ESP", "Linux", "not supported"))
+    assert "Linux Raspberry Pi boards are unsupported" in jobs._INTERMEDIARY_PROMPT
 
 
 def test_intermediary_job_browser_handoff(monkeypatch):
@@ -178,6 +237,117 @@ def test_intermediary_job_browser_handoff(monkeypatch):
                     await jobs._save(pool, row, status="cancelled", phase="done")
             location = "intermediary"
             simulate = jobs.BROWSER_SIM_TOOL
+
+            # New boards use exactly the existing step/lease protocol. Old
+            # browsers can decline explicitly; a claimed step is never replayed.
+            original_workspace = body["workspace"]
+            for kind, browser_outcome in (
+                    ("raspberry-pi-pico", {"ok": True, "serial": "Pico output"}),
+                    ("pi-pico-w", {"ok": False, "error": "Browser does not support this board."})):
+                body["workspace"] = {"name": "saved sketch", "active_board_id": "pico", "boards_json": json.dumps([
+                    {"id": "pico", "boardKind": kind, "activeFileGroupId": "pico", "languageMode": "arduino",
+                     "x": 25, "y": 42, "serialBaudRate": 115200}]),
+                    "components_json": "[]", "wires_json": "[]", "libraries_json": "[]",
+                    "file_groups": [{"groupId": "pico", "files": [{"name": "sketch.ino", "content": "void setup() {}\nvoid loop() {}"}]}],
+                    "files": [{"name": "sketch.ino", "content": "void setup() {}\nvoid loop() {}"}],
+                    "code": "void setup() {}\nvoid loop() {}"}
+                uri, step = await park(call(simulate, "pico-run"))
+                checkpoint = (await client.get(uri, params={"checkpoint": True})).json()
+                assert checkpoint["workspace"] == body["workspace"]
+                claim_request = {"step_id": step["id"], "revision": step["revision"]}
+                claim = await client.post(uri + "/browser-step/claim", json=claim_request)
+                assert claim.status_code == 200
+                assert claim.json()["lease_seconds"] == 1800
+                assert 1790 < await pool.fetchval("SELECT EXTRACT(EPOCH FROM lease_until-clock_timestamp()) FROM powerx_ai_jobs WHERE id=$1", uri.rsplit("/", 1)[-1]) <= 1800
+                result = {"step_id": step["id"], "lease_token": claim.json()["lease_token"],
+                          "result": browser_outcome}
+                assert (await client.post(uri + "/browser-step/result", json=result)).status_code == 200
+                assert (await client.post(uri + "/browser-step/result", json=result)).status_code == 409
+                replies.append({"content": "Browser report received."})
+                await work()
+                done = (await client.get(uri)).json()
+                assert done["status"] == "completed" and done["workspace"] == body["workspace"]
+                tool = next(m for m in done["messages"] if m.get("tool_call_id") == "pico-run")
+                assert json.loads(tool["content"]) == {**browser_outcome, "source": "unverified_browser_report"}
+                assert await jobs._claim(pool) is None
+
+            # A failed claimed execution also fences a second call emitted in
+            # the same model response (not just a retry of the original step).
+            uri, step = await park(call(simulate, "pico-failed"), call(simulate, "pico-after-failure"))
+            claim = await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": False, "error": "compile failed"}})).status_code == 200
+            replies.append({"content": "Build failed; ask before retrying."})
+            await work()
+            done = (await client.get(uri)).json()
+            repeat = next(m for m in done["messages"] if m.get("tool_call_id") == "pico-after-failure")
+            assert json.loads(repeat["content"])["error"] == jobs._PICO_RETRY_BLOCKED
+            assert done["workspace"] == body["workspace"]
+            assert await jobs._claim(pool) is None
+
+            # An expired claimed Pico lease cannot be reclaimed or submitted,
+            # including when the browser had already started a side effect.
+            uri, step = await park(call(simulate, "pico-interrupted"), call(simulate, "pico-repeat"))
+            request = {"step_id": step["id"], "revision": step["revision"]}
+            claim = await client.post(uri + "/browser-step/claim", json=request)
+            assert claim.status_code == 200
+            await pool.execute("UPDATE powerx_ai_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", uri.rsplit("/", 1)[-1])
+            assert (await client.post(uri + "/browser-step/claim", json=request)).status_code == 409
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": True}})).status_code == 409
+            replies.append({"content": "The Pico run was interrupted."})
+            await work()
+            done = (await client.get(uri)).json()
+            tool = next(m for m in done["messages"] if m.get("tool_call_id") == "pico-interrupted")
+            assert "not retried" in json.loads(tool["content"])["error"]
+            repeat = next(m for m in done["messages"] if m.get("tool_call_id") == "pico-repeat")
+            assert json.loads(repeat["content"])["error"] == jobs._PICO_RETRY_BLOCKED
+            assert done["workspace"] == body["workspace"]
+            assert await jobs._claim(pool) is None
+
+            # An already-claimed old-version step has no lease metadata in its
+            # stored step and completes normally without an upgrade or renewal.
+            uri, step = await park(call(simulate, "legacy-pico"))
+            old_token = uuid.uuid4().hex
+            job_id = uri.rsplit("/", 1)[-1]
+            await pool.execute("UPDATE powerx_ai_jobs SET lease_token=$2, lease_until=now()+interval '45 seconds' WHERE id=$1", job_id, old_token)
+            assert (await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})).status_code == 409
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"], "lease_token": old_token,
+                "result": {"ok": True}})).status_code == 200
+            replies.append({"content": "Legacy browser report received."})
+            await work()
+            assert (await client.get(uri)).json()["status"] == "completed"
+            # Read-only work stays on the short lease even with Pico active.
+            uri, step = await park(call("read_live_measurements", "pico-read", '{"component_id":"led-1"}'))
+            claim = await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})
+            assert claim.json()["lease_seconds"] == 60
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": True, "data_json": "{}"}})).status_code == 200
+            replies.append({"content": "Read reported."})
+            await work()
+            assert (await client.get(uri)).json()["workspace"] == body["workspace"]
+
+            # Cancellation also fences a live long Pico claim and late result.
+            uri, step = await park(call(simulate, "pico-cancel"))
+            claim = await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})
+            assert claim.json()["lease_seconds"] == 1800
+            assert (await client.post(uri + "/cancel")).json()["status"] == "cancelled"
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"], "lease_token": claim.json()["lease_token"], "result": {"ok": True}})).status_code == 409
+            assert await jobs._claim(pool) is None
+            body["workspace"] = original_workspace
+
+            # The new uncertainty guard does not suppress an AVR retry after
+            # an ordinary browser failure; previous AVR behavior is unchanged.
+            uri, step = await park(call(simulate, "avr-fail"), call(simulate, "avr-next"))
+            claim = await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})
+            assert claim.json()["lease_seconds"] == 60
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": False, "error": "failed"}})).status_code == 200
+            await work()
+            next_state = (await client.get(uri)).json()
+            assert next_state["status"] == "waiting_browser" and next_state["browser_step"]["id"] != step["id"]
+            await client.post(uri + "/cancel")
+
             uri, step = await park(call(simulate, "first", '{"seconds":6}'), call(simulate, "second"))
             job_id = uri.rsplit("/", 1)[-1]
             assert len(step["id"]) == 32 and step["seconds"] == 6
@@ -208,7 +378,10 @@ def test_intermediary_job_browser_handoff(monkeypatch):
             await pool.execute("UPDATE users SET blocked=false WHERE id=$1::uuid", owner)
             one, two = await asyncio.gather(*(client.post(claim_uri, json=request) for _ in range(2)))
             assert sorted([one.status_code, two.status_code]) == [200, 409]
-            token = (one if one.status_code == 200 else two).json()["lease_token"]
+            accepted_claim = (one if one.status_code == 200 else two).json()
+            assert accepted_claim["lease_seconds"] == 60
+            # Legacy clients only read the token; result payload is unchanged.
+            token = accepted_claim["lease_token"]
             browser_result = {"step_id": step["id"], "lease_token": token, "result": {"ok": True, "serial": "hello", "serial_truncated": True}}
             assert (await client.post(result_uri, json=browser_result, headers={"X-Owner": outsider})).status_code == 404
             await pool.execute("UPDATE users SET blocked=true WHERE id=$1::uuid", owner)
@@ -380,6 +553,7 @@ def test_intermediary_job_browser_handoff(monkeypatch):
                 assert (await client.post(uri + "/browser-step/claim", json={**claim, "revision": "0" * 32})).status_code == 409
                 response = await client.post(uri + "/browser-step/claim", json=claim)
                 assert response.status_code == 200
+                assert response.json()["lease_seconds"] == 60
                 payload = {"step_id": step["id"], "lease_token": response.json()["lease_token"],
                            "result": {"ok": True, "data_json": '{"value":7}'}}
                 assert (await client.post(uri + "/browser-step/result", json=payload, headers={"X-Owner": outsider})).status_code == 404
