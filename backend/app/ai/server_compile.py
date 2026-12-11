@@ -284,7 +284,8 @@ async def install_snapshot_library_checked(workspace: dict, arguments: str, owne
         boards = _array(workspace, 'boards_json')
         board = _find(boards, workspace.get('active_board_id'), 'Active board')
         kind = board.get('boardKind')
-        if kind not in _ESP_FQBN:
+        # Source-only cache copies do not select or use the Arduino compiler.
+        if kind not in _ESP_FQBN or board.get('languageMode') == 'micropython':
             return await asyncio.to_thread(install_snapshot_library, workspace, arguments, owner_id)
         if not dedicated_worker.get() or not offline_arduino_enabled() or not owner_id:
             raise ToolError('Offline library activation requires a configured dedicated board worker and a verified owner.')
@@ -335,6 +336,10 @@ async def recheck_esp32_library_commit(workspace: dict, result: dict, owner_id: 
         board = _find(_array(workspace, 'boards_json'), workspace.get('active_board_id'), 'Active board')
         kind = board.get('boardKind')
         if kind not in _ESP_FQBN:
+            return result
+        if board.get('languageMode') == 'micropython' and result.get('data', {}).get('kind') == 'micropython':
+            # The MicroPython applier validates the board kind, language and
+            # file group. Job entitlement is checked by the caller as usual.
             return result
         if (not result.get('ok') or result.get('data', {}).get('compiler_lane') != 'server'
                 or (board.get('languageMode') or 'arduino') != 'arduino'):

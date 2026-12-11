@@ -841,9 +841,9 @@ async def _execute(pool, job):
                 text = _skill_text()
                 result = {"ok": True, "data": text, "snapshot_limits": (
                     "Offline wiring supports exact pin names on selected boards and components. "
-                    "Known obstacles are routed around; unknown obstacle geometry, rotated or "
-                    "labelled LEDs, and unsupported pins may require the live editor. "
-                    "Use audit_wiring for structural checks. Library search and installation are restricted to provisioned offline caches; MicroPython supports Pico/Pico W only, with no version argument, runtime check or downloads. " +
+                    "Known obstacles are routed around; unknown obstacle geometry, rotations with uncertain pin layout, or "
+                    "unsupported pins may require the live editor. "
+                    "Use audit_wiring for structural checks. Library search and installation are restricted to provisioned offline caches; MicroPython supports Pico/Pico W and classic ESP32 (esp32) with board-vetted packages, no version argument, runtime check or downloads. " +
                     ("Analog snapshots are model-dependent and do not observe firmware GPIO." if analog_snapshot_enabled()
                      else "Background tools do not validate the electrical behavior of the connected circuit."))} if text else {"ok": False, "error": "Component skill is unavailable."}
             else:

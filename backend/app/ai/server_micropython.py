@@ -19,7 +19,8 @@ from app.ai.worker_role import dedicated_worker, offline_micropython_enabled
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z')
 _SEG = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\Z')
 _SHA = re.compile(r'[a-f0-9]{64}\Z')
-_KINDS = {'raspberry-pi-pico', 'pi-pico-w'}
+_LEGACY_KINDS = frozenset({'raspberry-pi-pico', 'pi-pico-w'})
+_KINDS = _LEGACY_KINDS | {'esp32'}
 _MAX_BYTES = 16000
 _MAX_FILES = 32
 
@@ -58,7 +59,12 @@ def _catalogue():
                 if path.casefold() in paths or path.casefold() in {'main.py', 'boot.py'} or not isinstance(f.get('sha256'), str) or not _SHA.fullmatch(f['sha256']):
                     raise ValueError
                 paths.add(path.casefold())
-            entries[name] = p
+            kinds = p.get('board_kinds', sorted(_LEGACY_KINDS))
+            if (not isinstance(kinds, list) or not 1 <= len(kinds) <= len(_KINDS) or
+                    any(not isinstance(kind, str) or kind not in _KINDS for kind in kinds) or
+                    len(set(kinds)) != len(kinds)):
+                raise ValueError
+            entries[name] = {**p, 'board_kinds': frozenset(kinds)}
         if any(d not in entries for p in entries.values() for d in p.get('dependencies', [])):
             raise ValueError
         return entries
@@ -72,8 +78,9 @@ def _board(ws):
     if not isinstance(board_id, str) or not 1 <= len(board_id) <= 96:
         raise ToolError('A saved active board is required.')
     board = _find(boards, board_id, 'Active board')
-    if board.get('boardKind') not in _KINDS or board.get('languageMode') != 'micropython':
-        raise ToolError('Offline MicroPython packages support saved Pico and Pico W MicroPython boards only.')
+    kind = board.get('boardKind')
+    if not isinstance(kind, str) or kind not in _KINDS or board.get('languageMode') != 'micropython':
+        raise ToolError('Offline MicroPython packages support saved Pico, Pico W and classic ESP32 (esp32) MicroPython boards only.')
     gid = board.get('activeFileGroupId')
     if not isinstance(gid, str) or not gid or sum(b.get('activeFileGroupId') == gid for b in boards) != 1:
         raise ToolError('The active board file group is missing or shared.')
@@ -83,9 +90,11 @@ def _board(ws):
     return boards, board, gid
 
 
-def _closure(name, entries):
+def _closure(name, entries, kind):
     selected, visiting = [], set()
     def visit(n):
+        if kind not in entries[n]['board_kinds']:
+            raise ToolError('The package or a dependency is not vetted for the active board kind.')
         if n in visiting:
             raise ToolError('Cyclic MicroPython package dependencies are not supported.')
         if n in selected:
@@ -118,12 +127,20 @@ def _read_blob(root_fd, sha):
 
 def search(ws, query):
     try:
-        _board(ws)
+        _, board, _ = _board(ws)
         if not dedicated_worker.get() or not offline_micropython_enabled():
             raise ToolError('Offline MicroPython catalogue is not configured on the dedicated worker.')
         entries = _catalogue()
         q = query.casefold()
-        matches = [p for p in entries.values() if q in p['name'].casefold() or q in p.get('summary', '').casefold()]
+        matches = []
+        for p in entries.values():
+            if q not in p['name'].casefold() and q not in p.get('summary', '').casefold():
+                continue
+            try:
+                _closure(p['name'], entries, board['boardKind'])
+            except ToolError:
+                continue
+            matches.append(p)
         matches.sort(key=lambda p: (not p['name'].casefold().startswith(q), p['name'].casefold()))
         return {'ok': True, 'data': {'matches': [{'name': p['name'], 'summary': p.get('summary', '')} for p in matches[:12]],
             'note': 'Vetted offline catalogue only; cache presence and board compatibility are not guaranteed by search.'}}
@@ -135,6 +152,15 @@ def _check_delta(ws, data):
     boards, board, gid = _board(ws)
     if data.get('board_id') != board['id'] or data.get('group_id') != gid:
         raise ToolError('The active board or file group changed.')
+    # Accept pre-upgrade queued Pico plans, but require explicit target binding
+    # for new ESP32 plans and reject deltas after a variant change.
+    kind = board['boardKind']
+    if data.get('board_kind', kind if kind in _LEGACY_KINDS else None) != kind:
+        raise ToolError('The active board kind changed.')
+    reserved = {'main.py', 'boot.py'}
+    if kind == 'esp32':
+        # frontend/src/simulation/micropythonSession.ts writes main here.
+        reserved.add('_vlx_main.py')
     files = data.get('files')
     if not isinstance(files, list) or not 1 <= len(files) <= _MAX_FILES:
         raise ToolError('Invalid package file delta.')
@@ -150,7 +176,7 @@ def _check_delta(ws, data):
         if not isinstance(f, dict) or set(f) != {'name', 'content'} or not isinstance(f['content'], str):
             raise ToolError('Invalid package file delta.')
         path = _path(f['name'])
-        if path.casefold() in seen or path.casefold() in {'main.py', 'boot.py'} or '\0' in f['content']:
+        if path.casefold() in seen or path.casefold() in reserved or '\0' in f['content']:
             raise ToolError('Invalid package file delta.')
         seen.add(path.casefold())
         if path.casefold() in folded and folded[path.casefold()] != path:
@@ -179,7 +205,7 @@ def plan(ws, arguments, owner):
         entries = _catalogue()
         if args['name'] not in entries:
             raise ToolError('Package is not in the vetted offline MicroPython catalogue; no download was attempted.')
-        names = _closure(args['name'], entries)
+        names = _closure(args['name'], entries, board['boardKind'])
         if sum(len(entries[n]['files']) for n in names) > _MAX_FILES:
             raise ToolError('Too many package files.')
         files = []
@@ -195,7 +221,7 @@ def plan(ws, arguments, owner):
                     files.append({'name': item['path'], 'content': content})
         finally:
             os.close(fd)
-        data = {'kind': 'micropython', 'board_id': board['id'], 'group_id': gid, 'name': args['name'], 'packages': names, 'files': files}
+        data = {'kind': 'micropython', 'board_id': board['id'], 'board_kind': board['boardKind'], 'group_id': gid, 'name': args['name'], 'packages': names, 'files': files}
         _check_delta(ws, data)
         # Queue uses UTF-8 JSON and has a strict 32 KB result limit.
         if len(json.dumps({'ok': True, 'data': data}, ensure_ascii=False, separators=(',', ':')).encode()) > 30000:
@@ -208,6 +234,8 @@ def plan(ws, arguments, owner):
 
 
 def apply(ws, arguments, result):
+    if not result.get('ok'):
+        return result
     try:
         args, data = json.loads(arguments), result['data']
         if (not isinstance(args, dict) or set(args) != {'name'} or not isinstance(args['name'], str) or
