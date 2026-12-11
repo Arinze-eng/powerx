@@ -552,7 +552,7 @@ def test_server_prompt_reports_offline_limitations(monkeypatch):
     assert "offline workspace snapshot" in system
     assert "call compile when asked to compile an Arduino Uno" in system
     assert "use audit_wiring" in system.lower()
-    assert "Simulation, serial I/O, electrical measurements, and design-loop tools require a live editor" in system
+    assert "live circuit simulation, serial i/o, electrical measurements, and design-loop tools require a live editor" in system.lower()
     assert "Do not claim these operations were performed" in system
 
 

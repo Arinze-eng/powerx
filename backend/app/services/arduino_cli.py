@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+from app.ai.worker_role import dedicated_worker
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
 from app.services.partition_table import (
     USER_PARTITIONS_NAME,
@@ -589,6 +590,10 @@ class ArduinoCLIService:
         # stops reading builds made by the old one — and a caller that wants no
         # cache reuse (a test, a fresh process) simply makes a new instance.
         self._fw_cache_gen = 0
+        if dedicated_worker.get():
+            # Background requests use a prebuilt toolchain image, not
+            # opportunistic downloads before a worker acquires its lock.
+            return
         self._ensure_board_urls()
         # Runs at import time: the module-level instance is built before
         # uvicorn binds its port. arduino:avr is a ~100 MB download on a fresh
