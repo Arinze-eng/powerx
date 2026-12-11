@@ -300,6 +300,42 @@ _AUTHOR_TOOLS: list[dict[str, Any]] = [
     ),
 ]
 
+# The library manager. Arduino-style boards install into the shared library
+# cache and are declared on the active board (its compile scope). MicroPython
+# boards copy the package's .py files into the board's file group instead.
+_LIBRARY_TOOLS: list[dict[str, Any]] = [
+    _fn(
+        "search_libraries",
+        "Search the library manager for a library the sketch needs, such as a sensor, display, "
+        "or protocol driver. Use it whenever the project needs a library that is not already "
+        "declared (see list_libraries). Arduino-style boards search the Arduino library index; "
+        "MicroPython boards search the micropython-lib index. Pass the exact returned name to "
+        "install_library. Search results are not verified for your board; check the summary and "
+        "the compile result.",
+        {"query": {"type": "string", "minLength": 1, "maxLength": 80}},
+        ["query"],
+    ),
+    _fn(
+        "list_libraries",
+        "List the libraries already declared for the active board. On Arduino-style boards these "
+        "scope the compile, so a library missing here will not be included in the build. "
+        "Check this before install_library to avoid duplicates.",
+        {},
+        [],
+    ),
+    _fn(
+        "install_library",
+        "Install a library from the library index and declare it on the active board, so the next "
+        "compile includes it. Pass the exact name from search_libraries, and a version only when the "
+        "sketch needs that specific release. Installing a library that is already declared is safe. "
+        "MicroPython boards: writes the package's .py files into the board's files; version is not "
+        "supported there. ESP-IDF and Raspberry Pi boards do not use this manager. Blocked while the "
+        "design is locked.",
+        {"name": {"type": "string", "minLength": 1, "maxLength": 120}, "version": {"type": "string", "minLength": 1, "maxLength": 40}},
+        ["name"],
+    ),
+]
+
 _SIM_TOOLS: list[dict[str, Any]] = [
     _fn(
         "control_button",
@@ -353,7 +389,7 @@ SKILL_TOOL: dict[str, Any] = _fn(
     [],
 )
 
-ACT_TOOLS: list[dict[str, Any]] = [SKILL_TOOL, *_AUTHOR_TOOLS, *_SIM_TOOLS]
+ACT_TOOLS: list[dict[str, Any]] = [SKILL_TOOL, *_AUTHOR_TOOLS, *_LIBRARY_TOOLS, *_SIM_TOOLS]
 
 TOOL_NAMES: frozenset[str] = frozenset(t["function"]["name"] for t in ACT_TOOLS)
 

@@ -26,6 +26,18 @@ import { listProBoards } from '../../lib/proBoardRegistry';
 import type { Wire } from '../../types/wire';
 import { compileErrorsSince } from './assistantContext';
 import { assistantSkill } from '../../lib/aiApi';
+import {
+  installLibrary,
+  searchLibraries,
+  type ArduinoLibrary,
+} from '../../services/libraryService';
+import {
+  fetchMpyPackage,
+  searchMpyPackages,
+  writeFilesIntoGroup,
+  type MpyPackage,
+} from '../../services/micropythonLibs';
+import { trackInstallLibrary } from '../../utils/analytics';
 import { auditWiring as buildWiringAudit, inferPinContract, pageWiringAudit } from './assistantWiring';
 import {
   LOCKED_MESSAGE,
@@ -107,6 +119,132 @@ function readProjectFile(path: string): ToolOutcome {
     path: file.name,
     content: truncated ? file.content.slice(0, READ_FILE_CAP) : file.content,
     truncated,
+  });
+}
+
+// ── libraries ──────────────────────────────────────────────────────────────
+
+const LIBRARY_RESULT_CAP = 15;
+const NO_LIBRARY_MANAGER =
+  'This board does not use the library manager. Raspberry Pi and ESP-IDF boards take no libraries from here.';
+
+/** The board the editor is working on, as list_boards reports it. */
+function activeBoardOf() {
+  const sim = useSimulatorStore.getState();
+  return sim.boards.find((b) => b.id === sim.activeBoardId) ?? sim.boards[0] ?? null;
+}
+
+/** Which library system a board uses, or null when the manager does not apply. */
+function libraryKindOf(board: { boardKind: string; languageMode: string }): 'arduino' | 'micropython' | null {
+  if (isPiBoardKind(board.boardKind)) return null;
+  if (board.languageMode === 'micropython') return 'micropython';
+  if (board.languageMode === 'espidf') return null;
+  return 'arduino';
+}
+
+/** Same comparison the Library Manager uses: case, spaces and underscores ignored. */
+function sameLibrary(a: string, b: string): boolean {
+  const norm = (s: string) => s.replace(/[\s_]+/g, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
+async function searchLibraryIndex(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const query = String(args.query ?? '').trim();
+  if (!query) return fail('Pass a search query, such as a sensor or display name.');
+  const board = activeBoardOf();
+  if (!board) return fail('No board is placed. Add one with add_board first.');
+  const kind = libraryKindOf(board);
+  if (!kind) return fail(NO_LIBRARY_MANAGER);
+  if (kind === 'micropython') {
+    const packages: MpyPackage[] = await searchMpyPackages(query);
+    return ok({
+      board_id: board.id,
+      language: 'micropython',
+      total: packages.length,
+      results: packages.slice(0, LIBRARY_RESULT_CAP).map((p) => ({
+        name: p.name,
+        version: p.version,
+        summary: p.description,
+      })),
+    });
+  }
+  const libs: ArduinoLibrary[] = await searchLibraries(query);
+  return ok({
+    board_id: board.id,
+    language: 'arduino',
+    total: libs.length,
+    results: libs.slice(0, LIBRARY_RESULT_CAP).map((l) => ({
+      name: l.name,
+      version: l.latest?.version ?? l.version ?? null,
+      summary: l.sentence ?? l.latest?.sentence ?? null,
+      author: l.author ?? l.latest?.author ?? null,
+    })),
+  });
+}
+
+function listProjectLibraries(): ToolOutcome {
+  const board = activeBoardOf();
+  if (!board) return fail('No board is placed. Add one with add_board first.');
+  const kind = libraryKindOf(board);
+  if (!kind) return fail(NO_LIBRARY_MANAGER);
+  if (kind === 'micropython') {
+    const files = useEditorStore
+      .getState()
+      .getGroupFiles(board.activeFileGroupId)
+      .map((f) => f.name)
+      .filter((name) => name.endsWith('.py'));
+    return ok({
+      board_id: board.id,
+      language: 'micropython',
+      python_files: files,
+      note: 'MicroPython libraries are .py files in the board\'s files. Read them with read_file.',
+    });
+  }
+  return ok({ board_id: board.id, language: 'arduino', libraries: board.libraries ?? [] });
+}
+
+/**
+ * Install a library and declare it on the active board. The same two steps the
+ * Library Manager takes, so the compile scope (board.libraries) matches what the
+ * user would get from the modal.
+ */
+async function installProjectLibrary(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const name = String(args.name ?? '').trim();
+  if (!name) return fail('Pass the exact library name from search_libraries.');
+  const version = args.version === undefined ? undefined : String(args.version).trim();
+  if (version !== undefined && !version) return fail('The version is empty. Omit it to get the latest.');
+  const board = activeBoardOf();
+  if (!board) return fail('No board is placed. Add one with add_board first.');
+  const kind = libraryKindOf(board);
+  if (!kind) return fail(NO_LIBRARY_MANAGER);
+
+  if (kind === 'micropython') {
+    if (version) return fail('MicroPython packages have no versions here. Install without a version.');
+    const files = await fetchMpyPackage(name);
+    const written = writeFilesIntoGroup(board.activeFileGroupId, files);
+    trackInstallLibrary(`mpy:${name}`);
+    return ok({ board_id: board.id, language: 'micropython', installed: name, files: written });
+  }
+
+  const result = await installLibrary(name, version);
+  if (!result.success) return fail(result.error || `Failed to install "${name}".`);
+  trackInstallLibrary(name);
+
+  // Re-read the board: the install awaited the network.
+  const sim = useSimulatorStore.getState();
+  const current = sim.boards.find((b) => b.id === board.id) ?? board;
+  const declared = current.libraries ?? [];
+  const alreadyDeclared = declared.some((l) => sameLibrary(l, name));
+  const libraries = alreadyDeclared ? declared : [...declared, name];
+  if (!alreadyDeclared) sim.updateBoard(board.id, { libraries });
+  return ok({
+    board_id: board.id,
+    language: 'arduino',
+    installed: name,
+    requested_version: result.requested_version ?? version ?? null,
+    fallback: result.fallback ?? false,
+    already_declared: alreadyDeclared,
+    libraries,
   });
 }
 
@@ -960,6 +1098,12 @@ export async function executeAssistantTool(name: string, rawArgs: string): Promi
         return await runAssistantMeasurement(name, args);
       case 'set_spec':
         return setSpec(args);
+      case 'search_libraries':
+        return await searchLibraryIndex(args);
+      case 'list_libraries':
+        return listProjectLibraries();
+      case 'install_library':
+        return await installProjectLibrary(args);
       case 'add_board':
         return addBoard(args);
       case 'move_board':

@@ -80,6 +80,20 @@ SKETCH FILES (write_file path, for the active board)
 - Raspberry Pi (Linux, Python): script.py.
 - list_boards returns each board's language field. Match it.
 
+LIBRARIES (library manager tools)
+- When the sketch needs a driver or library that is not in the project (a sensor, display,
+  protocol or display helper), do not hand-roll it. Call search_libraries {query}, pick the
+  exact name from the results, then install_library {name}. It installs the library and
+  declares it on the active board, so the next compile includes it.
+- list_libraries shows what the active board already declares. Check it first so you do not
+  add a library twice. Arduino-style boards use the declared list as their compile scope.
+- install_library {name, version?} takes a version only when the sketch needs that release.
+  Without one it installs the latest.
+- MicroPython boards: search_libraries searches micropython-lib and install_library writes
+  the package's .py files into the board's files. Versions do not apply there.
+- Raspberry Pi and ESP-IDF boards do not use the library manager.
+- A library that fails to install or compile is a fact to report. Do not claim it works.
+
 SIMULATOR AND SERIAL
 - control_button {component_id, action: press|release} works on a mounted pushbutton
   while the simulation runs.

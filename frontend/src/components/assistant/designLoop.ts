@@ -89,6 +89,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'remove_component',
   'add_wire',
   'remove_wire',
+  'install_library',
 ]);
 
 export function isMutatingTool(name: string): boolean {
