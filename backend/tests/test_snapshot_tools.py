@@ -149,7 +149,8 @@ def test_default_resistor_is_wireable_and_routing_warning_is_truthful():
 def test_catalogue_known_pins_instruments_and_power_search_limit():
     ws = workspace()
     assert good(ws, 'describe_part', type='resistor-220')['pins'] == 2
-    unknown = good(ws, 'describe_part', type='pushbutton')
+    assert good(ws, 'describe_part', type='pushbutton')['pins'] == 4
+    unknown = good(ws, 'describe_part', type='rgb-led')
     assert unknown['pins'] is None and 'unavailable' in unknown['pin_count_note']
     assert good(ws, 'list_parts', query='multimeter')['total'] == 2
     assert 'series' in good(ws, 'describe_part', type='instr-ammeter')['description']
@@ -517,7 +518,7 @@ def test_obstacle_routing_elbow_grid_and_unavailable_geometry():
             else: assert not (l<a[0]<r and max(min(a[1],b[1]),t)<min(max(a[1],b[1]),bt))
     ws=workspace()
     led=good(ws,'add_component',type='led',x=400,y=200)['id']
-    unknown=good(ws,'add_component',type='pushbutton',x=600,y=200)['id']
+    unknown=good(ws,'add_component',type='rgb-led',x=600,y=200)['id']
     before=copy.deepcopy(ws)
     result=call(ws,'add_wire',from_component_id='uno',from_pin='13',to_component_id=led,to_pin='A')
     assert not result['ok'] and 'Obstacle geometry' in result['data']['error'] and ws==before
@@ -705,3 +706,125 @@ def test_esp32_board_starts_with_powerx_sketch_entrypoint():
     board = next(board for board in boards if board['id'] == result['id'])
     group = next(group for group in ws['file_groups'] if group['groupId'] == board['activeFileGroupId'])
     assert [file['name'] for file in group['files']] == ['powerx-sketch.ino']
+
+
+def test_labeled_obstacles_bound_text_overflow_and_route_detours():
+    from app.ai.snapshot_tools import _routing_rect
+    # Chromium/Wokwi 1.9.2 measured an unbreakable 40-W LED label painting
+    # from x+6 to x+383 (past the 52px wrapper). Never route across it.
+    for kind in ('led', 'pushbutton'):
+        label = 'W' * 40
+        props = {'label': label}
+        left, top, right, bottom = _routing_rect(kind, props, 300, 200)
+        assert left <= 300 and top <= 200
+        assert right >= 300 + 6 + (377 if kind == 'led' else 453)
+        assert bottom >= 200 + (92 if kind == 'led' else 93)
+        ws = workspace()
+        end = good(ws, 'add_component', type='junction', x=2500, y=198)['id']
+        good(ws, 'add_component', type=kind, x=1000, y=198, properties=props)
+        good(ws, 'add_wire', from_component_id='uno', from_pin='13',
+             to_component_id=end, to_pin='J')
+        wire = json.loads(ws['wires_json'])[0]
+        assert wire['waypoints']
+        l,t,r,b = _routing_rect(kind, props, 1000, 198)
+        points = [wire['start']] + wire['waypoints'] + [wire['end']]
+        for a, z in zip(points, points[1:]):
+            if a['y'] == z['y']:
+                assert not (t-9 < a['y'] < b+9 and max(min(a['x'], z['x']), l-9) < min(max(a['x'], z['x']), r+9))
+            else:
+                assert a['x'] == z['x']
+                assert not (l-9 < a['x'] < r+9 and max(min(a['y'], z['y']), t-9) < min(max(a['y'], z['y']), b+9))
+
+
+def test_labeled_button_and_led_pins_and_wired_label_changes():
+    for kind, pin, expected in [('led', 'A', (431, 298)),
+                                 ('pushbutton', '1.r', (473, 269))]:
+        ws = workspace()
+        obj = good(ws, 'add_component', type=kind, x=400, y=250,
+                   properties={'label': 'Hello world'})['id']
+        good(ws, 'add_wire', from_component_id='uno', from_pin='13',
+             to_component_id=obj, to_pin=pin)
+        before = ws['wires_json']
+        ep = json.loads(before)[0]['end']
+        assert (ep['x'], ep['y']) == expected
+        for label in ('Changed label', '', 'α long label'):
+            result = good(ws, 'set_property', component_id=obj, key='label', value=label)
+            assert 'not obstacle-rerouted' in result['note']
+            assert ws['wires_json'] == before
+        assert json.loads(ws['components_json'])[0]['properties']['label'] == 'α long label'
+        for key, value in ([('rotation', 90), ('flip', True)] if kind == 'led'
+                           else [('rotation', 90), ('pressed', True)]):
+            snapshot = copy.deepcopy(ws)
+            assert not call(ws, 'set_property', component_id=obj, key=key, value=value)['ok']
+            assert ws == snapshot
+
+
+def test_labeled_obstacle_and_label_change_fail_closed_for_unsafe_cases():
+    from app.ai.snapshot_tools import _routing_rect
+    for kind in ('led', 'pushbutton'):
+        for props in ({'label': 'test', 'rotation': 90}, {'label': 'Ω'},
+                      {'label': 'x' * 129}, {'label': 'x\ny'}, {'label': True},
+                      {'label': 'test', 'pinInfo': 'overridden'}):
+            assert _routing_rect(kind, props, 0, 0) is None
+        ws = workspace()
+        obj = good(ws, 'add_component', type=kind, x=400, y=250)['id']
+        # A saved rotated instance may already have wires even when offline
+        # cannot derive its endpoint; label changes still must not move pins.
+        components = json.loads(ws['components_json'])
+        components[0]['properties']['rotation'] = 90
+        ws['components_json'] = json.dumps(components)
+        ws['wires_json'] = json.dumps([{'id': 'old',
+            'start': {'componentId': obj, 'pinName': 'A', 'x': 400, 'y': 250},
+            'end': {'componentId': 'uno', 'pinName': '13', 'x': 225, 'y': 209}}])
+        old = copy.deepcopy(ws)
+        assert not call(ws, 'set_property', component_id=obj, key='label', value='new')['ok']
+        assert ws == old
+        # A rotated labeled obstacle fails atomically rather than using an
+        # oversized rectangle with the wrong (label-dependent) pivot.
+        components[0]['properties']['label'] = 'old'
+        ws['components_json'] = json.dumps(components)
+        other = good(ws, 'add_component', type='junction', x=900, y=0)['id']
+        old = copy.deepcopy(ws)
+        result = call(ws, 'add_wire', from_component_id='uno', from_pin='12',
+                      to_component_id=other, to_pin='J')
+        assert not result['ok'] and 'Obstacle geometry' in result['data']['error']
+        assert ws == old
+
+
+def test_wokwi_labeled_geometry_source_contract():
+    from pathlib import Path
+    import pytest
+    root = Path(__file__).resolve().parents[2] / 'frontend'
+    led = root / 'node_modules/@wokwi/elements/dist/esm/led-element.js'
+    button = root / 'node_modules/@wokwi/elements/dist/esm/pushbutton-element.js'
+    if not led.exists() or not button.exists():
+        pytest.skip('frontend dependencies not installed')
+    led, button = led.read_text(), button.read_text()
+    assert 'width: 40px;' in led and 'line-height: 1;' in led
+    assert "name: 'A', x: anodeX, y: 42" in led
+    assert 'width="17.802mm"' in button and 'font-size: 12px;' in button
+    assert "name: '1.r', x: 67, y: 13" in button
+    dynamic = (root / 'src/components/DynamicComponent.tsx').read_text()
+    assert "transformOrigin: 'center center'" in dynamic
+    assert "(elementRef.current as any)[key] =" in dynamic
+    assert "border: '2px solid transparent'" in dynamic and "padding: '4px'" in dynamic
+
+
+def test_wired_6mm_button_label_only_without_guessing_its_geometry():
+    ws = workspace()
+    button = good(ws, 'add_component', type='pushbutton-6mm', x=400, y=250)['id']
+    ws['wires_json'] = json.dumps([{'id': 'saved',
+        'start': {'componentId': button, 'pinName': '1.l', 'x': 406, 'y': 258.2},
+        'end': {'componentId': 'uno', 'pinName': '13', 'x': 225, 'y': 209}}])
+    saved = ws['wires_json']
+    assert good(ws, 'set_property', component_id=button, key='label', value='START')['value'] == 'START'
+    assert ws['wires_json'] == saved
+    before = copy.deepcopy(ws)
+    assert not call(ws, 'set_property', component_id=button, key='rotation', value=90)['ok']
+    assert ws == before
+    props = json.loads(ws['components_json'])
+    props[0]['properties']['rotation'] = 90
+    ws['components_json'] = json.dumps(props)
+    before = copy.deepcopy(ws)
+    assert not call(ws, 'set_property', component_id=button, key='label', value='NEXT')['ok']
+    assert ws == before

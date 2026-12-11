@@ -9,7 +9,7 @@ import copy
 from typing import Any
 
 from .tools import SKILL_TOOL_NAME, tools_for_mode
-from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
+from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, SAVED_UNO_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
                           esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled)
 
 SERVER_TOOL_NAMES = frozenset({
@@ -29,10 +29,19 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
     available = [copy.deepcopy(tool) for tool in tools if tool['function']['name'] in SERVER_TOOL_NAMES
                  or (external and tool['function']['name'] == 'search_libraries')
                  or (library_activation and tool['function']['name'] == 'install_library')
-                 or (analog_snapshot_enabled() and tool['function']['name'] in ANALOG_SNAPSHOT_OPERATIONS)]
+                 or (analog_snapshot_enabled() and tool['function']['name'] in ANALOG_SNAPSHOT_OPERATIONS)
+                 or (avr_session_enabled() and tool['function']['name'] in SAVED_UNO_OPERATIONS)]
     for tool in available:
         name = tool['function']['name']
-        if name in ANALOG_SNAPSHOT_OPERATIONS:
+        if name in SAVED_UNO_OPERATIONS:
+            tool['function']['description'] = (
+                'Background saved Uno fixture only: one unpressed pushbutton directly between D2 and GND; no other components or wiring. '
+                'D2 is forced HIGH when released and LOW when pressed, not a floating-input or electrical model. '
+                'Time advances 20ms per command, not continuously; session is job/lease-scoped and expires. '
+                'The firmware and circuit are frozen at start. Unsupported circuits fail. '
+                + tool['function']['description'])
+            tool['function']['parameters']['additionalProperties'] = False
+        elif name in ANALOG_SNAPSHOT_OPERATIONS:
             fn = tool['function']
             fn['description'] = (fn['description'].replace('the live circuit', 'the saved circuit')
                                  .replace('browser analog snapshot', 'offline analog snapshot'))
@@ -56,8 +65,7 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
             tool['function']['parameters']['additionalProperties'] = False
         elif tool['function']['name'] == 'search_libraries':
             tool['function']['description'] = (
-                'Search the prebuilt Arduino library catalogue on the dedicated worker. This does not install libraries '
-                'or guarantee board compatibility. No live network search or MicroPython index is used.' + (
+                'Search the active board language catalogue on the dedicated worker. MicroPython needs a separate vetted cache. This does not install libraries or guarantee compatibility. No live network search is used.' + (
                     ' Only vetted catalogue entries are returned when offline activation is configured; cache availability is checked separately.' if library_activation else '')
             )
         elif tool['function']['name'] == 'list_libraries':

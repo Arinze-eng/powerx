@@ -212,7 +212,7 @@ def test_pushbutton_pin_positions(pin, position):
 
 
 @pytest.mark.parametrize('properties', [
-    {'label': 'text'}, {'pinInfo': []}, {'style': 'unknown'}, {'rotation': 90},
+    {'pinInfo': []}, {'style': 'unknown'}, {'rotation': 90},
 ])
 def test_pushbutton_unsupported_endpoint_fails_atomically(properties):
     ws = workspace()
@@ -228,7 +228,7 @@ def test_pushbutton_unsupported_endpoint_fails_atomically(properties):
 def test_pushbutton_unsupported_obstacle_fails_atomically():
     ws = workspace()
     sensor = add(ws, 'hc-sr04', 500, 100)
-    add(ws, 'pushbutton', 800, 100, label='long text')
+    add(ws, 'pushbutton', 800, 100, label='long text', rotation=90)
     before = copy.deepcopy(ws)
     assert not wire(ws, 'uno', '13', sensor, 'TRIG')['ok']
     assert ws == before
