@@ -84,7 +84,6 @@ async def submit_and_wait(pool, job, operation: str, arguments: str) -> dict | N
         SELECT id, $2, lease_token, tool_index, $5, $6, 'queued' FROM powerx_ai_jobs
         WHERE id=$1 AND lease_token=$3 AND tool_index=$4 AND phase='tool_running'
           AND status='running' AND lease_until>clock_timestamp() AND NOT cancel_requested
-          AND ($5 <> 'install_library' OR NOT design_locked)
         ON CONFLICT (job_id) DO UPDATE SET request_id=EXCLUDED.request_id,
             parent_lease=EXCLUDED.parent_lease, tool_index=EXCLUDED.tool_index,
             operation=EXCLUDED.operation, arguments=EXCLUDED.arguments, status='queued',
@@ -138,7 +137,6 @@ async def claim(pool):
           AND j.phase='tool_running' AND j.status='running' AND j.mode='act'
           AND t.tool_index=j.tool_index AND t.parent_lease=j.lease_token
           AND j.lease_until>clock_timestamp() AND NOT j.cancel_requested
-          AND (t.operation <> 'install_library' OR NOT j.design_locked)
         ORDER BY t.queued_at FOR UPDATE OF t SKIP LOCKED LIMIT 1)
         UPDATE powerx_ai_board_tools t SET status='running' FROM candidate c
         WHERE t.job_id=c.job_id RETURNING t.*, c.owner_id, c.workspace, c.design_locked''', QUEUE_TIMEOUT_SECONDS)
@@ -147,9 +145,8 @@ async def claim(pool):
 async def parent_is_active(pool, task) -> bool:
     return bool(await pool.fetchval('''SELECT 1 FROM powerx_ai_jobs WHERE id=$1
         AND lease_token=$2 AND tool_index=$3 AND phase='tool_running' AND status='running'
-        AND lease_until>clock_timestamp() AND NOT cancel_requested
-        AND ($4 <> 'install_library' OR NOT design_locked)''',
-        task['job_id'], task['parent_lease'], task['tool_index'], task['operation']))
+        AND lease_until>clock_timestamp() AND NOT cancel_requested''',
+        task['job_id'], task['parent_lease'], task['tool_index']))
 
 
 async def finish(pool, task, result) -> bool:
@@ -162,5 +159,4 @@ async def finish(pool, task, result) -> bool:
         FROM powerx_ai_jobs j WHERE t.job_id=$1 AND t.request_id=$2 AND t.status='running'
           AND j.id=t.job_id AND j.lease_token=t.parent_lease AND j.tool_index=t.tool_index
           AND j.phase='tool_running' AND j.status='running' AND NOT j.cancel_requested
-          AND (t.operation <> 'install_library' OR NOT j.design_locked)
           AND j.lease_until>clock_timestamp() RETURNING 1''', task['job_id'], task['request_id'], raw))

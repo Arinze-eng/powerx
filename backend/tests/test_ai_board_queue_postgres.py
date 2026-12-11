@@ -83,8 +83,11 @@ def test_board_queue_fences_requests_and_never_replays_a_running_build(monkeypat
 
             await pool.execute("UPDATE powerx_ai_jobs SET tool_index=1 WHERE id='job'")
             await pool.execute("UPDATE powerx_ai_jobs SET design_locked=true WHERE id='job'")
-            with pytest.raises(jobs.LostLease):
-                await asyncio.wait_for(await submit(index=1, operation='install_library'), 2)
+            locked_request = await submit(index=1, operation='install_library')
+            locked_task = await claim_one()
+            assert locked_task['operation'] == 'install_library'
+            assert await board_queue.finish(pool, locked_task, {'ok': True, 'data': 'locked install'})
+            assert (await asyncio.wait_for(locked_request, 2))['data'] == 'locked install'
             await pool.execute("UPDATE powerx_ai_jobs SET design_locked=false WHERE id='job'")
             next_request = await submit(index=1, operation='install_library')
             next_task = await claim_one()

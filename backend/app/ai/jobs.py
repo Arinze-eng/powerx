@@ -211,7 +211,7 @@ _UNLOCK_PATTERNS = tuple(_js_regex(p) for p in (
     r"\b(change|modify|edit|redesign|rework) the (design|circuit|build|parts|wiring)\b.*\b(now|again)\b",
 ))
 _MUTATING_TOOLS = frozenset({"add_board", "move_board", "remove_board", "add_component",
-                             "set_property", "move_component", "remove_component", "add_wire", "remove_wire", "install_library"})
+                             "set_property", "move_component", "remove_component", "add_wire", "remove_wire"})
 _LOCKED_MESSAGE = ("The design is locked: the user asked to keep it as is. Do not change parts, values or wires. "
                    "Report the readings and what you would change instead.")
 
@@ -812,8 +812,6 @@ async def _execute(pool, job):
             if board_operation:
                 if job['mode'] != 'act' or not _skill_loaded(job['messages']):
                     result = {"ok": False, "error": "Board operations require Act mode and the component skill."}
-                elif name == "install_library" and job.get("design_locked", False):
-                    result = {"ok": False, "error": _LOCKED_MESSAGE}
                 elif name == "install_library" and not offline_library_install_enabled():
                     result = {"ok": False, "error": "Offline Arduino library activation is not enabled."}
                 elif analog_operation and not analog_snapshot_enabled():
