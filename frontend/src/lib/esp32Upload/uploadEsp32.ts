@@ -30,10 +30,17 @@ export interface Esp32UploadInfo {
 }
 
 export interface Esp32UploadDeps {
-  /** Reset the board into its download mode and connect. Throws Esp32UploadError. */
-  connect(reset: ResetMode, log: (line: string) => void): Promise<Esp32Session>;
+  /**
+   * Reset the board into its download mode and connect. Throws Esp32UploadError.
+   * `eraseAll` is the user's chip-erase choice, carried through so the flasher
+   * can erase before writing; implementations that cannot honour it may ignore
+   * the third argument.
+   */
+  connect(reset: ResetMode, log: (line: string) => void, eraseAll?: boolean): Promise<Esp32Session>;
   /** Final go-ahead, before any reset. False aborts with nothing touched. */
   confirm(info: Esp32UploadInfo): Promise<boolean>;
+  /** Erase the whole chip first, not just the regions being written. */
+  eraseAll?: boolean;
   onStatus?(message: string): void;
 }
 
@@ -73,7 +80,9 @@ export async function uploadEsp32(
   deps.onStatus?.(`Connecting to ${spec.label}…`);
   let session: Esp32Session;
   try {
-    session = await deps.connect(reset, (line) => deps.onStatus?.(line));
+    // The erase choice has to reach the flasher at connect time: esptool
+    // performs the chip erase inside the session it opens.
+    session = await deps.connect(reset, (line) => deps.onStatus?.(line), deps.eraseAll === true);
   } catch (error) {
     throw asUploadError(error, 'sync', false);
   }

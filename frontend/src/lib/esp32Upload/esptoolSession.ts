@@ -26,6 +26,15 @@ function meaningful(line: string): string | null {
   return text && !/^\.+$/.test(text) ? text : null;
 }
 
+export interface ConnectOptions {
+  /**
+   * Erase the whole flash chip before writing, not just the regions in
+   * `parts`. The dialog offers it as "Erase flash on upload": what the board
+   * kept (WiFi credentials, files, preferences) goes too. Default false.
+   */
+  eraseAll?: boolean;
+}
+
 /**
  * Reset the board into its download mode, connect, and return a session for
  * the chip it reports. The port must be closed when this is called; esptool
@@ -35,6 +44,7 @@ export async function connectEsp32(
   port: SerialPortLike,
   reset: ResetMode,
   log: (line: string) => void,
+  options: ConnectOptions = {},
 ): Promise<Esp32Session> {
   const esp = await import('esptool-js');
   const transport = new esp.Transport(port as unknown as SerialPort);
@@ -67,7 +77,10 @@ export async function connectEsp32(
         flashMode: 'keep',
         flashFreq: 'keep',
         flashSize: 'keep',
-        eraseAll: false,
+        // The caller's choice, not a hardcoded false: the dialog's "Erase
+        // flash on upload" box was computed and passed all the way down, then
+        // dropped here, so ticking it changed nothing on the board.
+        eraseAll: options.eraseAll === true,
         compress: true,
         reportProgress: (fileIndex, written, total) => onProgress?.(fileIndex, written, total),
       });

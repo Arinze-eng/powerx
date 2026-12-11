@@ -215,8 +215,41 @@ describe('Intel HEX parser', () => {
 
   it('refuses Mega data at or above the bootloader limit', () => {
     const mega = AVR_BOARDS['arduino-mega'];
-    const text = `${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0xc000, [1])}\n${EOF}`;
+    // The shipped stk500boot_v2_mega2560.hex starts at 0x3E000, which is the
+    // core's upload.maximum_size (253952). A byte at the boundary is refused.
+    const text = `${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0xe000, [1])}\n${EOF}`;
     expect(() => parseIntelHex(text, mega.flashSize, mega.protectedFrom)).toThrow(/bootloader area/);
+  });
+
+  it('still accepts Mega data just below the bootloader', () => {
+    const mega = AVR_BOARDS['arduino-mega'];
+    // 0x3DFFF is the last program byte; it must parse. This is the 8 KiB the
+    // old 0x3C000 limit wrongly refused.
+    const text = `${record(0x04, 0, [0x00, 0x03])}\n${record(0x00, 0xdff0, [0xaa])}\n${EOF}`;
+    const image = parseIntelHex(text, mega.flashSize, mega.protectedFrom);
+    expect(image.data[0x3dff0]).toBe(0xaa);
+  });
+
+  it('reserves 2 KiB on the Nano and only 512 B on the Uno', () => {
+    const uno = AVR_BOARDS['arduino-uno'];
+    const nano = AVR_BOARDS['arduino-nano'];
+    // Uno BOOTSZ reserves 512 B (boot at 0x7E00); the Nano's 2 KiB fuses put it
+    // at 0x7800, so the Nano actually has LESS program space despite the same
+    // chip and bootloader hex. A byte at 0x7A00 fits the Uno and overruns the Nano.
+    expect(uno.protectedFrom).toBe(0x7e00);
+    expect(nano.protectedFrom).toBe(0x7800);
+    expect(uno.flashSize - uno.protectedFrom).toBe(512);
+    expect(nano.flashSize - nano.protectedFrom).toBe(2048);
+    const text = `${record(0x00, 0x7a00, [0xaa])}\n${EOF}`;
+    expect(parseIntelHex(text, uno.flashSize, uno.protectedFrom).data[0x7a00]).toBe(0xaa);
+    expect(() => parseIntelHex(text, nano.flashSize, nano.protectedFrom)).toThrow(/bootloader area/);
+  });
+
+  it('matches the core upload.maximum_size for every AVR board', () => {
+    // Values from ArduinoCore-avr boards.txt: 32256 / 30720 / 253952.
+    expect(AVR_BOARDS['arduino-uno'].protectedFrom).toBe(32256);
+    expect(AVR_BOARDS['arduino-nano'].protectedFrom).toBe(30720);
+    expect(AVR_BOARDS['arduino-mega'].protectedFrom).toBe(253952);
   });
 });
 

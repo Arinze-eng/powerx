@@ -11,8 +11,9 @@ import {
 import { Esp32UploadError } from '../../lib/esp32Upload/errors';
 import { MAX_ESP32_IMAGE_BYTES, prepareEsp32Image } from '../../lib/esp32Upload/image';
 import { confirmText, displayName } from '../../lib/esp32Upload/uploadPrompt';
-import { describeEsp32Port, identifyEsp32Port } from '../../lib/esp32Upload/usbPortIdentity';
+import { describeEsp32Port, esp32PortMismatch, identifyEsp32Port } from '../../lib/esp32Upload/usbPortIdentity';
 import { usbIdsOf } from '../../lib/avrUpload/usbPortIdentity';
+import { knownPorts } from '../../lib/avrUpload/grantedPort';
 import { uploadEsp32 } from '../../lib/esp32Upload/uploadEsp32';
 import { connectEsp32 } from '../../lib/esp32Upload/esptoolSession';
 import './Esp32UploadDialog.css';
@@ -53,6 +54,10 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
   const [source, setSource] = useState<Source>('canvas');
   const [localImage, setLocalImage] = useState<LocalImage | null>(null);
   const [busy, setBusy] = useState(false);
+  // Erase the whole flash chip before writing: the board's saved WiFi
+  // credentials, files and preferences go too. Off by default; only a real
+  // Web Serial flasher can do it.
+  const [eraseAll, setEraseAll] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const canvasBoards = useSimulatorStore((s) => s.boards);
@@ -124,10 +129,23 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
     const selectedReset = reset;
 
     busyRef.current = true;
-    setBusy(true); setError(''); setStatus('Choose the serial port for the board…');
+    setBusy(true); setError(''); setStatus('Looking for a board already connected to this page…');
     try {
-      const chosen: SerialPortLike = await serial.requestPort();
-      // Read after the picker, so requestPort stays the first await. A hint only: the chip check decides.
+      // Reuse a port this page may already open (an ESP32 plugged in before the
+      // tab opened, or flashed once here) instead of showing the picker on
+      // every upload. A port whose ids name a different board is skipped; the
+      // flasher's chip check still guards the write.
+      let chosen: SerialPortLike | null = null;
+      const granted = await knownPorts(serial, identifyEsp32Port);
+      const matches = granted.filter((entry) => esp32PortMismatch(board, selectedReset, entry.identity) === null);
+      if (matches.length > 0) {
+        chosen = matches[0].port;
+        setStatus(`Found the board already connected: ${describeEsp32Port(matches[0].identity)}.`);
+      } else {
+        setStatus('Choose the serial port for the board…');
+        // A hint only: the chip check decides.
+        chosen = await serial.requestPort();
+      }
       const port = identifyEsp32Port(usbIdsOf(chosen));
       setStatus(describeEsp32Port(port));
       let image: Uint8Array;
@@ -144,8 +162,9 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
         image = localImage!.bytes;
       }
       const result = await uploadEsp32(board, image, {
-        connect: (mode, log) => connectEsp32(chosen, mode, log),
+        connect: (mode, log, eraseAll) => connectEsp32(chosen, mode, log, { eraseAll }),
         confirm: async (info) => window.confirm(confirmText(info, sourceName, board, port)),
+        eraseAll,
         onStatus: (message) => setStatus(displayName(message)),
       }, selectedReset);
       const relocated = result.bootloaderRelocatedFrom !== null
@@ -193,6 +212,14 @@ export function Esp32UploadDialog({ onClose }: { onClose: () => void }) {
         <select id="esp32-upload-reset" value={reset} disabled={busy || !board} onChange={(e) => setReset(e.target.value as ResetMode)}>
           {RESET_MODES.map((mode) => <option key={mode} value={mode}>{RESET_LABELS[mode]}</option>)}
         </select>
+        <label className="esp32-upload-radio">
+          <input
+            type="checkbox"
+            checked={eraseAll}
+            disabled={busy || !board}
+            onChange={(e) => setEraseAll(e.target.checked)}
+          /> Erase the whole flash first (wipes saved WiFi credentials, files and preferences)
+        </label>
         <p className="esp32-upload-warning">The chip is checked before anything is written, but a wrong board choice still costs a retry.</p>
       </section>
 

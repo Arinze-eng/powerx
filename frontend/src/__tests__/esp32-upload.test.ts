@@ -248,6 +248,11 @@ function deps(session: Esp32Session, overrides: Partial<{ confirm: ConfirmFn; co
   };
 }
 
+/** The third `connect` argument: the user's chip-erase choice. */
+function erasedChoice(mock: { mock: { calls: unknown[][] } }, call = 0): unknown {
+  return mock.mock.calls[call]?.[2];
+}
+
 describe('uploadEsp32', () => {
   it('writes bootloader, partition table, then app, resets the board and closes the port', async () => {
     const { session, log, written } = fakeSession();
@@ -257,19 +262,28 @@ describe('uploadEsp32', () => {
     expect(log).toEqual(['write', 'reset', 'close']);
     expect(result.resetError).toBeNull();
     expect(result.parts).toBe(3);
-    expect(d.connect).toHaveBeenCalledWith('auto', expect.any(Function));
+    expect(d.connect).toHaveBeenCalledWith('auto', expect.any(Function), false);
+    // Nothing asked for a chip erase, so the flasher must not erase the chip.
+    expect(erasedChoice(d.connect)).toBe(false);
+  });
+
+  it('carries the user chip-erase choice through to the flasher', async () => {
+    const { session } = fakeSession();
+    const d = { ...deps(session), eraseAll: true };
+    await uploadEsp32('esp32', merged({ chipId: 0 }), d);
+    expect(erasedChoice(d.connect)).toBe(true);
   });
 
   it('uses the board default reset mode, and the user override when given', async () => {
     const { session } = fakeSession({ chipName: 'ESP32-S3' });
     const d = deps(session);
     await uploadEsp32('xiao-esp32-s3', merged({ chipId: 9, bootAt: 0 }), d);
-    expect(d.connect).toHaveBeenLastCalledWith('native-usb', expect.any(Function));
+    expect(d.connect).toHaveBeenLastCalledWith('native-usb', expect.any(Function), false);
 
     const second = fakeSession();
     const d2 = deps(second.session);
     await uploadEsp32('esp32', merged({ chipId: 0 }), d2, 'manual');
-    expect(d2.connect).toHaveBeenLastCalledWith('manual', expect.any(Function));
+    expect(d2.connect).toHaveBeenLastCalledWith('manual', expect.any(Function), false);
   });
 
   it('refuses a bad image before asking for confirmation or touching the board', async () => {

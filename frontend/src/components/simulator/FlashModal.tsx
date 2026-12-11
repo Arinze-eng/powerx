@@ -371,6 +371,9 @@ export const FlashModal = ({
           fqbn: hwFqbn,
           programFormat: fmt,
           programData,
+          // Only the ESP32 route acts on it: the same box that drives the web
+          // flasher's chip erase must reach the desktop one too.
+          eraseAll: canErase && eraseAll,
         })) {
           if (ev.phase === 'done') {
             if (ev.success) {

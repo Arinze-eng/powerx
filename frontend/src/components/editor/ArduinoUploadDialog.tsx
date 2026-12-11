@@ -8,7 +8,8 @@ import { AVR_BOARDS, type AvrBoardKind } from '../../lib/avrUpload/boards';
 import { parseIntelHex, pagesToWrite } from '../../lib/avrUpload/intelHex';
 import { uploadAvrHex } from '../../lib/avrUpload/uploadAvr';
 import { WebSerialLink, getSerial, type SerialPortLike } from '../../lib/avrUpload/webSerialLink';
-import { describePort, identifyPort, usbIdsOf } from '../../lib/avrUpload/usbPortIdentity';
+import { describePort, identifyPort, usbIdsOf, avrPortMatchRank } from '../../lib/avrUpload/usbPortIdentity';
+import { knownPorts, idsFrom } from '../../lib/avrUpload/grantedPort';
 import { confirmText, displayName } from '../../lib/avrUpload/uploadPrompt';
 import './ArduinoUploadDialog.css';
 
@@ -72,11 +73,29 @@ export function ArduinoUploadDialog({ onClose }: { onClose: () => void }) {
     const sourceName = target ? `${target.name || spec.label} on the canvas` : localHex!.name;
 
     busyRef.current = true;
-    setBusy(true); setError(''); setStatus('Choose the serial port for the board…');
+    setBusy(true); setError(''); setStatus('Looking for a board already connected to this page…');
     try {
-      const chosen: SerialPortLike = await serial.requestPort();
-      // No USB filter: a clone or a bridge chip must stay selectable, and the
-      // ids are only a hint. Read after the picker, so requestPort stays first.
+      // A board this page has already been granted (plugged in before the tab
+      // opened, or flashed once in this tab) is found without the picker:
+      // requestPort() would show the chooser on every upload. Ports whose ids
+      // name a DIFFERENT Arduino are skipped, so this can never quietly grab
+      // the wrong board; anything less certain falls through to the picker.
+      let chosen: SerialPortLike | null = null;
+      const granted = await knownPorts(serial);
+      const candidates = granted
+        .map((entry) => ({ entry, rank: avrPortMatchRank(board, entry.ids) }))
+        .filter((c) => c.rank > 0)
+        .sort((a, b) => b.rank - a.rank);
+      if (candidates.length > 0) chosen = candidates[0].entry.port;
+      if (chosen) {
+        const ids = idsFrom(chosen);
+        setStatus(`Found the board already connected: ${describePort(identifyPort(ids))}.`);
+      } else {
+        setStatus('Choose the serial port for the board…');
+        // No USB filter: a clone or a bridge chip must stay selectable, and the
+        // ids are only a hint. Read after the picker, so requestPort stays first.
+        chosen = await serial.requestPort();
+      }
       const port = identifyPort(usbIdsOf(chosen));
       setStatus(describePort(port));
       let hex: string;

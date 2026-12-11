@@ -90,3 +90,24 @@ export function portMismatch(board: AvrBoardKind, identity: PortIdentity): strin
   return `The port reports an ${identity.label}, but ${AVR_BOARDS[board].label} is selected. ` +
     'Go back and change the board if the port is the one you mean to use.';
 }
+
+/**
+ * How well a port's ids fit the selected board, for skipping the picker.
+ *
+ *   2 = the ids name this exact board (an official Uno port for the Uno)
+ *   1 = the ids cannot contradict it (a CH340/FTDI/CP210x bridge, or an
+ *       Arduino id for another model): the bootloader signature decides
+ *   0 = the ids name a different board outright
+ *
+ * Only rank 2 or 1 ports are reused without asking; anything else falls back
+ * to the browser's picker, because flashing the wrong board is worse than one
+ * extra click.
+ */
+export function avrPortMatchRank(board: AvrBoardKind, ids: UsbIds | null): 0 | 1 | 2 {
+  const identity = identifyPort(ids);
+  if (identity.kind === 'official') return identity.board === board ? 2 : 0;
+  if (identity.kind === 'bridge') return 1;
+  // No ids, or an Arduino board this table does not know: the signature check
+  // still guards the write, so it is usable but never preferred over a match.
+  return 1;
+}

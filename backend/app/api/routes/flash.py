@@ -40,6 +40,16 @@ from typing import AsyncIterator
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from app.services.esp32_upload import (
+    OTA_DATA_OFFSET,
+    apply_boot_app0,
+    build_command,
+    chip_for_fqbn,
+    image_looks_merged,
+    progress_from_line,
+    resolve_esptool,
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -124,9 +134,14 @@ async def flash_upload(
     port: str = Form(..., description="Serial port: COM3 / /dev/ttyUSB0 / /dev/cu.*"),
     fqbn: str = Form(..., description="arduino-cli FQBN (board target)"),
     program_format: str = Form(..., description="hex / bin / uf2 / elf"),
+    erase_all: bool = Form(False, description="Erase the whole flash chip first (ESP32)"),
     program: UploadFile = File(..., description="The compiled sketch bytes"),
 ) -> StreamingResponse:
     """Stream-flash `program` to `port` using `arduino-cli upload`.
+
+    ESP32 boards go through esptool instead: the esp32 core's upload pattern
+    needs the bootloader, partition table and app as separate files, which a
+    single uploaded file cannot provide (see `services/esp32_upload.py`).
 
     Returns an SSE stream of `{phase, line?, progress?, success?, error?}`
     events. The frontend modal consumes the stream line-by-line.
@@ -221,8 +236,17 @@ async def flash_upload(
             yield _sse({"phase": "queued", "line": f"Waiting for prior flash on {port}..."})
         async with lock:
             try:
-                async for event in _run_flash(cli, port, fqbn, tmp_path):
-                    yield _sse(event)
+                if fqbn.startswith("esp32:esp32:"):
+                    # ESP32 gets its own path: `arduino-cli upload -i` cannot
+                    # write the four-artifact image the core's upload pattern
+                    # expects (see services/esp32_upload.py).
+                    async for event in _run_esp32_flash(
+                        port, fqbn, tmp_path, erase_all=erase_all,
+                    ):
+                        yield _sse(event)
+                else:
+                    async for event in _run_flash(cli, port, fqbn, tmp_path):
+                        yield _sse(event)
             finally:
                 tmp_path.unlink(missing_ok=True)
 
@@ -305,6 +329,104 @@ async def _run_flash(
         yield _done(
             False,
             error=f"arduino-cli upload exited {rc}",
+            elapsed_ms=elapsed_ms,
+        )
+
+
+async def _run_esp32_flash(
+    port: str, fqbn: str, program: Path, *, erase_all: bool,
+) -> AsyncIterator[dict]:
+    """Write a merged ESP32 flash image with esptool, streaming progress.
+
+    Not arduino-cli: the esp32 core's upload pattern wants four separate files
+    from the build directory, so a single `-i` file cannot be uploaded (the
+    bootloader/partition/app split is read from `{build.path}`). The merge the
+    compile step already produced is written in one pass instead.
+    """
+    started = time.monotonic()
+    chip = chip_for_fqbn(fqbn)
+
+    image = program.read_bytes()
+    if not image_looks_merged(image):
+        yield _done(
+            False,
+            error=(
+                "This .bin is an app image alone, not a merged flash image. "
+                "ESP32 uploads need the merged image (bootloader + partition "
+                "table + app); rebuild the sketch and flash again."
+            ),
+            elapsed_ms=0,
+        )
+        return
+
+    esptool = resolve_esptool()
+    if esptool is None:
+        yield _done(
+            False,
+            error=(
+                "esptool is not installed on this host, so the ESP32 cannot be "
+                "flashed. Install it (pip install esptool) or make the bundled "
+                "one available (ARDUINO_DIRECTORIES_DATA / ESPTOOL_BIN)."
+            ),
+            elapsed_ms=0,
+        )
+        return
+
+    # otadata (boot_app0) from the core, when the image left it erased.
+    merged = apply_boot_app0(image, chip)
+    with_ota = len(merged) != len(image)
+    target = program
+    if with_ota:
+        target = program.with_name(program.stem + "-with-boot-app0" + program.suffix)
+        target.write_bytes(merged)
+
+    cmd = build_command(
+        esptool, chip, port, target, erase_all=erase_all,
+    )
+    yield {"phase": "starting", "line": f"$ {' '.join(cmd)}"}
+    if with_ota:
+        yield {
+            "phase": "starting",
+            "line": f"otadata written at 0x{OTA_DATA_OFFSET:04X} from the core's boot_app0.bin",
+        }
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+    except FileNotFoundError as exc:
+        yield _done(False, error=f"could not start esptool: {exc}",
+                    elapsed_ms=int((time.monotonic() - started) * 1000))
+        return
+
+    assert proc.stdout is not None
+    try:
+        async for raw in proc.stdout:
+            line = raw.decode(errors="replace").rstrip("\r\n")
+            if not line:
+                continue
+            event: dict = {"phase": "writing", "line": line}
+            pct = progress_from_line(line)
+            if pct is not None:
+                event["progress"] = pct
+            yield event
+        rc = await proc.wait()
+    finally:
+        if target is not program:
+            target.unlink(missing_ok=True)
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if rc == 0:
+        yield _done(True, elapsed_ms=elapsed_ms)
+    else:
+        yield _done(
+            False,
+            error=(
+                f"esptool exited {rc}. If the board did not answer, hold BOOT, "
+                "tap RESET, release BOOT, then flash again."
+            ),
             elapsed_ms=elapsed_ms,
         )
 

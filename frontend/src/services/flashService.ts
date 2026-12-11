@@ -36,6 +36,9 @@ export interface FlashRequest {
    *  ESP32 / RP2040 return binary. The store keeps it as a string
    *  either way - we wrap it in a Blob for the multipart upload. */
   programData: string;
+  /** Erase the whole flash chip before writing (ESP32). Ignored by
+   *  the AVR/RP2040 uploaders, which have no such step. */
+  eraseAll?: boolean;
 }
 
 /**
@@ -68,6 +71,9 @@ export async function* streamFlash(req: FlashRequest): AsyncGenerator<FlashEvent
   fd.append('port', req.port);
   fd.append('fqbn', req.fqbn);
   fd.append('program_format', req.programFormat);
+  // The ESP32 route erases the chip before writing when this is set; every
+  // other family ignores it (there is no such step on AVR / RP2040).
+  if (req.eraseAll) fd.append('erase_all', 'true');
   // The compile endpoint returns Intel HEX as plain text but
   // binary formats (.bin / .uf2) as base64 to keep the JSON safe.
   // For binary we MUST decode before posting - otherwise the form
