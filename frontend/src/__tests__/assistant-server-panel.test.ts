@@ -23,6 +23,7 @@ vi.mock('../lib/aiApi', () => ({
 }));
 vi.mock('../lib/assistantJobsApi', async (importOriginal) => ({
   validBrowserStep: (await importOriginal<typeof import('../lib/assistantJobsApi')>()).validBrowserStep,
+  assistantBrowserStepKind: (await importOriginal<typeof import('../lib/assistantJobsApi')>()).assistantBrowserStepKind,
   assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel, claimBrowserStep: mocks.claim, submitBrowserResult: mocks.result },
   isTerminalAssistantJob: (s: string) => ['completed', 'failed', 'cancelled', 'canceled'].includes(s),
   validAssistantJobWorkspace: (v: unknown) => !!v,
@@ -511,7 +512,7 @@ describe('checkpoint geometry normalization', () => {
 describe('intermediary browser handoff', () => {
   const pending = { ...view('waiting_browser'), workspace: null, workspace_revision: 'rev-1',
     browser_step: { id: 'step-1', revision: 'rev-1', seconds: 3 } };
-  const checkpoint = { ...pending, workspace: { ...workspace, active_board_id: 'board-1' } };
+  const checkpoint = { ...pending, workspace: { ...workspace, active_board_id: 'board-1', boards_json: JSON.stringify([{ id: 'board-1', boardKind: 'arduino-uno' }]) } };
   const baseline = () => JSON.stringify({ name: 'snapshot', file_groups: [], wires_json: '[]', code: '', active_board_id: 'board-1' });
   async function returnToEditor({ linked = true } = {}) {
     await act(async () => root.unmount());
@@ -532,6 +533,88 @@ describe('intermediary browser handoff', () => {
     expect(mocks.claim.mock.invocationCallOrder[0]).toBeLessThan(mocks.load.mock.invocationCallOrder[0]);
     expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.any(Object), expect.any(Function), expect.any(AbortSignal), expect.any(Number));
     expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, serial: 'boot\n' }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it.each([['esp32', true], ['arduino-uno', false]])('handles ESP compile-only steps safely for %s', async (boardKind, allowed) => {
+    const step = { ...pending.browser_step, kind: 'esp_compile_v1' };
+    const esp = { ...pending, browser_step: step };
+    const espCheckpoint = { ...checkpoint, browser_step: step,
+      workspace: { ...checkpoint.workspace, boards_json: JSON.stringify([{ id: 'board-1', boardKind }]) } };
+    mocks.checkpoint.mockResolvedValue(espCheckpoint);
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 1800 });
+    let release!: (result: { ok: boolean; error: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.latest.mockResolvedValue({ job: esp }); mocks.get.mockResolvedValue(esp);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    await click('Open assistant');
+    expect(container.textContent).toContain('Waiting for ESP GitHub Actions compile-only step');
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    if (allowed) {
+      expect(container.textContent).toContain('Running ESP GitHub Actions compile only');
+      expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.any(Object), expect.any(Function), expect.any(AbortSignal), expect.any(Number));
+      await act(async () => { release({ ok: false, error: 'Compile-only succeeded; no serial observed.' }); });
+      expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: 'Compile-only succeeded; no serial observed.' }, 'owner-token', expect.any(AbortSignal));
+    } else {
+      expect(mocks.runBrowser).not.toHaveBeenCalled();
+      expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.stringContaining('does not match') }, 'owner-token', expect.any(AbortSignal));
+    }
+  });
+
+  it('routes a kindless ESP step to the compile-only path without the simulation time budget', async () => {
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, workspace: { ...checkpoint.workspace,
+      boards_json: JSON.stringify([{ id: 'other', boardKind: 'arduino-uno' }, { id: 'board-1', boardKind: 'esp32-s3' }]) } });
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 1800 });
+    let release!: (result: { ok: boolean; error: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    await click('Open assistant');
+    expect(container.textContent).toContain('Running ESP GitHub Actions compile only');
+    expect(container.textContent).not.toContain('Building and observing serial');
+    expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.objectContaining({ activeBoardId: 'board-1' }), expect.any(Function), expect.any(AbortSignal), expect.any(Number));
+    await act(async () => { release({ ok: false, error: 'Compile-only; no simulation was run.' }); });
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: 'Compile-only; no simulation was run.' }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it.each([
+    { active_board_id: null, boards_json: JSON.stringify([{ id: 'board-1', boardKind: 'esp32' }]) },
+    { active_board_id: 'missing', boards_json: JSON.stringify([{ id: 'board-1', boardKind: 'esp32' }]) },
+    { active_board_id: 'board-1', boards_json: JSON.stringify([{ id: 'board-1', boardKind: 'esp32' }, { id: 'board-1', boardKind: 'arduino-uno' }]) },
+  ])('does not claim or run for an ambiguous active board %#', async (bad) => {
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, workspace: { ...checkpoint.workspace, ...bad } });
+    await returnToEditor();
+    await click('Open assistant');
+    expect(container.textContent).toContain('no unambiguous active board');
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it('keeps an ESP compile alive under its 30-minute lease and rejects a late result after cancellation', async () => {
+    vi.useFakeTimers();
+    const step = { ...pending.browser_step, kind: 'esp_compile_v1' };
+    const esp = { ...pending, browser_step: step };
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: step,
+      workspace: { ...checkpoint.workspace, boards_json: JSON.stringify([{ id: 'board-1', boardKind: 'esp32' }]) } });
+    mocks.claim.mockResolvedValue({ lease_token: 'lease', lease_seconds: 1800 });
+    let release!: (result: { ok: boolean; error: string }) => void;
+    mocks.runBrowser.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await act(async () => root.unmount());
+    mocks.latest.mockResolvedValue({ job: esp }); mocks.get.mockResolvedValue(esp);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    const signal = mocks.runBrowser.mock.calls[0][4] as AbortSignal;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(signal.aborted).toBe(false);
+    mocks.get.mockResolvedValue({ ...esp, status: 'cancelled', browser_step: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release({ ok: false, error: 'compile-only' }); });
+    expect(mocks.result).not.toHaveBeenCalled();
   });
 
   it('claims and submits a read-only browser step without running a simulation', async () => {
@@ -609,7 +692,7 @@ describe('intermediary browser handoff', () => {
     expect(mocks.runBrowser).not.toHaveBeenCalled();
     expect(mocks.result).not.toHaveBeenCalled();
     await click('Open assistant');
-    expect(container.textContent).toContain('Waiting for browser simulation');
+    expect(container.textContent).toContain('Waiting for browser step');
   });
 
   it('does not repeat an uncertain claim', async () => {

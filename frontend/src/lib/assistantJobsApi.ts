@@ -4,16 +4,24 @@ import { getToken } from './authApi';
 import { ApiError, type AssistantMode, type ChatMessage } from './aiApi';
 import type { SimulationSnapshot } from './simulationHistoryApi';
 import { validReadOnlyStep, type AssistantReadOnlyStep } from './assistantBrowserReadOnly';
+import { BOARD_SUPPORTS_ESPIDF, type BoardKind } from '../types/board';
 
 const JOB_STATUSES = ['queued', 'running', 'waiting_browser', 'completed', 'failed', 'cancelled', 'canceled'];
 
+/** Kindless wire shape is shared by legacy simulation and ESP compile-only steps. */
 export interface AssistantAvrBrowserStep {
   id: string;
   seconds: number;
   revision: string;
   kind?: never;
 }
-export type AssistantBrowserStep = AssistantAvrBrowserStep | AssistantReadOnlyStep;
+export interface AssistantEspCompileStep {
+  id: string;
+  seconds: number;
+  revision: string;
+  kind: 'esp_compile_v1';
+}
+export type AssistantBrowserStep = AssistantAvrBrowserStep | AssistantReadOnlyStep | AssistantEspCompileStep;
 
 export interface AssistantBrowserResult {
   ok: boolean;
@@ -96,6 +104,11 @@ function validJob(value: unknown): value is AssistantJobView {
 export function validBrowserStep(value: unknown): value is AssistantBrowserStep {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const step = value as Record<string, unknown>;
+  if (step.kind === 'esp_compile_v1') {
+    return Object.keys(step).length === 4 && Object.keys(step).every(key => ['id', 'revision', 'seconds', 'kind'].includes(key)) &&
+      typeof step.id === 'string' && !!step.id && typeof step.revision === 'string' && !!step.revision &&
+      typeof step.seconds === 'number' && Number.isInteger(step.seconds) && step.seconds >= 1 && step.seconds <= 10;
+  }
   if ('kind' in step) return validReadOnlyStep(value);
   return Object.keys(step).every(key => ['id', 'revision', 'seconds'].includes(key)) &&
     typeof step.id === 'string' && !!step.id && typeof step.revision === 'string' && !!step.revision &&
@@ -209,4 +222,21 @@ export function validAssistantJobWorkspace(value: unknown): value is SimulationS
     } catch { return false; }
   }
   return true;
+}
+
+/** Resolve the wire step only against the exact active board in a validated checkpoint.
+ * The general snapshot converter deliberately falls back to the first board; that
+ * fallback is unsafe for deciding whether a browser operation may simulate.
+ */
+export function assistantBrowserStepKind(step: AssistantBrowserStep, workspace: unknown): 'readonly' | 'esp' | 'simulation' | 'mismatch' | 'invalid' {
+  if (!validBrowserStep(step) || !validAssistantJobWorkspace(workspace)) return 'invalid';
+  if (step.kind === 'readonly_v1') return 'readonly';
+  const activeId = workspace.active_board_id;
+  if (typeof activeId !== 'string' || !activeId || typeof workspace.boards_json !== 'string') return 'invalid';
+  const boards = JSON.parse(workspace.boards_json) as Array<{ id: string; boardKind: string }>;
+  const matches = boards.filter(board => board.id === activeId);
+  if (matches.length !== 1) return 'invalid';
+  const isEsp = BOARD_SUPPORTS_ESPIDF.has(matches[0].boardKind as BoardKind);
+  if (step.kind === 'esp_compile_v1') return isEsp ? 'esp' : 'mismatch';
+  return isEsp ? 'esp' : 'simulation';
 }

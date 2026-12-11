@@ -117,11 +117,9 @@ describe('existing browser Pico simulator handoff', () => {
     expect(await run()).toMatchObject({ ok: false, error: expect.stringContaining('Circuit verification') });
     expect(fetcher).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();
   });
-  it('refuses ESP and Linux Pi without compiling or starting a server QEMU bridge', async () => {
-    for (const kind of ['esp32', 'esp32-c3', 'raspberry-pi-4'] as const) {
-      f.board.boardKind = kind;
-      expect(await run()).toMatchObject({ ok: false, error: expect.stringContaining('Run') });
-    }
+  it('refuses Linux Pi without compiling or starting a server QEMU bridge', async () => {
+    f.board.boardKind = 'raspberry-pi-4';
+    expect(await run()).toMatchObject({ ok: false, error: expect.stringContaining('Run') });
     expect(fetcher).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();
   });
   it('fails closed for a prebuilt provider and incompatible firmware formats', async () => {

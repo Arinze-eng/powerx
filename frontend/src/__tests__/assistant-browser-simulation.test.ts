@@ -186,7 +186,7 @@ describe('single simulator lease operation', () => {
   });
 
   it('fails closed for unsupported boards and when the server compiler is unavailable', async () => {
-    fixtures.board.boardKind = 'esp32';
+    fixtures.board.boardKind = 'raspberry-pi-3';
     expect(await run()).toMatchObject({ ok: false });
     expect(fetcher).not.toHaveBeenCalled();
     fixtures.board.boardKind = 'arduino-uno';

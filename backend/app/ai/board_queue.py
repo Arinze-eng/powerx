@@ -83,7 +83,7 @@ async def submit_and_wait(pool, job, operation: str, arguments: str) -> dict | N
                                           operation, arguments, status)
         SELECT id, $2, lease_token, tool_index, $5, $6, 'queued' FROM powerx_ai_jobs
         WHERE id=$1 AND lease_token=$3 AND tool_index=$4 AND phase='tool_running'
-          AND status='running' AND lease_until>clock_timestamp() AND NOT cancel_requested
+          AND status IN ('running','intermediary_running') AND lease_until>clock_timestamp() AND NOT cancel_requested
         ON CONFLICT (job_id) DO UPDATE SET request_id=EXCLUDED.request_id,
             parent_lease=EXCLUDED.parent_lease, tool_index=EXCLUDED.tool_index,
             operation=EXCLUDED.operation, arguments=EXCLUDED.arguments, status='queued',
@@ -107,7 +107,7 @@ async def submit_and_wait(pool, job, operation: str, arguments: str) -> dict | N
         row = await pool.fetchrow('''SELECT j.cancel_requested, t.status, t.result
             FROM powerx_ai_jobs j JOIN powerx_ai_board_tools t ON t.job_id=j.id
             WHERE j.id=$1 AND t.request_id=$2 AND j.lease_token=$3
-              AND j.phase='tool_running' AND j.status='running'
+              AND j.phase='tool_running' AND j.status IN ('running','intermediary_running')
               AND j.lease_until>clock_timestamp()''', job['id'], request_id, job['lease_token'])
         if not row:
             raise LostLease()
@@ -134,7 +134,7 @@ async def claim(pool):
         SELECT t.job_id, j.owner_id, j.workspace, j.design_locked FROM powerx_ai_board_tools t
         JOIN powerx_ai_jobs j ON j.id=t.job_id
         WHERE t.status='queued' AND t.queued_at > clock_timestamp()-($1 * interval '1 second')
-          AND j.phase='tool_running' AND j.status='running' AND j.mode='act'
+          AND j.phase='tool_running' AND j.status IN ('running','intermediary_running') AND j.mode='act'
           AND t.tool_index=j.tool_index AND t.parent_lease=j.lease_token
           AND j.lease_until>clock_timestamp() AND NOT j.cancel_requested
         ORDER BY t.queued_at FOR UPDATE OF t SKIP LOCKED LIMIT 1)
@@ -144,7 +144,7 @@ async def claim(pool):
 
 async def parent_is_active(pool, task) -> bool:
     return bool(await pool.fetchval('''SELECT 1 FROM powerx_ai_jobs WHERE id=$1
-        AND lease_token=$2 AND tool_index=$3 AND phase='tool_running' AND status='running'
+        AND lease_token=$2 AND tool_index=$3 AND phase='tool_running' AND status IN ('running','intermediary_running')
         AND lease_until>clock_timestamp() AND NOT cancel_requested''',
         task['job_id'], task['parent_lease'], task['tool_index']))
 
@@ -158,5 +158,5 @@ async def finish(pool, task, result) -> bool:
     return bool(await pool.fetchval('''UPDATE powerx_ai_board_tools t SET status='done', result=$3::jsonb
         FROM powerx_ai_jobs j WHERE t.job_id=$1 AND t.request_id=$2 AND t.status='running'
           AND j.id=t.job_id AND j.lease_token=t.parent_lease AND j.tool_index=t.tool_index
-          AND j.phase='tool_running' AND j.status='running' AND NOT j.cancel_requested
+          AND j.phase='tool_running' AND j.status IN ('running','intermediary_running') AND NOT j.cancel_requested
           AND j.lease_until>clock_timestamp() RETURNING 1''', task['job_id'], task['request_id'], raw))

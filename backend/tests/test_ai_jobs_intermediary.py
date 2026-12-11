@@ -27,7 +27,9 @@ def test_browser_simulation_arguments(arguments, expected):
     ("arduino-uno", "arduino", True), ("arduino-nano", None, True),
     ("arduino-mega", "arduino", True), ("raspberry-pi-pico", "arduino", True),
     ("pi-pico-w", None, True), ("pi-pico-w", "arduino", True),
-    ("esp32", "arduino", False), ("raspberry-pi-3", "arduino", False),
+    *[(kind, "arduino", True) for kind in sorted(jobs._ESP_BOARD_KINDS)],
+    ("esp32", "micropython", False), ("esp32", "espidf", False),
+    ("raspberry-pi-3", "arduino", False),
     ("pi-pico-2", "arduino", False), ("raspberry-pi-pico", "micropython", False),
     ("arduino-uno", "micropython", False),
 ])
@@ -101,8 +103,53 @@ def test_oversized_valid_report_is_reduced_and_still_blocks_pico_retry(monkeypat
 def test_actual_intermediary_tool_description():
     tools = jobs._job_tools_for_mode("act", True, True)
     description = next(t["function"]["description"] for t in tools if t["function"]["name"] == jobs.BROWSER_SIM_TOOL)
-    assert all(s in description for s in ("Pico", "ESP", "Linux", "not supported"))
+    assert all(s in description for s in ("Pico", "ESP", "Linux", "not supported", "not simulation", "GitHub Actions"))
     assert "Linux Raspberry Pi boards are unsupported" in jobs._INTERMEDIARY_PROMPT
+    assert "successful ESP compile report is not a successful simulation" in jobs._INTERMEDIARY_PROMPT
+
+
+
+def test_esp_step_is_distinct_bound_and_compile_only():
+    workspace = {"active_board_id": "e", "boards_json": json.dumps([
+        {"id": "e", "boardKind": "esp32-s3", "languageMode": "arduino"}])}
+    job = {"workspace": workspace, "messages": [{"role": "assistant", "tool_calls": [
+        {"id": "call", "function": {"name": jobs.BROWSER_SIM_TOOL, "arguments": '{"seconds":3}'}}]}],
+        "tool_index": 0, "events": []}
+    step = {"id": "a" * 32, "seconds": 3, "kind": "esp_compile_v1"}
+    assert jobs._step_matches_call(job, step)
+    assert not jobs._step_matches_call(job, {**step, "seconds": True})
+    assert not jobs._step_matches_call(job, {**step, "kind": "other"})
+    report = jobs._browser_tool_checkpoint(job, {"ok": True}, browser_report=True)
+    data = json.loads(report["messages"][-1]["content"])
+    assert data == {"ok": True, "source": "unverified_browser_report", "operation": "compile", "simulation_performed": False}
+    assert jobs._esp_retry_blocked(report["messages"])
+    interrupted = jobs._browser_tool_checkpoint(job, {"ok": False, "error": jobs._BROWSER_INTERRUPTED})
+    assert jobs._esp_retry_blocked(interrupted["messages"])
+    unclaimed = jobs._browser_tool_checkpoint(job, {"ok": False, "error": jobs._BROWSER_UNCLAIMED})
+    assert not jobs._esp_retry_blocked(unclaimed["messages"])
+    job["workspace"] = {"active_board_id": "a", "boards_json": '[{"id":"a","boardKind":"arduino-uno"}]'}
+    assert not jobs._step_matches_call(job, step)
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_esp_view_uses_legacy_browser_step_shape(checkpoint):
+    stored_step = {"id": "a" * 32, "seconds": 3, "kind": "esp_compile_v1"}
+    workspace = {"active_board_id": "e", "boards_json": json.dumps([
+        {"id": "e", "boardKind": "esp32-s3", "languageMode": "arduino"}])}
+    row = {"id": "job", "status": "waiting_browser", "intermediary": True,
+           "workspace": workspace, "messages": [], "events": [], "error": None,
+           "browser_step": stored_step, "browser_revision": "b" * 32}
+    if checkpoint:
+        row["workspace_revision"] = "c" * 32
+    view = jobs._view(row)
+    assert view["browser_step"] == {"id": "a" * 32, "seconds": 3,
+                                     "revision": ("c" if checkpoint else "b") * 32}
+    assert jobs._browser_board_kind(view["workspace"]) == "esp32-s3"
+    assert stored_step == {"id": "a" * 32, "seconds": 3, "kind": "esp_compile_v1"}
+    # Existing typed read-only steps must retain their public discriminator.
+    row["browser_step"] = {"id": "d" * 32, "seconds": 0, "kind": "readonly_v1",
+                           "name": "read_live_measurements", "arguments": {}}
+    assert jobs._view(row)["browser_step"]["kind"] == "readonly_v1"
 
 
 def test_intermediary_job_browser_handoff(monkeypatch):
@@ -326,6 +373,73 @@ def test_intermediary_job_browser_handoff(monkeypatch):
             replies.append({"content": "Read reported."})
             await work()
             assert (await client.get(uri)).json()["workspace"] == body["workspace"]
+
+            # ESP uses the old browser-valid public shape, while the persisted
+            # discriminator retains compile-only validation and lease fences.
+            body["workspace"] = {**body["workspace"], "boards_json": json.dumps([
+                {"id": "pico", "boardKind": "esp32-s3", "activeFileGroupId": "pico", "languageMode": "arduino"}])}
+            uri, step = await park(call(simulate, "esp-compile"), call(simulate, "esp-repeat"))
+            assert set(step) == {"id", "seconds", "revision"}
+            persisted_step = json.loads(await pool.fetchval("SELECT browser_step FROM powerx_ai_jobs WHERE id=$1", uri.rsplit("/", 1)[-1]))
+            assert persisted_step == {"id": step["id"], "seconds": step["seconds"], "kind": "esp_compile_v1"}
+            checkpoint = (await client.get(uri, params={"checkpoint": True})).json()
+            assert checkpoint["browser_step"] == step and checkpoint["workspace"] == body["workspace"]
+            assert jobs._browser_board_kind(checkpoint["workspace"]) == "esp32-s3"
+            assert (await client.get(uri)).json()["browser_step"] == step
+            claim_request = {"step_id": step["id"], "revision": step["revision"]}
+            assert (await client.post(uri + "/browser-step/claim", json=claim_request, headers={"X-Owner": outsider})).status_code == 404
+            assert (await client.post(uri + "/browser-step/claim", json={**claim_request, "revision": "0" * 32})).status_code == 409
+            claim = await client.post(uri + "/browser-step/claim", json=claim_request)
+            assert claim.status_code == 200 and claim.json()["lease_seconds"] == 1800
+            assert (await client.post(uri + "/browser-step/claim", json=claim_request)).status_code == 409
+            payload = {"step_id": step["id"], "lease_token": claim.json()["lease_token"], "result": {"ok": True}}
+            assert (await client.post(uri + "/browser-step/result", json=payload, headers={"X-Owner": outsider})).status_code == 404
+            assert (await client.post(uri + "/browser-step/result", json={**payload, "lease_token": "0" * 32})).status_code == 409
+            assert (await client.post(uri + "/browser-step/result", json={**payload, "result": {"ok": True, "serial": "claimed simulation"}})).status_code == 422
+            assert (await client.post(uri + "/browser-step/result", json=payload)).status_code == 200
+            assert (await client.post(uri + "/browser-step/result", json=payload)).status_code == 409
+            replies.append({"content": "Compile reported; no simulation was performed."})
+            await work()
+            done = (await client.get(uri)).json()
+            outcome = json.loads(next(m for m in done["messages"] if m.get("tool_call_id") == "esp-compile")["content"])
+            assert outcome == {"ok": True, "source": "unverified_browser_report", "operation": "compile", "simulation_performed": False}
+            repeat = json.loads(next(m for m in done["messages"] if m.get("tool_call_id") == "esp-repeat")["content"])
+            assert repeat["error"] == jobs._ESP_RETRY_BLOCKED
+
+            # A legacy executor's unsupported-board failure is still accepted.
+            uri, step = await park(call(simulate, "esp-legacy-decline"))
+            claim = await client.post(uri + "/browser-step/claim", json={"step_id": step["id"], "revision": step["revision"]})
+            assert claim.status_code == 200 and claim.json()["lease_seconds"] == 1800
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": False, "error": "Browser does not support this board."}})).status_code == 200
+            replies.append({"content": "Browser did not support the board."})
+            await work()
+            done = (await client.get(uri)).json()
+            outcome = json.loads(next(m for m in done["messages"] if m.get("tool_call_id") == "esp-legacy-decline")["content"])
+            assert outcome == {"ok": False, "error": "Browser does not support this board.",
+                               "source": "unverified_browser_report", "operation": "compile", "simulation_performed": False}
+
+            # An older browser can read and cancel the job; a late claimed result
+            # is fenced even though the public step has no new discriminator.
+            uri, step = await park(call(simulate, "esp-cancel"))
+            claim_request = {"step_id": step["id"], "revision": step["revision"]}
+            claim = await client.post(uri + "/browser-step/claim", json=claim_request)
+            assert claim.status_code == 200 and claim.json()["lease_seconds"] == 1800
+            assert (await client.post(uri + "/cancel")).json()["status"] == "cancelled"
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": False, "error": "unsupported"}})).status_code == 409
+
+            uri, step = await park(call(simulate, "esp-expired"))
+            claim_request = {"step_id": step["id"], "revision": step["revision"]}
+            claim = await client.post(uri + "/browser-step/claim", json=claim_request)
+            assert claim.status_code == 200 and claim.json()["lease_seconds"] == 1800
+            await pool.execute("UPDATE powerx_ai_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", uri.rsplit("/", 1)[-1])
+            assert (await client.post(uri + "/browser-step/claim", json=claim_request)).status_code == 409
+            assert (await client.post(uri + "/browser-step/result", json={"step_id": step["id"],
+                "lease_token": claim.json()["lease_token"], "result": {"ok": True}})).status_code == 409
+            assert (await client.post(uri + "/cancel")).json()["status"] == "cancelled"
+            body["workspace"] = {**body["workspace"], "boards_json": json.dumps([
+                {"id": "pico", "boardKind": "pi-pico-w", "activeFileGroupId": "pico", "languageMode": "arduino"}])}
 
             # Cancellation also fences a live long Pico claim and late result.
             uri, step = await park(call(simulate, "pico-cancel"))

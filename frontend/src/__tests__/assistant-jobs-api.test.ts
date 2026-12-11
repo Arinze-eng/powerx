@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace } from '../lib/assistantJobsApi';
+import { assistantJobsApi, assistantBrowserStepKind, isTerminalAssistantJob, validAssistantJobWorkspace, validBrowserStep } from '../lib/assistantJobsApi';
 import { ApiError } from '../lib/aiApi';
 import { snapshotToWorkspacePayload } from '../utils/simulationSnapshot';
 
@@ -152,6 +152,40 @@ describe('assistant job API', () => {
     await expect(assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).rejects.toThrow('Account changed');
     await expect(assistantJobsApi.submitBrowserResult('a/b', step.id, 'lease', { ok: false }, 'owner')).rejects.toThrow('Account changed');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('validates the exact ESP step shape and accepts a 30-minute lease', async () => {
+    const step = { id: 's', revision: 'r', seconds: 3, kind: 'esp_compile_v1' as const };
+    expect(validBrowserStep(step)).toBe(true);
+    for (const bad of [
+      { ...step, extra: true }, { ...step, seconds: 0 }, { ...step, seconds: 11 },
+      { ...step, seconds: 1.5 }, { ...step, seconds: '3' }, { ...step, id: '' },
+      { ...step, revision: '' }, { ...step, kind: 'esp_compile_v2' },
+      { id: 's', seconds: 3, kind: 'esp_compile_v1' },
+    ]) expect(validBrowserStep(bad)).toBe(false);
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const job = { job_id: 'id', status: 'waiting_browser', workspace: null, messages: [], events: [], browser_step: step };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(job)))
+      .mockResolvedValueOnce(new Response('{"lease_token":"lease","lease_seconds":1800}'));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await assistantJobsApi.get('id')).browser_step).toEqual(step);
+    expect(await assistantJobsApi.claimBrowserStep('id', step, 'owner')).toEqual({ lease_token: 'lease', lease_seconds: 1800 });
+  });
+
+  it('classifies kindless steps only from the unique active board of a validated checkpoint', () => {
+    const step = { id: 's', seconds: 2.5, revision: 'r' };
+    const boards = [{ id: 'a', boardKind: 'arduino-uno' }, { id: 'b', boardKind: 'esp32-c3' }];
+    const saved = { ...workspace, active_board_id: 'b', boards_json: JSON.stringify(boards) };
+    expect(validBrowserStep(step)).toBe(true); // legacy positive finite duration remains valid
+    expect(assistantBrowserStepKind(step, saved)).toBe('esp');
+    expect(assistantBrowserStepKind(step, { ...saved, active_board_id: 'a' })).toBe('simulation');
+    expect(assistantBrowserStepKind(step, { ...saved, active_board_id: null })).toBe('invalid');
+    expect(assistantBrowserStepKind(step, { ...saved, active_board_id: 'missing' })).toBe('invalid');
+    expect(assistantBrowserStepKind(step, { ...saved, boards_json: JSON.stringify([...boards, { id: 'b', boardKind: 'arduino-uno' }]) })).toBe('invalid');
+    expect(assistantBrowserStepKind(step, { ...saved, wires_json: 'broken' })).toBe('invalid');
+    const tagged = { ...step, seconds: 3, kind: 'esp_compile_v1' as const };
+    expect(assistantBrowserStepKind(tagged, { ...saved, active_board_id: 'a' })).toBe('mismatch');
+    expect(assistantBrowserStepKind(tagged, saved)).toBe('esp');
   });
 
   it.each([

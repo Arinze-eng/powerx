@@ -31,7 +31,7 @@ import {
   type ExecutionLocation,
 } from '../../lib/aiApi';
 import { copyText } from '../../lib/clipboard';
-import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace, type AssistantJobView, type AssistantBrowserResult } from '../../lib/assistantJobsApi';
+import { assistantJobsApi, assistantBrowserStepKind, isTerminalAssistantJob, validAssistantJobWorkspace, type AssistantJobView, type AssistantBrowserResult } from '../../lib/assistantJobsApi';
 import { getToken } from '../../lib/authApi';
 import { buildSavePayload } from '../../utils/projectPayload';
 import { readLiveDraft, writeLiveDraft, clearLiveDraft, type AssistantLiveDraft } from '../../lib/assistantLiveDraft';
@@ -688,9 +688,15 @@ export function AssistantPanel() {
             }
             const snapshot = validAssistantJobWorkspace(checkpoint.workspace) ? snapshotToWorkspacePayload(checkpoint.workspace) : null;
             if (!snapshot || !isSimulatorComponents(snapshot.components)) {
-              setBrowserNotice('The browser checkpoint is invalid. No simulation was started.');
+              setBrowserNotice(step.kind === 'esp_compile_v1' ? 'The browser checkpoint is invalid. No ESP GitHub Actions compile was started.' : 'The browser checkpoint is invalid. No browser operation was started.');
               return;
             }
+            const stepKind = assistantBrowserStepKind(step, checkpoint.workspace);
+            if (stepKind === 'invalid') {
+              setBrowserNotice('The browser checkpoint has no unambiguous active board. No browser operation was started.');
+              return;
+            }
+            const espStep = stepKind === 'esp' || stepKind === 'mismatch';
             if (!mayApply()) { explainBlocked(); return; }
             if (browserCancelJob.current === id || browserController.current || hasBrowserAssistantTurn() || browserSimulationBlock()) return;
             const beforeClaim = liveWorkspaceFingerprint();
@@ -719,7 +725,7 @@ export function AssistantPanel() {
             // A lost claim response is uncertain: never claim the same step again locally.
             browserAttempt.current = { key, done: true };
             try {
-              setBrowserNotice('Requesting the browser step…');
+              setBrowserNotice(espStep ? 'Requesting the ESP GitHub Actions compile-only step…' : 'Requesting the browser step…');
               const lease = await assistantJobsApi.claimBrowserStep(id, step, owner, controller.signal);
               window.clearTimeout(leaseTimer);
               const leaseDeadline = started + lease.lease_seconds * 1000;
@@ -732,7 +738,7 @@ export function AssistantPanel() {
               try {
                 if (controller.signal.aborted || performance.now() >= operationDeadline || !stepCurrent() || !mayApply() ||
                     liveWorkspaceFingerprint() !== beforeClaim || hasBrowserAssistantTurn() || browserSimulationBlock()) {
-                  attempt.result = { ok: false, error: 'The linked editor changed or was busy before the simulation could start.' };
+                  attempt.result = { ok: false, error: espStep ? 'The linked editor changed or was busy before the ESP GitHub Actions compile could start.' : 'The linked editor changed or was busy before the simulation could start.' };
                 } else if (!applyCheckpoint(checkpoint, step.revision)) {
                   attempt.result = { ok: false, error: 'The matching checkpoint could not be loaded.' };
                 } else {
@@ -749,6 +755,13 @@ export function AssistantPanel() {
                     setBrowserNotice('Reading the linked workspace in this browser…');
                     attempt.result = await runAssistantBrowserReadOnly(step, matches, controller.signal);
                     if (!matches() || controller.signal.aborted) attempt.result = { ok: false, error: 'The read-only browser source changed or the operation was interrupted.' };
+                  } else if (espStep) {
+                    setBrowserNotice('Running ESP GitHub Actions compile only…');
+                    // This executor also supports AVR/Pico simulation. A mismatched
+                    // checkpoint must never turn a compile-only step into a run.
+                    attempt.result = stepKind === 'esp'
+                      ? await runAssistantBrowserSimulation(step.seconds, owner, snapshot, matches, controller.signal, operationDeadline)
+                      : { ok: false, error: 'The ESP GitHub Actions compile-only step does not match the active board.' };
                   } else {
                     setBrowserNotice('Building and observing serial in this browser…');
                     // The build can use 35s. Reserve 2s for setup/cleanup and
@@ -770,7 +783,7 @@ export function AssistantPanel() {
                   }
                 }
               } catch {
-                attempt.result = { ok: false, error: 'The browser could not run the linked simulation.' };
+                attempt.result = { ok: false, error: espStep ? 'The browser could not run the ESP GitHub Actions compile.' : 'The browser could not run the linked simulation.' };
               }
             } catch (err) {
               if (!ownerMatches()) return;
@@ -781,9 +794,9 @@ export function AssistantPanel() {
                 // These responses are returned before a claim is committed.
                 // Don't erase a marker subsequently written by another tab.
                 try { if (localStorage.getItem(marker) === markerValue) localStorage.removeItem(marker); } catch { /* stay conservative */ }
-                setBrowserNotice('The server rejected the browser claim before it was made. No simulation was started.');
+                setBrowserNotice(espStep ? 'The server rejected the claim. No ESP GitHub Actions compile was started.' : 'The server rejected the browser claim before it was made. No simulation was started.');
               } else {
-                setBrowserNotice('Could not confirm the browser claim. No simulation was started; it will not be retried while the server resolves its status.');
+                setBrowserNotice(espStep ? 'Could not confirm the claim. No ESP GitHub Actions compile was started; it will not be retried while the server resolves its status.' : 'Could not confirm the browser claim. No simulation was started; it will not be retried while the server resolves its status.');
               }
               return;
             } finally {
@@ -1520,19 +1533,19 @@ export function AssistantPanel() {
                   ? executionLocation === 'server'
                     ? 'Act mode: I can edit an offline workspace snapshot. I can check compilation for Arduino Uno, Nano, and Mega. Live simulation and some editor tools are unavailable.'
                     : executionLocation === 'intermediary'
-                      ? 'Act mode: I can edit a server snapshot and ask this browser to observe simulator serial output.'
+                      ? 'Act mode: I can edit a server snapshot, ask this browser to observe supported simulator serial output, or request an ESP GitHub Actions compile-only check.'
                       : 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
                   : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
-            {executionLocation === 'intermediary' && <div className="ai-note">The server runs the job and pauses for supported browser simulator checks (Arduino Uno, Nano, or Mega serial). Keep the linked editor tab visible; this drawer can be closed.</div>}
+            {executionLocation === 'intermediary' && <div className="ai-note">The server runs the job and pauses for supported browser simulator checks or ESP GitHub Actions compile-only checks. Keep the linked editor tab visible; this drawer can be closed.</div>}
             {executionLocation === 'server' && <div className="ai-note">Server jobs keep working after you close the browser. Committed edits appear in this editor while it is safe to sync; your newer edits are never overwritten automatically.</div>}
             {liveNotice && <div className="ai-note ai-note--error" role="alert">{liveNotice}</div>}
             {checkingJobs && <div className="ai-note">Checking assistant jobs…</div>}
             {job && (
               <div className="ai-note" role="status">
-                Server job: {job.status === 'waiting_browser' ? 'Waiting for browser simulation or read-only step' : job.status}
+                Server job: {job.status === 'waiting_browser' ? (job.browser_step?.kind === 'esp_compile_v1' ? 'Waiting for ESP GitHub Actions compile-only step' : 'Waiting for browser step') : job.status}
                 {job.status === 'waiting_browser' && <div>{browserNotice ?? 'Checking the linked editor and checkpoint…'}</div>}
                 {Array.isArray(job.events) && job.events.length > 0 && (
                   <div>Latest progress: {typeof job.events[job.events.length - 1] === 'string'

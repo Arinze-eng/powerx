@@ -2027,6 +2027,42 @@ async def _intermediary_compile_job(job_id: str, request: CompileRequest, files:
                        error="Raspberry Pi intermediary compile failed.")
 
 
+# Board/FQBN pairs accepted by the ESP intermediary handoff. Keep these in
+# sync with the editor's BOARD_KIND_FQBN mapping; menu options may follow the
+# three-part FQBN. Requiring both prevents a different board from using this
+# ESP-only entry point merely by supplying an ESP FQBN.
+_INTERMEDIARY_ESP_FQBNS = {
+    "esp32": "esp32:esp32:esp32",
+    "esp32-devkit-c-v4": "esp32:esp32:esp32",
+    "esp32-cam": "esp32:esp32:esp32cam",
+    "wemos-lolin32-lite": "esp32:esp32:lolin32-lite",
+    "esp32-s3": "esp32:esp32:esp32s3",
+    "xiao-esp32-s3": "esp32:esp32:xiao_esp32s3",
+    "arduino-nano-esp32": "esp32:esp32:nano_nora",
+    "esp32-c3": "esp32:esp32:esp32c3",
+    "xiao-esp32-c3": "esp32:esp32:xiao_esp32c3",
+    "aitewinrobot-esp32c3-supermini": "esp32:esp32:esp32c3",
+}
+
+
+@router.post("/intermediary/esp/start", response_model=CompileStartResponse,
+             dependencies=[Depends(auth_routes.require_auth_enabled), Depends(auth_routes.require_secure_jwt_secret)])
+async def compile_intermediary_esp_start(
+    request: CompileRequest, http_request: Request,
+    user: dict = Depends(auth_routes.require_user),
+):
+    """Use the regular Actions compile only while the admin has selected it."""
+    expected = _INTERMEDIARY_ESP_FQBNS.get(request.board_kind or "")
+    fqbn = ":".join(request.board_fqbn.strip().lower().split(":")[:3])
+    if expected is None or fqbn != expected:
+        raise HTTPException(status_code=422, detail="Intermediary ESP builds require a matching ESP board kind and FQBN.")
+    if await compiler_settings.get_compiler_location() != "browser":
+        raise HTTPException(status_code=409, detail="ESP32 GitHub Actions compilation is not selected by the administrator.")
+    # Revalidate rather than using model_copy(update=...), which skips validation.
+    actions_request = CompileRequest.model_validate({**request.model_dump(), "compile_backend": "github_actions"})
+    return await compile_start(actions_request, http_request, user_id=str(user["id"]))
+
+
 @router.post("/intermediary/start", response_model=CompileStartResponse,
              dependencies=[Depends(auth_routes.require_auth_enabled), Depends(auth_routes.require_secure_jwt_secret)])
 async def compile_intermediary_start(

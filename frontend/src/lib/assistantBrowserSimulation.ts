@@ -11,7 +11,7 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { verifyHexChecksum } from '../utils/hexParser';
 import { deviceFiles } from '../utils/projectOnlyFiles';
-import { BOARD_KIND_FQBN, type BoardInstance } from '../types/board';
+import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, type BoardInstance } from '../types/board';
 import { implicitBoardOptions } from '../types/boardOptions';
 import { manifestFieldFor } from '../services/compilation';
 import { isChipProgramFile } from '../services/romCompileService';
@@ -237,6 +237,66 @@ async function compilePico(board: BoardInstance, files: { name: string; content:
   }
 }
 
+// The dedicated ESP start endpoint enforces the admin's saved Actions selection;
+// status remains on the ordinary owner-scoped API. There is no cancellation
+// endpoint: aborting local polling does not stop a dispatched workflow.
+async function compileEspActions(board: BoardInstance, files: { name: string; content: string }[],
+  context: { projectId: string | null; exampleId: string | null; customWifiSsids: string[] | null },
+  signal: AbortSignal, current: () => boolean, owner: string): Promise<AssistantBrowserResult> {
+  const base = getApiBase();
+  let dispatched = false;
+  let complete = false;
+  const request = async (path: string, body?: object) => {
+    if (!current()) throw new Error('Workspace changed');
+    const url = `${base}/compile/${path}`;
+    // As with the Pico private route, derive auth from the trusted start URL;
+    // status remains subject to its own exact-path check.
+    const headers = compileAuthHeaders(path === 'intermediary/esp/start' ? `${base}/compile/start` : url);
+    // ESP status is owner-scoped; do not send source or cookies to an
+    // untrusted compile origin, or proceed without the original bearer token.
+    if (getToken() !== owner || headers.Authorization !== `Bearer ${owner}`) throw new Error('Authentication unavailable');
+    signal.throwIfAborted();
+    if (body) dispatched = true; // A lost start response is uncertain.
+    const response = await abortable(fetch(url, { method: body ? 'POST' : 'GET',
+      credentials: 'omit', signal, headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}) }), signal);
+    if (!response.ok) throw new Error('Compiler request failed');
+    const data = await abortable(response.json(), signal);
+    if (!current()) throw new Error('Workspace changed');
+    return data;
+  };
+  try {
+    const data = await request('intermediary/esp/start', {
+      files, board_fqbn: BOARD_KIND_FQBN[board.boardKind], board_kind: board.boardKind,
+      project_id: context.projectId, example_id: context.exampleId, initiated_by: 'agent',
+      board_options: board.boardOptions ? { ...board.boardOptions } : implicitBoardOptions(board.boardKind),
+      spiffs_files: null, libraries: manifestFieldFor(board.libraries), language: 'arduino',
+      compile_backend: 'github_actions', custom_wifi_ssids: context.customWifiSsids, for_hardware: false,
+    });
+    const id = data?.job_id;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid job ID');
+    for (;;) {
+      await delay(750, signal);
+      const status = await request(`status/${id}`);
+      // A normal status response does not echo the ID, but is looked up by
+      // the unguessable job ID and owner. Require the Actions lane as well.
+      if (status?.tier !== 'github_actions') throw new Error('Unconfirmed compiler lane');
+      if (status.state === 'done' || status.state === 'error' || status.state === 'cancelled') complete = true;
+      if (status.state === 'done') {
+        if (status.result?.success !== true) return failure('ESP32 GitHub Actions compilation did not succeed. Simulation is unavailable and did not run.');
+        return failure('Compile-only: ESP32 GitHub Actions compilation succeeded. Simulation is unavailable in this browser handoff and did not run; no serial output was observed.');
+      }
+      if (status.state !== 'pending' && status.state !== 'running')
+        return failure('ESP32 GitHub Actions compilation failed or was cancelled. Simulation is unavailable and did not run.');
+    }
+  } catch {
+    return failure((signal.aborted || !current() ? 'ESP32 compile-only handoff was interrupted.' :
+      'ESP32 GitHub Actions compilation could not be confirmed.') +
+      (dispatched && !complete ? ' A remote build may have started or may continue; it cannot be cancelled through this route.' : '') +
+      ' Simulation is unavailable and did not run.');
+  }
+}
+
 export async function runAssistantBrowserSimulation(seconds: number, owner: string,
   checkpoint: WorkspacePayload, checkpointStillCurrent: () => boolean, signal: AbortSignal,
   operationDeadline?: number): Promise<AssistantBrowserResult> {
@@ -246,12 +306,13 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
   const board = sim.boards.find(b => b.id === sim.activeBoardId);
   const avrKind = AVR_KINDS.find(k => k === board?.boardKind);
   const picoKind = PICO_KINDS.find(k => k === board?.boardKind);
+  const espKind = board && BOARD_SUPPORTS_ESPIDF.has(board.boardKind) ? board.boardKind : undefined;
   // The caller supplies a performance.now()-relative absolute deadline. The
   // legacy five-argument form retains a short limit; AVR ignores argument six.
-  if (picoKind && operationDeadline !== undefined && !Number.isFinite(operationDeadline))
+  if ((picoKind || espKind) && operationDeadline !== undefined && !Number.isFinite(operationDeadline))
     return failure('The browser operation deadline is invalid.');
-  const picoDeadline = picoKind ? (operationDeadline ?? performance.now() + 48_000) : 0;
-  const kind = avrKind ?? picoKind;
+  const picoDeadline = picoKind || espKind ? (operationDeadline ?? performance.now() + 48_000) : 0;
+  const kind = avrKind ?? picoKind ?? espKind;
   if (!board || !kind) {
     return failure('This board cannot be safely handed off for browser serial observation. ESP32 normally uses server QEMU and Raspberry Pi may select a Linux guest; use the editor Run button for its configured route.');
   }
@@ -260,7 +321,7 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
   }
   // compileCode consults an overlay prebuilt provider before the backend. We
   // cannot safely invoke an unbounded, uncancellable provider under a lease.
-  if (picoKind && (window as { __velxio_prebuilt_firmware__?: unknown }).__velxio_prebuilt_firmware__) {
+  if ((picoKind || espKind) && (window as { __velxio_prebuilt_firmware__?: unknown }).__velxio_prebuilt_firmware__) {
     return failure('This editor uses a prebuilt firmware provider that cannot be safely handed off; use Run.');
   }
   if (sim.components.some(part => part.metadataId === 'custom-chip') ||
@@ -300,6 +361,47 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
   const picoBackend = () => (window as { __velxio_compile_backend__?: unknown }).__velxio_compile_backend__ ?? 'server';
   const selectedBackend = picoBackend();
   if (picoKind && selectedBackend !== 'server' && selectedBackend !== 'github_actions') return failure('The configured compiler route cannot be reproduced; use Run.');
+  if (espKind) {
+    // This workflow does not honor pinned/installed project libraries, Arduino
+    // SPIFFS, or custom WiFi handling. Fail closed rather than certify a
+    // materially different project. The Actions result is compile-only.
+    if (!files.some(file => /\.ino$/i.test(file.name))) return failure('No ESP32 Arduino sketch was found. Simulation is unavailable.');
+    if (savedBoard.spiffsFiles?.length || savedBoard.libraries?.length || context.customWifiSsids?.length)
+      return failure('ESP32 GitHub Actions cannot reproduce this project’s SPIFFS, library, or custom WiFi configuration. Simulation is unavailable.');
+    const currentEsp = () => {
+      try {
+        const live = useSimulatorStore.getState();
+        const active = live.boards.find(b => b.id === live.activeBoardId);
+        return !signal.aborted && performance.now() < picoDeadline && getToken() === owner &&
+          document.visibilityState !== 'hidden' && checkpointStillCurrent() && !running(live) &&
+          !live.components.some(part => part.metadataId === 'custom-chip') &&
+          !(window as { __velxio_prebuilt_firmware__?: unknown }).__velxio_prebuilt_firmware__ &&
+          JSON.stringify(compileContext()) === contextSnapshot && active?.id === id &&
+          buildSettings(active) === expectedSettings &&
+          JSON.stringify(sketchFiles(useEditorStore.getState().getGroupFiles(active.activeFileGroupId))) === expectedFiles &&
+          useCompileProgressStore.getState().entries[id]?.outcome !== null;
+      } catch { return false; }
+    };
+    if (!currentEsp()) return failure('The linked simulator is no longer idle or the workspace changed.');
+    const build = new AbortController();
+    const stop = () => build.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    document.addEventListener('visibilitychange', stop);
+    const budget = Math.min(PICO_BUILD_TIMEOUT_MS, picoDeadline - performance.now() - PICO_CLEANUP_MS);
+    if (budget <= 0) {
+      signal.removeEventListener('abort', stop);
+      document.removeEventListener('visibilitychange', stop);
+      return failure('The browser step timed out before the ESP32 compile-only handoff. Simulation is unavailable.');
+    }
+    const timer = setTimeout(stop, budget);
+    const fence = setInterval(() => { if (!currentEsp()) stop(); }, 250);
+    try { return await compileEspActions(savedBoard, files, context, build.signal, currentEsp, owner); }
+    finally {
+      clearTimeout(timer); clearInterval(fence);
+      signal.removeEventListener('abort', stop);
+      document.removeEventListener('visibilitychange', stop);
+    }
+  }
   if (!files.some(file => /\.ino$/i.test(file.name)) ||
       (!(runtime instanceof AVRSimulator) && !(runtime instanceof RP2040Simulator)) ||
       (avrKind ? !(runtime instanceof AVRSimulator) : !(runtime instanceof RP2040Simulator)))
