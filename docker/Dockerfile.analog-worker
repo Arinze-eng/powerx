@@ -1,0 +1,21 @@
+# Worker-only overlay. Build BOARD_WORKER_BASE from the same commit, using
+# the normal board image/toolchain; never use this overlay for small web hosts.
+ARG BOARD_WORKER_BASE=powerx-board-worker-base:local
+FROM node:24-bookworm-slim AS analog-builder
+WORKDIR /src/frontend
+# Only the worker's transitive dependencies, no frontend install/build/UI.
+RUN npm install --no-save --no-audit --no-fund esbuild@0.28.2 zod@3.25.76 zustand@5.1.0 react@19.3.1 avr8js@0.21.0
+COPY frontend/src/ src/
+COPY frontend/scripts/build-analog-worker.mjs frontend/scripts/headless-uno.ts scripts/
+COPY frontend/public/components-metadata.json public/
+COPY frontend/public/wasm/ngspice-interactive/ public/wasm/ngspice-interactive/
+RUN node scripts/build-analog-worker.mjs /opt/powerx-analog \
+ && ./node_modules/.bin/esbuild scripts/headless-uno.ts --bundle --platform=node \
+      --target=node24 --format=esm --outfile=/opt/powerx-analog/headless-uno.mjs
+
+FROM ${BOARD_WORKER_BASE}
+COPY --from=analog-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=analog-builder /opt/powerx-analog /opt/powerx-analog
+ENV POWERX_AI_AVR_NODE=/usr/local/bin/node POWERX_AI_AVR_BUNDLE=/opt/powerx-analog/headless-uno.mjs
+RUN node --version
+CMD ["python", "-m", "app.ai.run_worker"]

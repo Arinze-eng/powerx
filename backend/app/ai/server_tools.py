@@ -9,7 +9,8 @@ import copy
 from typing import Any
 
 from .tools import SKILL_TOOL_NAME, tools_for_mode
-from .worker_role import esp32_uart_enabled, external_tools_enabled
+from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
+                          esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled)
 
 SERVER_TOOL_NAMES = frozenset({
     SKILL_TOOL_NAME, 'read_file', 'write_file', 'list_parts', 'list_boards',
@@ -24,10 +25,23 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
     if tools is None:
         return None
     external = external_tools_enabled()
+    library_activation = offline_library_install_enabled()
     available = [copy.deepcopy(tool) for tool in tools if tool['function']['name'] in SERVER_TOOL_NAMES
-                 or (external and tool['function']['name'] == 'search_libraries')]
+                 or (external and tool['function']['name'] == 'search_libraries')
+                 or (library_activation and tool['function']['name'] == 'install_library')
+                 or (analog_snapshot_enabled() and tool['function']['name'] in ANALOG_SNAPSHOT_OPERATIONS)]
     for tool in available:
-        if tool['function']['name'] == 'compile':
+        name = tool['function']['name']
+        if name in ANALOG_SNAPSHOT_OPERATIONS:
+            fn = tool['function']
+            fn['description'] = (fn['description'].replace('the live circuit', 'the saved circuit')
+                                 .replace('browser analog snapshot', 'offline analog snapshot'))
+            if name == 'set_spec':
+                fn['description'] += ' Targets are scoped to this background job and do not update the live editor.'
+            if name == 'inspect_waveform':
+                fn['description'] = fn['description'].replace('previously reported by electrical_check',
+                    'previously reported by electrical_check (forced-GPIO branches are not available here)')
+        elif name == 'compile':
             tool['function']['description'] = (
                 'Compile the active saved board sketch with the editor’s server Arduino compiler: '
                 'Uno/Nano/Mega, ATtiny85 and Pico/Pico W (requires installed cores). '
@@ -36,10 +50,17 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                 'downloadable firmware. MicroPython is unsupported.' + (
                     ' The external board worker also compiles classic ESP32 DevKit, ESP32-S3 and ESP32-C3 using the selected ESP32 compiler.'
                     if external else ' ESP32 requires a separately configured external worker.'))
+        elif tool['function']['name'] == 'install_library':
+            tool['function']['description'] = (
+                'Activate an already provisioned, vetted Arduino library for the active saved board. '
+                'Supports Uno, Nano, Mega, ATtiny85, Pico and Pico W only; no downloads, ESP32, or MicroPython. '
+                'Design lock applies. Compile to check compatibility.')
+            tool['function']['parameters']['additionalProperties'] = False
         elif tool['function']['name'] == 'search_libraries':
             tool['function']['description'] = (
                 'Search the prebuilt Arduino library catalogue on the dedicated worker. This does not install libraries '
-                'or guarantee board compatibility. No live network search or MicroPython index is used.'
+                'or guarantee board compatibility. No live network search or MicroPython index is used.' + (
+                    ' Only vetted cached entries are returned when offline activation is configured.' if library_activation else '')
             )
         elif tool['function']['name'] == 'list_libraries':
             tool['function']['description'] = (
@@ -60,6 +81,23 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
             'parameters': {'type': 'object', 'properties': {
                 'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 10},
             }, 'required': [], 'additionalProperties': False},
+        }})
+    if avr_session_enabled() and mode == 'act' and skill_read:
+        available.append({'type': 'function', 'function': {
+            'name': 'avr_session',
+            'description': ('Dedicated Arduino Uno fixture only: start builds the saved active Uno sketch; stop destroys it. '
+                            'Use button for an ideal active-low button on D2, write_serial for ASCII UART0 RX, '
+                            'and read_serial to advance and observe UART0 TX. Every action returns newly observed output. '
+                            'Guest time advances only on commands; the build is frozen until stopped. '
+                            'No canvas wiring, peripherals, measurements, or other boards are simulated.'),
+            'parameters': {'type': 'object', 'properties': {
+                'action': {'type': 'string', 'enum': ['start', 'stop', 'button', 'read_serial', 'write_serial']},
+                'pressed': {'type': 'boolean', 'description': 'Required only for button.'},
+                'text': {'type': 'string', 'minLength': 1, 'maxLength': 128,
+                         'description': 'Required only for write_serial. ASCII; include an explicit newline if wanted.'},
+                'advance_ms': {'type': 'integer', 'minimum': 0, 'maximum': 250,
+                               'description': 'Only for button/read_serial/write_serial; defaults to 20 guest ms.'},
+            }, 'required': ['action'], 'additionalProperties': False},
         }})
     return available
 

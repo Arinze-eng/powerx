@@ -9,6 +9,9 @@ import sys
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.ai.server_libraries import (
+    offline_library_install_enabled, plan_snapshot_library_install, search_vetted_libraries,
+)
 from app.ai.worker_role import dedicated_worker, esp32_uart_enabled
 from app.ai.snapshot_tools import ToolError, _active_files, _array, _find
 from app.api.routes.compile import CompileRequest, SketchFile, arduino_cli, compile_for_user
@@ -251,6 +254,10 @@ def list_snapshot_libraries(workspace: dict, arguments: str) -> dict:
         return {'ok': False, 'error': 'Invalid board library manifest.'}
 
 
+def install_snapshot_library(workspace: dict, arguments: str, owner_id: str) -> dict:
+    return plan_snapshot_library_install(workspace, arguments, owner_id, _FQBN)
+
+
 def search_snapshot_libraries(arguments: str) -> dict:
     if not dedicated_worker.get():
         return {"ok": False, "error": "Background library search requires the dedicated board worker."}
@@ -263,6 +270,8 @@ def search_snapshot_libraries(arguments: str) -> dict:
             raise ValueError
     except (ValueError, RecursionError):
         return {"ok": False, "error": "Provide a library search query of 1 to 80 characters."}
+    if offline_library_install_enabled():
+        return search_vetted_libraries(query)
     from app.services import library_index
     try:
         libraries = library_index.load_compact()

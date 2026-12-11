@@ -6,14 +6,14 @@ import logging
 import signal
 
 from app.ai import board_queue
-from app.ai.worker_role import dedicated_worker, external_tools_enabled
+from app.ai.worker_role import ANALOG_SNAPSHOT_OPERATIONS, dedicated_worker, external_tools_enabled
 from app.auth import db
 
 log = logging.getLogger(__name__)
 _LOCK_SQL = "SELECT pg_try_advisory_lock(hashtext('powerx_dedicated_ai_board_worker_v1'))"
 
 
-async def _process(pool, task, stop: asyncio.Event) -> None:
+async def _process(pool, task, stop: asyncio.Event, uno=None) -> None:
     from app.ai import jobs, server_compile
 
     abort = asyncio.Event()
@@ -24,14 +24,24 @@ async def _process(pool, task, stop: asyncio.Event) -> None:
         if abort.is_set() or not await board_queue.parent_is_active(pool, task):
             return {'ok': False, 'error': 'Background board operation was cancelled.'}
         workspace = jobs._decode(task['workspace'])
+        if task['operation'] in ANALOG_SNAPSHOT_OPERATIONS:
+            from app.ai.server_analog import execute_analog_snapshot
+            return await execute_analog_snapshot(task['operation'], workspace, task['arguments'],
+                                                 design_locked=task['design_locked'], abort=abort)
+        if task['operation'] == 'avr_session' and uno is not None:
+            return await uno.execute(task, workspace, abort)
         if task['operation'] == 'compile':
             return await server_compile.compile_snapshot(workspace, task['arguments'], owner)
         if task['operation'] == 'simulate_firmware':
             return await server_compile.simulate_snapshot(workspace, task['arguments'], owner, abort)
+        if task['operation'] == 'install_library':
+            return await asyncio.to_thread(server_compile.install_snapshot_library, workspace, task['arguments'], owner)
         if task['operation'] == 'search_libraries':
             return await asyncio.to_thread(server_compile.search_snapshot_libraries, task['arguments'])
         raise RuntimeError('Unknown board operation')
 
+    is_uno = task['operation'] == 'avr_session' and uno is not None
+    published = False
     operation = asyncio.create_task(run_tool())
     try:
         while not operation.done():
@@ -50,41 +60,54 @@ async def _process(pool, task, stop: asyncio.Event) -> None:
             result = operation.result()
             await jobs._check_job_access(pool, {'owner_id': owner})
         except jobs.JobAccessDenied:
+            if is_uno:
+                await uno.close(uno.identity(task))
             result = {'ok': False, 'error': 'Your account no longer has access to background AI tools.'}
         except Exception:
             log.exception('Background board operation failed')
             result = {'ok': False, 'error': 'The dedicated board worker could not complete this operation.'}
-        await board_queue.finish(pool, task, result)
+        published = await board_queue.finish(pool, task, result)
     finally:
         abort.set()
         # Do not overlap a protected build with the next operation, even when
         # a DB query aborts polling. The orchestrator can hard-stop the container.
         await asyncio.gather(operation, return_exceptions=True)
+        if is_uno and not published:
+            await uno.close(uno.identity(task))
 
 
 async def _consume(pool, stop, lock_connection) -> None:
-    await board_queue.recover_interrupted(pool)
-    while not stop.is_set():
-        await lock_connection.fetchval('SELECT 1', timeout=5)
-        task = await board_queue.claim(pool)
-        if task:
-            # Monitor the lock connection also during a long protected build.
-            running = asyncio.create_task(_process(pool, task, stop))
-            try:
-                while not running.done():
-                    done, _ = await asyncio.wait({running}, timeout=2)
-                    if not done:
-                        await lock_connection.fetchval('SELECT 1', timeout=3)
-                await running
-            finally:
-                if not running.done():
-                    stop.set()
-                    await asyncio.gather(running, return_exceptions=True)
-        else:
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=board_queue.POLL_SECONDS)
-            except asyncio.TimeoutError:
-                pass
+    from app.ai.avr_session import UnoSessions
+
+    uno = UnoSessions()
+    try:
+        await board_queue.recover_interrupted(pool)
+        while not stop.is_set():
+            await lock_connection.fetchval('SELECT 1', timeout=5)
+            await uno.sweep(pool)
+            task = await board_queue.claim(pool)
+            if task:
+                # Monitor the lock connection also during a long protected build.
+                running = asyncio.create_task(_process(pool, task, stop, uno))
+                try:
+                    while not running.done():
+                        done, _ = await asyncio.wait({running}, timeout=2)
+                        if not done:
+                            await lock_connection.fetchval('SELECT 1', timeout=3)
+                            if task['operation'] != 'avr_session':
+                                await uno.sweep(pool)
+                    await running
+                finally:
+                    if not running.done():
+                        stop.set()
+                        await asyncio.gather(running, return_exceptions=True)
+            else:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=board_queue.POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+    finally:
+        await uno.close()
 
 
 async def _run(stop: asyncio.Event) -> None:

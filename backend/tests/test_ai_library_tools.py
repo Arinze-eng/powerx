@@ -66,3 +66,19 @@ def test_every_advertised_tool_has_a_browser_case():
     advertised = {t['function']['name'] for t in ACT_TOOLS}
     missing = sorted(name for name in advertised if f"case '{name}':" not in source)
     assert missing == []
+
+
+def test_activation_is_hidden_until_external_and_vetted_catalogue_configured(monkeypatch):
+    from app.ai.server_tools import server_tools_for_mode
+
+    monkeypatch.setenv('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE', '/test/vetted.json')
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'embedded')
+    assert 'install_library' not in server_allowed_tool_names('act', True)
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    assert not server_allowed_tool_names('suggest', True)
+    assert 'install_library' not in server_allowed_tool_names('act', False)
+    tools = server_tools_for_mode('act', True)
+    activation = next(item['function'] for item in tools if item['function']['name'] == 'install_library')
+    assert activation['parameters']['additionalProperties'] is False
+    monkeypatch.delenv('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE')
+    assert 'install_library' not in server_allowed_tool_names('act', True)

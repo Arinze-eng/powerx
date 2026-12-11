@@ -1,6 +1,6 @@
 /**
  * NgSpiceNodeAdapter — SolverPort implementation that runs the
- * vendored ngspice WASM directly in the Vitest Node process, no
+ * vendored ngspice WASM directly in Node tests and the dedicated snapshot process, no
  * Web Worker required.
  *
  * Architecture:
@@ -88,12 +88,15 @@ export class NgSpiceNodeAdapter implements SolverPort {
   private initialised = false;
   private initPromise: Promise<void> | null = null;
   private readonly wasmDir: string;
+  private readonly snapshotLimits: boolean;
+  private snapshotSamplesRead = 0;
   private stdoutBuffer: string[] = [];
   private stderrBuffer: string[] = [];
   private callbackPointers: number[] = [];
 
-  constructor(opts: { wasmDir?: string } = {}) {
+  constructor(opts: { wasmDir?: string; snapshotLimits?: boolean } = {}) {
     this.wasmDir = opts.wasmDir ?? defaultWasmDir();
+    this.snapshotLimits = opts.snapshotLimits ?? false;
   }
 
   async init(): Promise<void> {
@@ -218,6 +221,8 @@ export class NgSpiceNodeAdapter implements SolverPort {
     await this.init();
     if (!this.module || !this.api || !this.module._velxio_fs) throw new Error('not ready');
     this.api.command('remcirc');
+    if (this.snapshotLimits) this.api.command('destroy all');
+    this.stderrBuffer.length = 0;
     // Strip any inline analysis directives so the engine does NOT
     // auto-run them during `source` — the SolverPort owns analysis
     // timing.  Running them twice (once via source, once via the
@@ -233,13 +238,15 @@ export class NgSpiceNodeAdapter implements SolverPort {
       .join('\n');
     this.module._velxio_fs.writeFile('/circuit.spc', stripped);
     const rc = this.api.command('source /circuit.spc');
-    if (rc !== 0) throw new Error(`source /circuit.spc returned ${rc}`);
+    if (rc !== 0 || (this.snapshotLimits && this.stderrBuffer.some((l) => /error|fatal/i.test(l))))
+      throw new Error('ngspice rejected the generated circuit.');
   }
 
   async solve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult> {
     await this.init();
     if (!this.api) throw new Error('not ready');
     const t0 = performance.now();
+    this.snapshotSamplesRead = 0;
     this.stderrBuffer.length = 0;
     this.stdoutBuffer.length = 0;
 
@@ -263,6 +270,11 @@ export class NgSpiceNodeAdapter implements SolverPort {
     for (const ic of initialConditionCommands(analysis)) this.api.command(ic);
     const rc = this.api.command(cmd);
     if (rc !== 0) throw new Error(`ngspice command '${cmd}' returned ${rc}`);
+    if (this.snapshotLimits && this.stderrBuffer.some((l) => /timestep too small|simulation\(s\) aborted|no convergence|fatal error|analysis.*failed|doAnalyses:/i.test(l))) {
+      throw new Error('ngspice did not complete the requested analysis.');
+    }
+    if (this.snapshotLimits && analysis.kind === 'op' && !/^op\d+$/i.test(this.api.curPlot()))
+      throw new Error('ngspice did not return a DC operating point.');
 
 
     const vectors = new Map<string, SolveVector>();
@@ -373,6 +385,8 @@ export class NgSpiceNodeAdapter implements SolverPort {
     const flags = heap32[(infoPtr + VECTOR_INFO_FLAGS_OFFSET) >> 2]!;
     const complex = (flags & VECTOR_FLAG_COMPLEX) !== 0;
     if (length <= 0) return null;
+    if (this.snapshotLimits && (length > 30_000 || (this.snapshotSamplesRead += length) > 2_000_000))
+      throw new Error('ngspice capture exceeds the offline point limit.');
     // Real vectors store doubles in realDataPtr.  Complex vectors
     // (.ac results) store INTERLEAVED [re, im, re, im, ...] doubles
     // in compDataPtr — realDataPtr is null.

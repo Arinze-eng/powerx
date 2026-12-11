@@ -30,7 +30,7 @@
  */
 import type { BuildNetlistInput } from '../spice/types';
 import { buildNetlist } from '../spice/NetlistBuilder';
-import { pinNameToArduinoPin } from '../spice/collectPinStates';
+import { pinNameToArduinoPin } from '../spice/pinNameToArduinoPin';
 import { UnionFind } from '../spice/unionFind';
 import { breadboardGroupKey, hasInternalNets } from '../../utils/breadboardNets';
 import { esp32ChipOf } from '../../types/boardOptions';

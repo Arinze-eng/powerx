@@ -37,6 +37,15 @@ def test_board_queue_fences_requests_and_never_replays_a_running_build(monkeypat
             await pool.execute('CREATE TABLE users (id uuid PRIMARY KEY, blocked boolean DEFAULT false)')
             await jobs.ensure_schema()
             await board_queue.ensure_schema(pool)
+            # Exercise the deployed v1 CHECK upgrade, not just a fresh CREATE TABLE.
+            await pool.execute("""ALTER TABLE powerx_ai_board_tools
+                DROP CONSTRAINT powerx_ai_board_tools_operation_check,
+                ADD CONSTRAINT powerx_ai_board_tools_operation_check
+                    CHECK (operation IN ('compile','simulate_firmware','search_libraries'))""")
+            monkeypatch.setattr(board_queue, '_schema_ready', False)
+            monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+            monkeypatch.setenv('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE', '/test/vetted.json')
+            await board_queue.ensure_schema(pool)
             owner = uuid.uuid4()
             await pool.execute('INSERT INTO users VALUES($1,false)', owner)
             await pool.execute('''INSERT INTO powerx_ai_jobs
@@ -73,7 +82,11 @@ def test_board_queue_fences_requests_and_never_replays_a_running_build(monkeypat
             assert await board_queue.claim(pool) is None
 
             await pool.execute("UPDATE powerx_ai_jobs SET tool_index=1 WHERE id='job'")
-            next_request = await submit(index=1, operation='simulate_firmware')
+            await pool.execute("UPDATE powerx_ai_jobs SET design_locked=true WHERE id='job'")
+            with pytest.raises(jobs.LostLease):
+                await asyncio.wait_for(await submit(index=1, operation='install_library'), 2)
+            await pool.execute("UPDATE powerx_ai_jobs SET design_locked=false WHERE id='job'")
+            next_request = await submit(index=1, operation='install_library')
             next_task = await claim_one()
             assert next_task['request_id'] != task['request_id']
             assert not await board_queue.finish(pool, task, {'ok': True, 'data': 'old'})
@@ -81,9 +94,13 @@ def test_board_queue_fences_requests_and_never_replays_a_running_build(monkeypat
             assert not await board_queue.parent_is_active(pool, next_task)
             assert not await board_queue.finish(pool, next_task, {'ok': True, 'data': 'cancelled'})
             assert await asyncio.wait_for(next_request, 2) is None
+            checkpoint = {'id': 'job', 'lease_token': 'first', 'tool_index': 1, 'status': 'running'}
+            await jobs._save(pool, checkpoint, library_commit=True, workspace={'bad': True}, phase='tools', tool_index=2)
+            assert checkpoint['status'] == 'cancelled'
+            assert jobs._decode(await pool.fetchval("SELECT workspace FROM powerx_ai_jobs WHERE id='job'")) == {'marker': 7}
 
             await board_queue.recover_interrupted(pool)
-            await pool.execute("UPDATE powerx_ai_jobs SET cancel_requested=false,tool_index=2,lease_token='second' WHERE id='job'")
+            await pool.execute("UPDATE powerx_ai_jobs SET status='running',phase='tool_running',cancel_requested=false,tool_index=2,lease_token='second' WHERE id='job'")
             monkeypatch.setattr(board_queue, 'QUEUE_TIMEOUT_SECONDS', 0)
             timed_out = await asyncio.wait_for(await submit(lease='second', index=2), 2)
             assert 'did not return a result' in timed_out['error']

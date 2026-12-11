@@ -2,7 +2,7 @@
 import asyncio, copy, json, os, types, uuid
 import httpx, pytest
 from fastapi import FastAPI
-from app.ai import board_queue, jobs, run_worker, server_compile
+from app.ai import board_queue, jobs, run_assistant_worker, run_worker, server_compile
 from app.ai.worker_role import dedicated_worker
 from app.api.routes.compile import CompileResponse
 from app.auth.routes import require_auth_enabled, require_user
@@ -53,8 +53,15 @@ def test_real_postgres_worker_api(monkeypatch, external_tools):
    monkeypatch.setattr(jobs,'POLL_SECONDS',0.02)
    monkeypatch.setattr(jobs,'CANCEL_POLL_SECONDS',0.02)
    monkeypatch.delenv('POWERX_AI_BOARD_TOOLS', raising=False)
+   monkeypatch.delenv('POWERX_AI_JOB_RUNNER', raising=False)
    if external_tools:
     monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    monkeypatch.setenv('POWERX_AI_JOB_RUNNER', 'external')
+    monkeypatch.setattr(run_assistant_worker, '_validate_config', lambda: None)
+    async def leave_test_pool_open(): pass
+    monkeypatch.setattr(run_assistant_worker.db, 'close_pool', leave_test_pool_open)
+    jobs.start_worker()
+    assert jobs._worker is None
     monkeypatch.setattr(board_queue, '_schema_ready', False)
     monkeypatch.setattr(board_queue, '_schema_lock', asyncio.Lock())
     monkeypatch.setattr(board_queue, 'POLL_SECONDS', 0.02)
@@ -99,7 +106,10 @@ def test_real_postgres_worker_api(monkeypatch, external_tools):
    current={'id':owner}; app.dependency_overrides[require_user]=lambda: current
    transport=httpx.ASGITransport(app=app)
    body={'mode':'act','messages':[{'role':'user','content':'write setup'}],'context':{},'workspace':ws(),'request_id':str(uuid.uuid4())}
-   worker=asyncio.create_task(jobs._worker_loop())
+   def launch_runner():
+    target = run_assistant_worker._run(asyncio.Event()) if external_tools else jobs._worker_loop()
+    return asyncio.create_task(target)
+   worker=launch_runner()
    async with httpx.AsyncClient(transport=transport,base_url='http://test') as c:
     r=await c.post('/jobs',json=body); assert r.status_code==200,r.text
     job_id=r.json()['job_id']; assert r.json()['status']=='queued'
@@ -173,7 +183,7 @@ def test_real_postgres_worker_api(monkeypatch, external_tools):
     assert row['status']=='running' and row['phase']=='model'
     old_token=row['lease_token']; prior=len(calls)
     await pool.execute("UPDATE powerx_ai_jobs SET lease_until=now()-interval '1 second' WHERE id=$1",crash_id)
-    worker=asyncio.create_task(jobs._worker_loop())
+    worker=launch_runner()
     failed=await status(crash_id,'failed')
     row=await pool.fetchrow('SELECT lease_token,phase FROM powerx_ai_jobs WHERE id=$1',crash_id)
     assert row['lease_token']!=old_token and len(calls)==prior and 'uncertain' in failed['error']
