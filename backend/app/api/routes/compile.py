@@ -1331,6 +1331,7 @@ async def _run_raspberry_pi_compile(
         request.language,
         action_job_id,
         progress_callback=progress_callback,
+        libraries=request.libraries,
     )
 
 
@@ -2009,7 +2010,7 @@ async def _intermediary_compile_job(job_id: str, request: CompileRequest, files:
                 job["stdout_buffer"] = (job.get("stdout_buffer", "") + line)[-262144:]
             result = await raspberry_pi_compiler.compile_intermediary(
                 files, request.board_fqbn, request.board_kind, request.language, job_id,
-                progress_callback=progress,
+                progress_callback=progress, libraries=request.libraries,
             )
             # Cancellation wins even if a dependency suppresses CancelledError.
             if job.get("state") != "running":

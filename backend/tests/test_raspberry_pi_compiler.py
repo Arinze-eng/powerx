@@ -116,7 +116,6 @@ def _artifact(result: dict) -> bytes:
 def test_dispatch_payload_is_gzip_base64_json_and_success_artifact_maps() -> None:
     compiler = RaspberryPiCompiler()
     compiler.token = "test-token"
-    compiler._find_run = AsyncMock(return_value={"id": 42})
     result_payload = {
         "success": True,
         "stdout": "Syntax OK",
@@ -141,11 +140,11 @@ def test_dispatch_payload_is_gzip_base64_json_and_success_artifact_maps() -> Non
 
         async def post(self, url, json):
             dispatched.append(json)
-            return _Response(204)
+            return _Response(200, {"workflow_run_id": 42})
 
         async def get(self, url, **kwargs):
             if url.endswith("/actions/runs/42"):
-                return _Response(200, {"status": "completed", "conclusion": "success"})
+                return _Response(200, {"id": 42, "status": "completed", "conclusion": "success"})
             if url.endswith("/artifacts"):
                 return _Response(200, {"artifacts": [{
                     "name": "raspberry-pi-compile-job-1",
@@ -177,6 +176,7 @@ def test_dispatch_payload_is_gzip_base64_json_and_success_artifact_maps() -> Non
         "board_fqbn": "raspberry-pi:linux:raspberry-pi-5",
         "board_kind": "raspberry-pi-5",
         "language": "python",
+        "libraries": [],
     }
 
 
@@ -204,6 +204,7 @@ def test_program_output_reaches_the_client_for_a_pi_run() -> None:
             })),
         ])})(),
         1,
+        "job-run",
         True,
     ))
     response = CompileResponse(**result)
@@ -229,120 +230,218 @@ def test_failed_artifact_is_returned_as_failed_result() -> None:
             _Response(200, content=_artifact({"success": False, "stdout": "", "stderr": "bad", "error": "syntax error"})),
         ])})(),
         1,
+        "x",
         False,
     ))
     assert result["success"] is False
     assert result["error"] == "syntax error"
 
 
-def test_run_is_found_by_path_and_freshness_not_by_display_title() -> None:
-    """A Pi run is identified by (workflow path, created at/after dispatch).
+def _fake_github(run_for_job, artifacts_by_run, results_by_artifact, dispatches, status_polls=None):
+    """Build an httpx.AsyncClient stand-in that behaves like GitHub for N concurrent runs.
 
-    GitHub writes a `github-actions[bot]` commit to the branch on every
-    workflow_dispatch, and a `run-name:` expression is evaluated against it —
-    so EVERY Pi run reports that bot commit subject as `display_title`. The
-    old `job_id in display_title` match never succeeded, which is why the
-    Raspberry Pi lane timed out with "did not create the workflow run in
-    time" while the ESP32 lane (freshness match, no run-name) worked.
+    run_for_job: job_id -> run id GitHub assigns to that dispatch.
+    artifacts_by_run: run id -> list of artifact names that run uploaded.
+    results_by_artifact: artifact name -> result dict served for that artifact.
     """
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            dispatches.append(json)
+            return _Response(200, {"workflow_run_id": run_for_job[json["inputs"]["job_id"]]})
+
+        async def get(self, url, **kwargs):
+            if "/artifacts" in url:
+                run_id = int(url.split("/runs/")[1].split("/")[0])
+                return _Response(200, {"artifacts": [
+                    {"name": name, "archive_download_url": f"blob://{name}"}
+                    for name in artifacts_by_run.get(run_id, [])
+                ]})
+            if "/actions/runs/" in url:
+                run_id = int(url.rsplit("/", 1)[1])
+                return _Response(200, {"id": run_id, "status": "completed", "conclusion": "success"})
+            name = url.removeprefix("blob://")
+            return _Response(200, content=_artifact(results_by_artifact[name]))
+
+    return Client
+
+
+def _run_compile(compiler, client_cls, job_id, files=None, libraries=None):
+    import app.services.raspberry_pi_compiler as module
+    original = module.httpx.AsyncClient
+    module.httpx.AsyncClient = client_cls
+    try:
+        return asyncio.run(compiler.compile(
+            files or [{"name": "main.ino", "content": "void setup(){}"}],
+            "rp2040:rp2040:rpipico",
+            "raspberry-pi-pico",
+            "arduino",
+            job_id,
+            libraries=libraries,
+        ))
+    finally:
+        module.httpx.AsyncClient = original
+
+
+def _configured_compiler() -> RaspberryPiCompiler:
     compiler = RaspberryPiCompiler()
     compiler.token = "test-token"
     compiler.repository = "owner/builder"
     compiler.workflow = "raspberry-pi-browser-compile.yml"
-
-    bot_commit_title = "\U0001f680 Add Raspberry Pi GitHub Actions compilation"
-    runs = {
-        "workflow_runs": [
-            # A different workflow — same bot-commit title, must be skipped.
-            {
-                "id": 1,
-                "path": ".github/workflows/esp32-browser-compile.yml",
-                "event": "workflow_dispatch",
-                "display_title": bot_commit_title,
-                "created_at": "2026-12-10T08:14:28Z",
-            },
-            # The Pi run: real title is the bot commit, NOT the job_id.
-            {
-                "id": 42,
-                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
-                "event": "workflow_dispatch",
-                "display_title": bot_commit_title,
-                "created_at": "2026-12-10T08:14:28Z",
-            },
-        ]
-    }
-
-    class Client:
-        async def get(self, url, **kwargs):
-            return _Response(200, runs)
-
-    found = asyncio.run(compiler._find_run(
-        Client(), "a1b2c3d4e5f60718293a4b5c6d7e8f90", since=1765354468.0,
-    ))
-    assert found is not None, "run must be found even though no title carries the job_id"
-    assert found["id"] == 42
+    compiler.poll_seconds = 1.0
+    return compiler
 
 
-def test_runs_created_before_the_dispatch_are_ignored() -> None:
-    """A stale run from an earlier dispatch must not be picked up.
+def test_concurrent_dispatches_each_read_only_their_own_run_and_artifact() -> None:
+    """Two Pico builds in flight at once must never swap results.
 
-    Without a freshness floor the poller would adopt the PREVIOUS run of the
-    same workflow and return its artifact for someone else's sources.
+    The old lookup took the newest run created after the dispatch, so the
+    DHT build read the blink build's artifact. Each job must get the run GitHub
+    returned for ITS dispatch and the artifact named for ITS job_id.
     """
-    compiler = RaspberryPiCompiler()
-    compiler.workflow = "raspberry-pi-browser-compile.yml"
-    stale_then_fresh = {
-        "workflow_runs": [
-            {
-                "id": 7,
-                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
-                "event": "workflow_dispatch",
-                "created_at": "2026-12-10T08:00:00Z",  # before the dispatch
-            },
-            {
-                "id": 42,
-                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
-                "event": "workflow_dispatch",
-                "created_at": "2026-12-10T08:14:28Z",  # this dispatch
-            },
-        ]
-    }
+    compiler = _configured_compiler()
+    blink = {"success": True, "stdout": "blink", "stderr": "", "binary_content": "QkxJTks=", "binary_type": "bin"}
+    dht = {"success": True, "stdout": "dht", "stderr": "", "binary_content": "REhU", "binary_type": "bin"}
+    dispatches: list[dict] = []
+    client = _fake_github(
+        run_for_job={"job-blink": 101, "job-dht": 102},
+        artifacts_by_run={101: ["raspberry-pi-compile-job-blink"], 102: ["raspberry-pi-compile-job-dht"]},
+        results_by_artifact={"raspberry-pi-compile-job-blink": blink, "raspberry-pi-compile-job-dht": dht},
+        dispatches=dispatches,
+    )
 
-    class Client:
-        async def get(self, url, **kwargs):
-            return _Response(200, stale_then_fresh)
+    async def both():
+        import app.services.raspberry_pi_compiler as module
+        original = module.httpx.AsyncClient
+        module.httpx.AsyncClient = client
+        try:
+            return await asyncio.gather(
+                compiler.compile([{"name": "main.ino", "content": "blink"}], "rp2040:rp2040:rpipico",
+                                 "raspberry-pi-pico", "arduino", "job-blink"),
+                compiler.compile([{"name": "main.ino", "content": "dht"}], "rp2040:rp2040:rpipico",
+                                 "raspberry-pi-pico", "arduino", "job-dht"),
+            )
+        finally:
+            module.httpx.AsyncClient = original
 
-    # Compiled at 2026-12-10T08:14:28Z -> only the run from that second counts.
-    found = asyncio.run(compiler._find_run(
-        Client(), "job-id", since=1765354468.0,
-    ))
-    assert found is not None
-    assert found["id"] == 42
+    got_blink, got_dht = asyncio.run(both())
+    assert got_blink["binary_content"] == "QkxJTks="
+    assert got_dht["binary_content"] == "REhU"
+    assert got_blink["stdout"] == "blink"
+    assert got_dht["stdout"] == "dht"
 
 
-def test_run_created_in_the_same_second_as_the_dispatch_is_accepted() -> None:
-    """Second-precision timestamps must not be judged "too old".
+def test_dispatch_without_a_run_id_fails_and_is_not_retried() -> None:
+    """A 204 (no run details) is ambiguous: the build may already be running.
 
-    `time.time()` carries fractions while GitHub's `created_at` does not, so a
-    naive float comparison drops the run that was created in the dispatch's
-    own second.
+    Retrying would start a second build for the same job, and guessing the
+    run from recent runs is what caused the cross-match. Fail, post once.
     """
-    compiler = RaspberryPiCompiler()
-    compiler.workflow = "raspberry-pi-browser-compile.yml"
+    compiler = _configured_compiler()
+    posts: list[dict] = []
 
     class Client:
-        async def get(self, url, **kwargs):
-            return _Response(200, {"workflow_runs": [{
-                "id": 99,
-                "path": ".github/workflows/raspberry-pi-browser-compile.yml",
-                "event": "workflow_dispatch",
-                "created_at": "2026-12-10T08:14:28Z",
-            }]})
+        def __init__(self, *args, **kwargs):
+            pass
 
-    found = asyncio.run(compiler._find_run(
-        Client(), "job-id", since=1765354468.9,
-    ))
-    assert found is not None and found["id"] == 99
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            posts.append(json)
+            return _Response(204)
+
+        async def get(self, url, **kwargs):
+            raise AssertionError("no run should be read without an exact run ID")
+
+    result = _run_compile(compiler, Client, "job-no-id")
+    assert result["success"] is False
+    assert "without a run ID" in result["error"]
+    assert len(posts) == 1
+
+
+def test_missing_artifact_for_this_job_is_not_satisfied_by_another_job() -> None:
+    """Another job's artifact on the same run must never become this job's result."""
+    compiler = _configured_compiler()
+    dispatches: list[dict] = []
+    client = _fake_github(
+        run_for_job={"job-mine": 7},
+        artifacts_by_run={7: ["raspberry-pi-compile-someone-else"]},
+        results_by_artifact={"raspberry-pi-compile-someone-else": {"success": True, "binary_content": "WA=="}},
+        dispatches=dispatches,
+    )
+    result = _run_compile(compiler, client, "job-mine")
+    assert result["success"] is False
+    assert "without a result artifact for this job" in result["error"]
+    assert "binary_content" not in result or result.get("binary_content") is None
+
+
+def test_declared_libraries_are_sent_to_the_builder_and_pins_stripped() -> None:
+    compiler = _configured_compiler()
+    dispatches: list[dict] = []
+    client = _fake_github(
+        run_for_job={"job-libs": 9},
+        artifacts_by_run={9: ["raspberry-pi-compile-job-libs"]},
+        results_by_artifact={"raspberry-pi-compile-job-libs": {"success": True, "binary_content": "eA=="}},
+        dispatches=dispatches,
+    )
+    result = _run_compile(compiler, client, "job-libs",
+                          libraries=["DHT sensor library@1.4.6", "Adafruit Unified Sensor", "DHT sensor library"])
+    assert result["success"] is True
+    decoded = json.loads(gzip.decompress(base64.b64decode(dispatches[0]["inputs"]["request_b64"], validate=True)))
+    assert decoded["libraries"] == ["DHT sensor library", "Adafruit Unified Sensor"]
+
+
+@pytest.mark.parametrize("bad", ["-o/tmp/x", "../../etc", "lib;rm -rf /", "", "x" * 101])
+def test_invalid_library_names_fail_before_any_dispatch(bad) -> None:
+    compiler = _configured_compiler()
+    posts: list[dict] = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            posts.append(json)
+            raise AssertionError("must not dispatch")
+
+    result = _run_compile(compiler, Client, "job-bad-lib", libraries=[bad])
+    assert result["success"] is False
+    assert "library" in result["error"].lower()
+    assert posts == []
+
+
+def test_route_passes_declared_libraries_to_the_pico_builder(monkeypatch) -> None:
+    from app.api.routes import compile as routes
+
+    remote = AsyncMock(return_value={"success": True, "stdout": "built", "stderr": ""})
+    monkeypatch.setattr(routes.raspberry_pi_compiler, "compile", remote)
+    request = CompileRequest(
+        files=[{"name": "main.ino", "content": "void setup(){}"}],
+        board_fqbn="rp2040:rp2040:rpipico",
+        board_kind="raspberry-pi-pico",
+        language="arduino",
+        libraries=["DHT sensor library"],
+    )
+    asyncio.run(routes._run_raspberry_pi_compile(request, request.files))
+    assert remote.await_args.kwargs["libraries"] == ["DHT sensor library"]
 
 
 @pytest.mark.parametrize("kind,fqbn,language,files", [

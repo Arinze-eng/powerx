@@ -27,6 +27,32 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+_LIBRARY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.+()-]{0,99}")
+_MAX_LIBRARIES = 32
+
+
+def _clean_libraries(libraries: list[str] | None) -> list[str]:
+    """Return declared library names (version pins stripped), or raise ValueError.
+
+    Names are passed to `arduino-cli lib install` as argv, never through a
+    shell, but a leading "-" would still be read as an option, so the grammar
+    is strict. An invalid name fails the compile instead of being dropped,
+    because a silently missing library only surfaces later as "X.h not found".
+    """
+    out: list[str] = []
+    for spec in libraries or []:
+        if not isinstance(spec, str):
+            raise ValueError("Library declarations must be names.")
+        name = spec.split("@", 1)[0].strip()
+        if not _LIBRARY_NAME.fullmatch(name):
+            raise ValueError(f"Invalid library name: {name[:100]!r}")
+        if name not in out:
+            out.append(name)
+    if len(out) > _MAX_LIBRARIES:
+        raise ValueError(f"At most {_MAX_LIBRARIES} libraries can be declared for a Raspberry Pi build.")
+    return out
+
+
 class RaspberryPiCompiler:
     """Dispatch and collect one Raspberry Pi GitHub Actions compile/test run."""
 
@@ -62,18 +88,31 @@ class RaspberryPiCompiler:
         language: str | None,
         job_id: str,
         progress_callback: Callable[[str], None] | None = None,
+        libraries: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Dispatch one compile and wait for exactly that run.
+
+        The run is identified by the ID GitHub returns from the dispatch
+        (`return_run_details`), never by searching recent runs: concurrent
+        dispatches of the same workflow would otherwise read each other's
+        artifacts. The result artifact is also matched by its exact job_id name.
+        """
         if not self.configured:
             return self._failure(
                 "Raspberry Pi GitHub Actions compiler is not configured. Set "
                 "POWERX_GITHUB_ACTIONS_TOKEN on the PowerX backend."
             )
+        try:
+            declared = _clean_libraries(libraries)
+        except ValueError as exc:
+            return self._failure(str(exc))
 
         payload = {
             "files": files,
             "board_fqbn": board_fqbn,
             "board_kind": board_kind or "",
             "language": (language or "arduino").lower(),
+            "libraries": declared,
         }
         request_b64 = base64.b64encode(
             gzip.compress(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -84,30 +123,38 @@ class RaspberryPiCompiler:
 
         try:
             async with httpx.AsyncClient(headers=self._headers(), timeout=timeout, follow_redirects=True) as client:
+                # Dispatch is never retried: a retry could start a second build for the same job.
                 dispatch = await client.post(
                     url,
-                    json={"ref": self.ref, "inputs": {"request_b64": request_b64, "job_id": job_id}},
+                    json={
+                        "ref": self.ref,
+                        "inputs": {"request_b64": request_b64, "job_id": job_id},
+                        "return_run_details": True,
+                    },
                 )
-                if dispatch.status_code not in (201, 204):
+                if 200 <= dispatch.status_code < 300 and dispatch.status_code != 200:
+                    # Accepted, but no run identity: the build may already be running.
+                    return self._failure("GitHub Actions accepted the Raspberry Pi dispatch without a run ID; it was not retried.")
+                if dispatch.status_code != 200:
                     return self._failure(self._github_error("dispatch", dispatch))
+                data = dispatch.json()
+                run_id = data.get("workflow_run_id") if isinstance(data, dict) else None
+                if type(run_id) is not int or run_id <= 0:
+                    return self._failure("GitHub Actions did not return the Raspberry Pi workflow run ID; it was not retried.")
 
-                run = await self._find_run(client, job_id, since=started)
-                while run is None and time.time() - started < self.timeout_seconds:
-                    await asyncio.sleep(self.poll_seconds)
-                    run = await self._find_run(client, job_id, since=started)
-                if run is None:
-                    return self._failure("GitHub Actions did not create the Raspberry Pi workflow run in time.")
-
-                run_id = int(run["id"])
                 while time.time() - started < self.timeout_seconds:
                     status = await client.get(f"{self.api_base}/repos/{self.repository}/actions/runs/{run_id}")
                     if status.status_code >= 400:
                         return self._failure(self._github_error("read workflow status", status))
                     run = status.json()
+                    if not isinstance(run, dict) or run.get("id") != run_id:
+                        return self._failure("Raspberry Pi workflow identity did not match the dispatch.")
                     if progress_callback:
                         progress_callback(f"GitHub Actions: Raspberry Pi workflow {run.get('status', 'unknown')}...\n")
                     if run.get("status") == "completed":
-                        return await self._read_result(client, run_id, bool(run.get("conclusion") == "success"))
+                        return await self._read_result(
+                            client, run_id, job_id, bool(run.get("conclusion") == "success")
+                        )
                     await asyncio.sleep(self.poll_seconds)
                 return self._failure("Raspberry Pi GitHub Actions compile timed out.")
         except (httpx.HTTPError, ValueError, KeyError, OSError, RuntimeError) as exc:
@@ -118,6 +165,7 @@ class RaspberryPiCompiler:
         self, files: list[dict[str, str]], board_fqbn: str, board_kind: str | None,
         language: str | None, job_id: str,
         progress_callback: Callable[[str], None] | None = None,
+        libraries: list[str] | None = None,
     ) -> dict[str, Any]:
         """Private, exactly-correlated lane; never rediscover or retry a dispatch."""
         if not self.configured:
@@ -125,8 +173,13 @@ class RaspberryPiCompiler:
         # Reject malformed configuration before interpolating it into an API URL.
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repository) or not re.fullmatch(r"[A-Za-z0-9_.-]+", self.workflow):
             return self._failure("Invalid Raspberry Pi builder configuration.")
+        try:
+            declared = _clean_libraries(libraries)
+        except ValueError as exc:
+            return self._failure(str(exc))
         payload = {"files": files, "board_fqbn": board_fqbn,
-                   "board_kind": board_kind or "", "language": (language or "arduino").lower()}
+                   "board_kind": board_kind or "", "language": (language or "arduino").lower(),
+                   "libraries": declared}
         request_b64 = base64.b64encode(gzip.compress(
             json.dumps(payload, separators=(",", ":")).encode("utf-8")
         )).decode("ascii")
@@ -224,86 +277,22 @@ class RaspberryPiCompiler:
             result["error"] = result.get("error") or "Raspberry Pi GitHub Actions workflow failed."
         return result
 
-    async def _find_run(
-        self,
-        client: httpx.AsyncClient,
-        job_id: str,
-        since: float | None = None,
-    ) -> dict[str, Any] | None:
-        """Find the run this dispatch created.
-
-        The display title can NOT be used to identify a run. GitHub writes a
-        `github-actions[bot]` commit to the workflow's branch on every
-        workflow_dispatch, and a `run-name:` expression is evaluated against
-        that event — so every Pi run reports the same bot commit subject as
-        its `display_title`, never the `job_id` the dispatch sent. Matching on
-        the title is why the Raspberry Pi lane timed out with "did not create
-        the workflow run in time" while the ESP32 lane (no `run-name:`, and a
-        freshness match) worked.
-
-        Identify the run by (workflow path, dispatch event, created at/after
-        this dispatch) instead, newest first. The ref filter is applied only
-        when one is explicitly configured, so a non-`main` workflow branch is
-        not silently invisible.
-        """
-        params = {"event": "workflow_dispatch", "per_page": 30}
-        if self.ref:
-            params["branch"] = self.ref
-        response = await client.get(
-            f"{self.api_base}/repos/{self.repository}/actions/runs", params=params
-        )
-        if response.status_code >= 400:
-            raise RuntimeError(self._github_error("find workflow run", response))
-        expected_path = f".github/workflows/{self.workflow}"
-        cutoff = int(since) if since is not None else None
-        candidates: list[tuple[int, dict[str, Any]]] = []
-        for run in response.json().get("workflow_runs", []):
-            if str(run.get("path") or "") != expected_path:
-                continue
-            if run.get("event") not in (None, "workflow_dispatch"):
-                continue
-            created = run.get("created_at")
-            if not created:
-                continue
-            created_epoch = self._created_epoch(created)
-            if cutoff is not None and created_epoch < cutoff:
-                continue
-            candidates.append((created_epoch, run))
-        if not candidates:
-            return None
-        # Newest run wins. The REST list is ordered by creation today, but the
-        # ordering is not part of the contract — pick explicitly so a stale run
-        # can never be returned ahead of the one this dispatch just created.
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return candidates[0][1]
-
-    @staticmethod
-    def _created_epoch(created_at: str) -> int:
-        """GitHub timestamps are second-precision; compare at that precision.
-
-        `since` carries fractional seconds, so without this a run created in
-        the dispatch's own second is wrongly judged "too old".
-        """
-        try:
-            import calendar
-            import time as _time
-
-            return calendar.timegm(_time.strptime(str(created_at), "%Y-%m-%dT%H:%M:%SZ"))
-        except (TypeError, ValueError, OverflowError):
-            return 0
-
-    async def _read_result(self, client: httpx.AsyncClient, run_id: int, run_success: bool) -> dict[str, Any]:
+    async def _read_result(
+        self, client: httpx.AsyncClient, run_id: int, job_id: str, run_success: bool
+    ) -> dict[str, Any]:
         response = await client.get(
             f"{self.api_base}/repos/{self.repository}/actions/runs/{run_id}/artifacts",
-            params={"per_page": 20},
+            params={"per_page": 100},
         )
         if response.status_code >= 400:
             return self._failure(self._github_error("list workflow artifacts", response))
         artifacts = response.json().get("artifacts", [])
-        artifact = next((a for a in artifacts if str(a.get("name", "")).startswith("raspberry-pi-compile-")), None)
-        if not artifact:
-            return self._failure("Raspberry Pi workflow completed without a result artifact.")
-        download = await client.get(artifact["archive_download_url"], headers={"Accept": "application/vnd.github+json"})
+        # The artifact name carries this dispatch's job_id; anything else belongs to another run.
+        expected = f"raspberry-pi-compile-{job_id}"
+        matches = [a for a in artifacts if a.get("name") == expected]
+        if len(matches) != 1:
+            return self._failure("Raspberry Pi workflow completed without a result artifact for this job.")
+        download = await client.get(matches[0]["archive_download_url"], headers={"Accept": "application/vnd.github+json"})
         if download.status_code >= 400:
             return self._failure(self._github_error("download workflow artifact", download))
         with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
@@ -321,9 +310,10 @@ class RaspberryPiCompiler:
     @staticmethod
     def _github_error(action: str, response: httpx.Response) -> str:
         try:
-            detail = response.json().get("message", response.text)
+            payload = response.json()
         except ValueError:
-            detail = response.text
+            payload = None
+        detail = payload.get("message", response.text) if isinstance(payload, dict) else response.text
         return f"GitHub Actions {action} failed ({response.status_code}): {detail}"
 
     @staticmethod
