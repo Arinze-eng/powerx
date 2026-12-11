@@ -1311,7 +1311,10 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         if len(boards)>=_MAX_ENTRIES: raise ToolError('Too many boards.')
         board_id = kind+'-'+str(uuid.uuid4()); group = 'group-'+board_id
         b = {'id':board_id,'boardKind':kind,'x':x,'y':y,'activeFileGroupId':group,'languageMode':'arduino','serialBaudRate':0}
-        files = [{'name':'script.py' if kind.startswith('raspberry-pi-') and kind != 'raspberry-pi-pico' else 'sketch.ino','content':''}]
+        filename = ('script.py' if kind.startswith('raspberry-pi-') and kind != 'raspberry-pi-pico'
+                    else 'powerx-sketch.ino' if kind.startswith('esp32')
+                    else 'sketch.ino')
+        files = [{'name':filename,'content':''}]
         groups = _groups(ws); groups.append({'groupId':group,'files':files}); ws['file_groups'] = groups
         boards.append(b); _put(ws,'boards_json',boards); _select(ws,b,groups)
         return {'id':board_id,'type':kind,'name':_BOARDS[kind],'x':x,'y':y,'active':True,'note':'New board starts with an empty source file.'}

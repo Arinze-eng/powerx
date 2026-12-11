@@ -73,7 +73,8 @@ BREADBOARDS
 - On a standard breadboard the five holes in one column half (1t.a to 1t.e) are one strip.
 
 SKETCH FILES (write_file path, for the active board)
-- Arduino, ESP32, STM32 in C++ (the default): sketch.ino.
+- Arduino and STM32 in C++ (the default): sketch.ino.
+- ESP32 Arduino in C++: powerx-sketch.ino (required; never use sketch.ino).
 - MicroPython boards: main.py.
 - ESP-IDF boards: main.c.
 - Raspberry Pi (Linux, Python): script.py.

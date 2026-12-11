@@ -695,3 +695,13 @@ def test_led_flip_stays_strict_and_other_properties_are_not_coerced():
         before = copy.deepcopy(ws)
         assert not call(ws, tool, **args)['ok']
         assert ws == before
+
+
+
+def test_esp32_board_starts_with_powerx_sketch_entrypoint():
+    ws = workspace()
+    result = good(ws, 'add_board', type='esp32', x=100, y=100)
+    boards = json.loads(ws['boards_json'])
+    board = next(board for board in boards if board['id'] == result['id'])
+    group = next(group for group in ws['file_groups'] if group['groupId'] == board['activeFileGroupId'])
+    assert [file['name'] for file in group['files']] == ['powerx-sketch.ino']

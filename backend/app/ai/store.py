@@ -54,7 +54,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "ESP-IDF/PSRAM. When you do pick ESP32, say briefly why it was necessary, "
     "and mention that an Arduino build would run faster and without a queue "
     "if the feature is not needed. Never add ESP32 just because the sketch "
-    "mentions IoT in passing."
+    "mentions IoT in passing. When an ESP32 project is selected, the required "
+    "Arduino entrypoint filename is powerx-sketch.ino; create and edit that "
+    "file, never sketch.ino."
 )
 
 DEFAULT_SETTINGS: dict[str, Any] = {

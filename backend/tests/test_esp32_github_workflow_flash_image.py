@@ -47,3 +47,15 @@ def test_workflow_does_not_exclude_only_named_bootloader_files():
     # only bootloader.bin/partitions.bin would accidentally package them.
     assert "'bootloader' not in p.name" in workflow
     assert "'partitions' not in p.name" in workflow
+
+
+def test_ai_uses_powerx_sketch_entrypoint_for_esp32():
+    root = WORKFLOW.parents[2]
+    store = (root / 'backend/app/ai/store.py').read_text()
+    routes = (root / 'backend/app/ai/routes.py').read_text()
+    skill = (root / 'backend/app/ai/skills/component_skill.txt').read_text()
+    snapshot = (root / 'backend/app/ai/snapshot_tools.py').read_text()
+    for text in (store, routes, skill, snapshot):
+        assert 'powerx-sketch.ino' in text
+    assert 'never sketch.ino' in routes
+    assert "else 'powerx-sketch.ino' if kind.startswith('esp32')" in snapshot
