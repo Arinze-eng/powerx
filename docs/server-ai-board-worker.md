@@ -76,3 +76,22 @@ commands); truncation is reported. UART input is limited to the fixture's ASCII
 it is bound to job, owner and lease and is destroyed on cancellation, lost
 lease, timeout, restart or stop. Limitations of the fixture (90 seconds wall,
 5 seconds guest, 48 commands) still apply. No action changes the browser editor.
+
+### Saved wiring geometry
+
+Offline `add_wire` can use all four physical `pushbutton-6mm` pads (`1.l`,
+`1.r`, `2.l`, `2.r`) on unrotated buttons, with or without a label. Routes around
+other 6mm buttons use the measured editor wrapper (about 116.45 × 67.17 CSS px
+with bundled Inter), not the 28 × 23 px SVG. The router adds clearance and
+conservatively bounds printable ASCII labels. It rejects rotated labeled
+obstacles and rotated button endpoints rather than guessing a font- and
+label-dependent rotation pivot. Editing a wired unrotated button's label does
+not move its pins or reroute existing wires.
+
+Use exact board pad names. The one supported alias is the editor assistant's
+`GND` → `GND.1` on a supported board that exposes `GND.1` but no exact `GND`.
+The saved wire uses the actual pad name. Geometry-only aliases such as Pico
+`D13` → `GP13` and `5V` → `VBUS` are not accepted. This does not extend the Uno
+simulation fixture to the 6mm part. Offline routing still does not avoid board
+bodies or existing wires and does not validate electrical safety. The hardware
+lock still blocks wiring and label edits.
