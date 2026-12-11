@@ -10,7 +10,7 @@ import re
 import sys
 import time
 
-from app.ai.worker_role import avr_session_enabled, dedicated_worker
+from app.ai.worker_role import avr_session_enabled, dedicated_worker, saved_uno_cosim_enabled
 
 _RPC_SECONDS = 4
 _SESSION_SECONDS = 90
@@ -28,14 +28,14 @@ def _error(message):
     return {'ok': False, 'error': message}
 
 
-def _parse(raw):
+def _parse(raw, cosim=False):
     args = json.loads(raw)
     if not isinstance(args, dict) or not isinstance(action := args.get('action'), str):
         raise ValueError
     if action not in _KEYS or set(args) - _KEYS[action]:
         raise ValueError
     ms = args.get('advance_ms', 20)
-    if type(ms) is not int or not 0 <= ms <= 250:
+    if type(ms) is not int or not 0 <= ms <= (1000 if cosim else 250):
         raise ValueError
     if action == 'button' and type(args.get('pressed')) is not bool:
         raise ValueError
@@ -96,15 +96,21 @@ class UnoSessions:
                     session.identity[0], session.identity[1], session.identity[2])):
             await self.close(session.identity)
 
-    async def _start(self, workspace, identity, args, abort):
+    async def _start(self, workspace, identity, args, abort, circuit=None):
         if self.session:
             return _error('An Uno fixture is already running. Stop yours first or wait for the worker slot to expire.')
         node = Path(os.environ.get('POWERX_AI_AVR_NODE', ''))
-        bundle = Path(os.environ.get('POWERX_AI_AVR_BUNDLE', ''))
+        if circuit is None:
+            bundle = Path(os.environ.get('POWERX_AI_AVR_BUNDLE', ''))
+        else:
+            root = Path(os.environ.get('POWERX_AI_ANALOG_BUNDLE_DIR', '/opt/powerx-analog'))
+            bundle = root / 'savedUnoCosim.mjs'
         if not (sys.platform == 'linux' and node.is_absolute() and bundle.is_absolute()
                 and node.is_file() and bundle.is_file()):
-            return _error('An administrator must provision the Linux worker Node runtime and Uno fixture bundle.')
+            return _error('An administrator must provision the Linux worker Node runtime and matching Uno bundle.')
         node, bundle = node.resolve(), bundle.resolve()
+        if circuit is not None and not (bundle.parent / 'ngspice').is_dir():
+            return _error('The dedicated worker is missing its Uno analog solver assets.')
         from app.ai.server_compile import _FQBN, _build, _build_result, _request
         from app.ai.snapshot_tools import ToolError
 
@@ -124,22 +130,48 @@ class UnoSessions:
         if not response.hex_content or len(response.hex_content) > 110_000:
             return _error('The Uno compiler did not return a bounded Intel HEX image.')
         args['hex'] = response.hex_content
+        if circuit is not None:
+            args['circuit'] = circuit
         try:
-            proc = await asyncio.create_subprocess_exec(
-                node, '--permission', f'--allow-fs-read={bundle}', '--max-old-space-size=64', bundle,
+            spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+                node, '--permission', f'--allow-fs-read={bundle}',
+                *([f'--allow-fs-read={bundle.parent / "ngspice"}'] if circuit is not None else []),
+                '--max-old-space-size=64', bundle,
                 env={'LC_ALL': 'C'}, cwd='/', stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=16_384,
-            )
+            ))
+            try:
+                proc = await asyncio.shield(spawn)
+            except asyncio.CancelledError:
+                async def reap():
+                    try:
+                        child = await spawn
+                    except OSError:
+                        return
+                    if child.returncode is None:
+                        try:
+                            child.kill()
+                        except ProcessLookupError:
+                            pass
+                    await child.communicate()
+                cleanup = asyncio.create_task(reap())
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        pass
+                cleanup.result()
+                raise
         except OSError:
-            return _error('The Uno fixture runtime could not be started.')
+            return _error('The Uno runtime could not be started.')
         self.session = _Session(identity, proc, time.monotonic() + _SESSION_SECONDS)
         return None
 
-    async def execute(self, task, workspace, abort):
-        if not dedicated_worker.get() or not avr_session_enabled():
+    async def execute(self, task, workspace, abort, *, cosim=False, circuit=None):
+        if not dedicated_worker.get() or not avr_session_enabled() or (cosim and not saved_uno_cosim_enabled()):
             return _error('The dedicated Uno fixture is not enabled on this worker.')
         try:
-            args = _parse(task['arguments'])
+            args = _parse(task['arguments'], cosim)
         except (ValueError, TypeError, RecursionError):
             return _error('Invalid Uno fixture action or arguments.')
         identity = self.identity(task)
@@ -151,7 +183,7 @@ class UnoSessions:
             await self.close()
         start = args['action'] == 'start'
         if start:
-            if (error := await self._start(workspace, identity, args, abort)) is not None:
+            if (error := await self._start(workspace, identity, args, abort, circuit)) is not None:
                 return error
         if not self.session or self.session.identity != identity:
             return _error('No live Uno fixture for this job and lease. Start a new fixture.')

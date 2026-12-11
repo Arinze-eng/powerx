@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
-import { verifyHexChecksum } from '../utils/hexParser';
+import { validHex, checkDeck } from './unoDcGuards';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
 import { NgSpiceNodeAdapter } from '../simulation/spice/adapters/NgSpiceNodeAdapter';
@@ -41,35 +41,6 @@ type Request = z.infer<typeof schema>;
 const rail = BOARD_PIN_GROUPS['arduino-uno'];
 const gpio = (p: string): number =>
   /^([0-9]|1[0-9])$/.test(p) ? Number(p) : /^A[0-5]$/.test(p) ? 14 + Number(p[1]) : -1;
-function validHex(hex: string) {
-  let eof = false,
-    end = 0;
-  for (const raw of hex.trim().split('\n')) {
-    const line = raw.trim();
-    if (
-      eof ||
-      !/^:[0-9a-f]{10,520}$/i.test(line) ||
-      line.length % 2 !== 1 ||
-      !verifyHexChecksum(line)
-    )
-      return false;
-    const n = parseInt(line.slice(1, 3), 16),
-      addr = parseInt(line.slice(3, 7), 16),
-      kind = line.slice(7, 9);
-    if (line.length !== 11 + 2 * n) return false;
-    if (kind === '01' && n === 0 && addr === 0) eof = true;
-    else if (
-      kind === '00' &&
-      n > 0 &&
-      addr >= end &&
-      addr + n <= 32768 &&
-      (end !== 0 || addr === 0)
-    )
-      end = addr + n;
-    else return false;
-  }
-  return eof && end > 0;
-}
 function validate(req: Request) {
   if (!validHex(req.hex)) throw Error('Invalid Uno Intel HEX.');
   const all = [req.board.id, ...req.components.map((c) => c.id)];
@@ -107,18 +78,6 @@ function validate(req: Request) {
       !['1', '2'].includes(e.pinName)
     )
       throw Error('Unknown component or resistor pin.');
-  }
-}
-function checkDeck(deck: string) {
-  if (deck.length > 64_000 || /[^\x20-\x7e\n\t]/.test(deck)) throw Error('Deck exceeds limits.');
-  for (const raw of deck.split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('*')) continue;
-    if (
-      /[;\\`'"$]/.test(line) ||
-      (line.startsWith('.') && !/^\.(?:model|subckt|ends|param|op|options|end)(?:\s|$)/i.test(line))
-    )
-      throw Error('Unsupported generated deck.');
   }
 }
 export async function run(raw: unknown) {

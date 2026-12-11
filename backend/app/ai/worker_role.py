@@ -45,6 +45,10 @@ def avr_session_enabled() -> bool:
     return external_tools_enabled() and os.environ.get('POWERX_AI_AVR_SESSION', '').strip() == '1'
 
 
+def saved_uno_cosim_enabled() -> bool:
+    return avr_session_enabled() and os.environ.get('POWERX_AI_SAVED_UNO_COSIM', '').strip() == '1'
+
+
 SAVED_UNO_OPERATIONS = frozenset({'start_simulation', 'stop_simulation', 'read_serial', 'write_serial', 'control_button'})
 
 

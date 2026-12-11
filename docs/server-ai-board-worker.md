@@ -95,3 +95,70 @@ The saved wire uses the actual pad name. Geometry-only aliases such as Pico
 simulation fixture to the 6mm part. Offline routing still does not avoid board
 bodies or existing wires and does not validate electrical safety. The hardware
 lock still blocks wiring and label edits.
+
+### Optional saved Uno traffic-light co-simulation
+
+With the worker-only analog overlay and `POWERX_AI_SAVED_UNO_COSIM=1` in
+addition to `POWERX_AI_BOARD_TOOLS=external` and `POWERX_AI_AVR_SESSION=1`, the
+standard saved Uno tools use AVR8js plus the existing ngspice WASM DC model.
+Set matching feature flags on the assistant tool-routing process and the board
+worker. Only the board worker needs the new bundle (`savedUnoCosim.mjs` next to
+`ngspice/`, built by `frontend/scripts/build-analog-worker.mjs`) and the normal
+AVR compiler. The separate `avr_session` tool still uses the old forced D2
+fixture; if the new co-simulation is enabled but unavailable, the standard
+tools fail, not fall back to forced levels.
+
+Supported: one active saved Uno; one to six independent conventional LEDs with
+one 100 Ω–100 kΩ series resistor per LED. Connect each branch directly from its
+own D2–D13 GPIO pin to GND (common cathode) or 5 V (common anode). The wiring
+sets the polarity. The resistor can be on either side of the LED. An optional
+`pushbutton` or `pushbutton-6mm` can be used alone or with the lamps: connect a
+separate D2–D13 pin configured as `INPUT_PULLUP` to one contact group and GND
+to the other. Both groups must be wired; start released. LED pins must be
+configured as `OUTPUT` in the first 20 guest ms and remain outputs. The child
+feeds the solved button voltage back to the AVR as a digital input; the
+voltage comes from the modeled contact and the AVR pull-up, not a forced D2
+state. This is a direct-wiring subset, not a breadboard or general circuit
+simulator. We do not support external pull resistors for the button, other
+parts, shared signal branches, PWM, floating inputs, transient/thermal effects,
+contact bounce, current-limit/safety certification, or live browser behavior.
+
+`read_serial` optionally advances 0–1000 guest ms (`20` by default); `0`
+observes without advancing. Start, button, and write advance 20 guest ms. A
+successful step returns `reading.leds` with signed diode current (A) and
+anode-to-cathode voltage (V), and `reading.button` with the modeled input voltage
+and digital level if present. Per-call `transitions` records changes at 1 ms
+samples (up to eight per call; excess counted in `transitions_dropped`). Each
+`led_current_a` array is ordered like `reading.leds`. Sub-ms events can be
+missed. Saved editor brightness/value fields are not measurements. Serial
+output is an independent firmware observation; no UART does not prove failure
+or success. `probe_voltage` in the analog snapshot lane does not see this session.
+
+The single worker slot is still owned by job, account and lease, expires after
+90 wall seconds, and is destroyed on cancellation, lost lease, timeout,
+restart or stop. This opt-in mode allows up to 30 guest seconds and 48
+post-start actions, caches at most 64 solved DC states for the frozen wiring,
+and uses the same 4-second per-RPC wall deadline and 64 MiB V8 old-space
+setting as the fixture. The heap setting is not an RSS cap. There is no new
+schema, UI, or default deployment change. Use a separate hard-limited worker
+and profile the exact image and workload. Other compilation jobs can consume
+more memory than this Uno workload; validate those separately.
+
+Opt-in local canary (from the repository root after building the worker bundle):
+set `POWERX_TEST_NODE`, `POWERX_TEST_ANALOG_BUNDLE` (directory),
+`TEST_AI_LIBRARY_ARDUINO_ROOT` (installed local CLI/core), and
+`TEST_AI_JOBS_DATABASE_URL` (disposable PostgreSQL); then run
+`PYTHONPATH=backend pytest -s backend/tests/test_ai_saved_uno_cosim.py`.
+The standalone-worker canary checks a complete three-lamp timed cycle and a
+button-accelerated cycle. Its Linux `/proc` metrics separate simulation runtime,
+compiler and worker; no web server, assistant runner, or database RSS is
+included. Sampled process-tree RSS is not a container memory high-water mark.
+
+One local standalone-worker run (Linux x86-64, Node 24.23, PostgreSQL 15,
+Arduino CLI 1.2.2/AVR core 1.8.8) completed both cycles in about 41 seconds wall time.
+Peak sampled RSS was 229,740 KiB (235 MB) for worker plus simulation child and
+305,988 KiB (313 MB) for worker plus compiler subtree, measured in separate
+phases. Node's individual RSS high-water mark was 168,684 KiB; the Python
+worker's was 61,336 KiB. This shows the canary run under 500 MB, not a hard RSS
+bound or verification of another workload, host, deployment, or combined web
+allocation.
