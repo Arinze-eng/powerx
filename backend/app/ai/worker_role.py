@@ -51,3 +51,7 @@ ANALOG_SNAPSHOT_OPERATIONS = frozenset({'electrical_check', 'probe_voltage', 'in
 
 def analog_snapshot_enabled() -> bool:
     return external_tools_enabled() and os.environ.get('POWERX_AI_ANALOG_SNAPSHOT', '').strip() == '1'
+
+
+def resistive_cosim_enabled() -> bool:
+    return analog_snapshot_enabled() and os.environ.get('POWERX_AI_UNO_RESISTIVE_COSIM', '').strip() == '1'

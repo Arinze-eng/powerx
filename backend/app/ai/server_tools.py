@@ -10,7 +10,7 @@ from typing import Any
 
 from .tools import SKILL_TOOL_NAME, tools_for_mode
 from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
-                          esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled)
+                          esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled)
 
 SERVER_TOOL_NAMES = frozenset({
     SKILL_TOOL_NAME, 'read_file', 'write_file', 'list_parts', 'list_boards',
@@ -96,6 +96,20 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                 'advance_ms': {'type': 'integer', 'minimum': 0, 'maximum': 250,
                                'description': 'Only for button/read_serial/write_serial; defaults to 20 guest ms.'},
             }, 'required': ['action'], 'additionalProperties': False},
+        }})
+    if resistive_cosim_enabled() and mode == 'act' and skill_read:
+        pin = {'type': 'object', 'properties': {'componentId': {'type': 'string'},
+               'pinName': {'type': 'string'}}, 'required': ['componentId', 'pinName'], 'additionalProperties': False}
+        available.append({'type': 'function', 'function': {
+            'name': 'simulate_uno_resistive',
+            'description': ('Experimental, finite Uno/resistor sampled DC co-simulation of the saved sketch and wiring. '
+                            'Compiles afresh and returns one modeled differential voltage after 1-20 ms. '
+                            'Not live measurements, interactive simulation, PWM/waveform, other components or safety verification.'),
+            'parameters': {'type': 'object', 'properties': {
+                'milliseconds': {'type': 'integer', 'minimum': 1, 'maximum': 20},
+                'probe': {'type': 'object', 'properties': {'positive': pin, 'negative': pin},
+                          'required': ['positive', 'negative'], 'additionalProperties': False},
+            }, 'required': ['milliseconds', 'probe'], 'additionalProperties': False},
         }})
     return available
 

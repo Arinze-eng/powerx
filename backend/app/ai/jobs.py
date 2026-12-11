@@ -40,7 +40,7 @@ from app.ai.tools import SKILL_TOOL_NAME
 from app.ai.server_tools import server_allowed_tool_names, server_tools_for_mode
 from app.ai.worker_role import (ANALOG_SNAPSHOT_OPERATIONS, ANALOG_SPEC_KEY, analog_snapshot_enabled,
                                 avr_session_enabled, esp32_uart_enabled, external_assistant_enabled,
-                                external_tools_enabled, offline_library_install_enabled)
+                                external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled)
 from app.ai.wiring_completion import incomplete_new_parts
 from app.auth import db
 from app.auth.routes import require_auth_enabled, require_user
@@ -796,7 +796,7 @@ async def _execute(pool, job):
             if not isinstance(name, str) or not isinstance(arguments, str) or len(arguments) > 100_000 or not isinstance(call.get("id"), str):
                 raise ValueError("Invalid model tool call")
             analog_operation = name in ANALOG_SNAPSHOT_OPERATIONS
-            board_operation = analog_operation or name in {"compile", "simulate_firmware", "search_libraries", "install_library", "avr_session"}
+            board_operation = analog_operation or name in {"compile", "simulate_firmware", "search_libraries", "install_library", "avr_session", "simulate_uno_resistive"}
             if board_operation:
                 await _save(pool, job, phase="tool_running", events=_event(job, "tool_started", name=name))
             else:
@@ -816,6 +816,8 @@ async def _execute(pool, job):
                     result = {"ok": False, "error": "Offline library installation is not enabled."}
                 elif analog_operation and not analog_snapshot_enabled():
                     result = {"ok": False, "error": "Offline analog snapshots are not enabled."}
+                elif name == "simulate_uno_resistive" and not resistive_cosim_enabled():
+                    result = {"ok": False, "error": "Uno resistive co-simulation is not enabled."}
                 elif name == "avr_session" and not avr_session_enabled():
                     result = {"ok": False, "error": "Background Uno fixture is not enabled."}
                 elif name == "simulate_firmware" and not esp32_uart_enabled():
@@ -910,6 +912,7 @@ async def _execute(pool, job):
                   + ("Use avr_session only for the active saved Arduino Uno and its ideal D2 button/UART0 fixture; "
                      "stop when done and distinguish fixture observations from canvas behavior. "
                      if avr_session_enabled() else "")
+                  + ("The separately gated simulate_uno_resistive tool approximates a saved Uno/resistor network for 1–20ms with 1ms sampled GPIO; it is not live circuit measurement or interactive simulation. " if resistive_cosim_enabled() else "")
                   + ("Use electrical_check, probe_voltage, inspect_waveform and set_spec for supported saved analog snapshots. "
                      "Electrical check uses modeled GPIO assumptions; probes do not drive GPIO. These are not live firmware or safety validation. "
                      "Canvas simulation, canvas serial I/O and live measurements require a live editor. "
