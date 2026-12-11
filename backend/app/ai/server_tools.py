@@ -10,7 +10,7 @@ from typing import Any
 
 from .tools import SKILL_TOOL_NAME, tools_for_mode
 from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, SAVED_UNO_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
-                          esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled)
+                          esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled, saved_uno_cosim_enabled)
 
 SERVER_TOOL_NAMES = frozenset({
     SKILL_TOOL_NAME, 'read_file', 'write_file', 'list_parts', 'list_boards',
@@ -34,13 +34,29 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
     for tool in available:
         name = tool['function']['name']
         if name in SAVED_UNO_OPERATIONS:
-            tool['function']['description'] = (
-                'Background saved Uno fixture only: one unpressed pushbutton directly between D2 and GND; no other components or wiring. '
-                'D2 is forced HIGH when released and LOW when pressed, not a floating-input or electrical model. '
-                'Time advances 20ms per command, not continuously; session is job/lease-scoped and expires. '
-                'The firmware and circuit are frozen at start. Unsupported circuits fail. '
-                + tool['function']['description'])
-            tool['function']['parameters']['additionalProperties'] = False
+            fn = tool['function']
+            if saved_uno_cosim_enabled():
+                overview = ('Saved Uno co-simulation on the dedicated worker. Supports direct D2–D13 LED/series-resistor '
+                            'branches and an optional INPUT_PULLUP button wired to GND. Returns modeled ngspice DC '
+                            'LED current, diode voltage and button input; not live editor, brightness or safety validation. ')
+                action = {
+                    'start_simulation': 'Compile the saved sketch, freeze the circuit, start the session and advance 20 guest ms.',
+                    'stop_simulation': 'Stop and destroy the job/lease-scoped session.',
+                    'read_serial': ('Advance by advance_ms guest ms (default 20, use 0 to observe without advancing); '
+                                    'return UART0 history, latest DC readings and bounded sampled transitions.'),
+                    'write_serial': 'Send ASCII to the guest UART0 and advance 20 guest ms.',
+                    'control_button': 'Press or release the saved button by ID and advance 20 guest ms.',
+                }[name]
+                fn['description'] = overview + action
+                if name == 'read_serial':
+                    fn['parameters']['properties']['advance_ms'] = {'type': 'integer', 'minimum': 0, 'maximum': 1000}
+            else:
+                fn['description'] = (
+                    'Background saved Uno fixture only: one unpressed pushbutton directly between D2 and GND; no other components or wiring. '
+                    'D2 is forced HIGH when released and LOW when pressed, not a floating-input or electrical model. '
+                    'Time advances 20ms per command, not continuously; session is job/lease-scoped and expires. '
+                    'The firmware and circuit are frozen at start. Unsupported circuits fail. ' + fn['description'])
+            fn['parameters']['additionalProperties'] = False
         elif name in ANALOG_SNAPSHOT_OPERATIONS:
             fn = tool['function']
             fn['description'] = (fn['description'].replace('the live circuit', 'the saved circuit')
