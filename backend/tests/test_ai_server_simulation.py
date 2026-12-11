@@ -201,3 +201,41 @@ os._exit(3)
     assert not result['ok']
     assert result['data']['uart_output'] == 'BOOT\r\n'
     assert result['data']['stop_reason'] == 'emulator_exited'
+
+@pytest.mark.integration
+def test_real_fresh_arduino_esp32_firmware_reaches_application(tmp_path):
+    """Operator canary: the old prebuilt image alone cannot prove toolchain compatibility.
+
+    Opt in only on a dedicated test worker with the provisioned Arduino CLI/core,
+    native library, ROMs and sandbox dependencies. This compiles trusted test
+    source locally; it is not a replacement for the entitlement-checked build path.
+    """
+    import shutil
+    import subprocess
+
+    cli = os.environ.get('POWERX_TEST_ESP32_CLI')
+    config = os.environ.get('POWERX_TEST_ESP32_CLI_CONFIG')
+    if os.environ.get('POWERX_TEST_REAL_PICSIMLAB') != '1' or not cli or not config:
+        pytest.skip('set POWERX_TEST_REAL_PICSIMLAB=1, POWERX_TEST_ESP32_CLI and POWERX_TEST_ESP32_CLI_CONFIG')
+    source = Path(__file__).parent / 'fixtures/esp32-interactive-probe/esp32-interactive-probe.ino'
+    sketch = tmp_path / 'esp32-interactive-probe'
+    sketch.mkdir()
+    shutil.copyfile(source, sketch / source.name)
+    build = tmp_path / 'build'
+    proc = subprocess.run([
+        cli, 'compile', '--config-file', config,
+        '--fqbn', 'esp32:esp32:esp32:PartitionScheme=huge_app,FlashMode=dio,FlashSize=4M,FlashFreq=40',
+        '--build-property', 'build.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1',
+        '--build-property', 'compiler.cpp.extra_flags=-DBitOrder=uint8_t',
+        '--output-dir', str(build), str(sketch),
+    ], capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, (proc.stdout + '\n' + proc.stderr)[-4000:]
+    merged = build / 'esp32-interactive-probe.ino.merged.bin'
+    assert merged.is_file(), 'Compiler did not produce a merged flash image; no emulation ran.'
+    result = asyncio.run(sim.simulate_firmware('esp32', _b64(merged.read_bytes()), 10))
+    uart = result.get('data', {}).get('uart_output', '')
+    assert result['ok'] and 'INTERACTIVE_SETUP_READY' in uart, (
+        'Fresh compiler output did not reach application setup; UART observation is not proof of success. '
+        f'Result: {result}'
+    )
+    assert 'Guru Meditation' not in uart and 'assert failed' not in uart, uart

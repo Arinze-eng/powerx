@@ -35,9 +35,9 @@ async def _process(pool, task, stop: asyncio.Event, uno=None) -> None:
         if task['operation'] == 'simulate_firmware':
             return await server_compile.simulate_snapshot(workspace, task['arguments'], owner, abort)
         if task['operation'] == 'install_library':
-            return await asyncio.to_thread(server_compile.install_snapshot_library, workspace, task['arguments'], owner)
+            return await server_compile.install_snapshot_library_checked(workspace, task['arguments'], owner)
         if task['operation'] == 'search_libraries':
-            return await asyncio.to_thread(server_compile.search_snapshot_libraries, task['arguments'])
+            return await asyncio.to_thread(server_compile.search_snapshot_libraries, task['arguments'], workspace)
         raise RuntimeError('Unknown board operation')
 
     is_uno = task['operation'] == 'avr_session' and uno is not None

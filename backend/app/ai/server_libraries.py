@@ -16,7 +16,7 @@ import re
 import shutil
 
 from app.ai.snapshot_tools import ToolError, _array, _find, _put
-from app.ai.worker_role import dedicated_worker, offline_library_install_enabled
+from app.ai.worker_role import dedicated_worker, offline_arduino_enabled
 from app.core.hooks import materialize_library_scope, scope_stats
 from app.services.symbol_extract import norm_name
 
@@ -215,7 +215,7 @@ def _active_board(workspace: dict) -> tuple[list, dict]:
 
 def plan_snapshot_library_install(workspace: dict, arguments: str, owner_id: str, local_fqbns: dict[str, str]) -> dict:
     """Worker-only: verify and return a bounded delta, never mutate the snapshot."""
-    if not dedicated_worker.get() or not offline_library_install_enabled() or not owner_id:
+    if not dedicated_worker.get() or not offline_arduino_enabled() or not owner_id:
         return {'ok': False, 'error': 'Offline library activation requires a configured dedicated board worker and a verified owner.'}
     try:
         name, version = _install_args(arguments)
@@ -276,6 +276,6 @@ def apply_snapshot_library_install(workspace: dict, arguments: str, result: dict
             _put(workspace, 'boards_json', boards)
         return {'ok': True, 'data': {'name': name, 'version': data['version'], 'board_id': board['id'],
                                       'activated': pins, 'changed': after != before,
-                                      'note': 'Activated from the vetted local cache; no download or compile was run.'}}
+                                      'note': 'Activated from the vetted local cache; no download or compile was run. Cache, compiler selection and entitlement can change before a later build.'}}
     except (ToolError, TypeError, ValueError, KeyError, AttributeError, RecursionError):
         return {'ok': False, 'error': 'The verified library change could not be applied to the saved active board.'}

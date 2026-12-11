@@ -88,7 +88,11 @@ def test_board_queue_fences_requests_and_never_replays_a_running_build(monkeypat
             assert locked_task['operation'] == 'install_library'
             assert await board_queue.finish(pool, locked_task, {'ok': True, 'data': 'locked install'})
             assert (await asyncio.wait_for(locked_request, 2))['data'] == 'locked install'
-            await pool.execute("UPDATE powerx_ai_jobs SET design_locked=false WHERE id='job'")
+            checkpoint = {'id': 'job', 'lease_token': 'first', 'tool_index': 1, 'status': 'running'}
+            await jobs._save(pool, checkpoint, library_commit=True, workspace={'marker': 8}, phase='tools', tool_index=2)
+            assert checkpoint['status'] == 'running'
+            assert jobs._decode(await pool.fetchval("SELECT workspace FROM powerx_ai_jobs WHERE id='job'")) == {'marker': 8}
+            await pool.execute("UPDATE powerx_ai_jobs SET design_locked=false, phase='tool_running', tool_index=1, workspace='{\"marker\":7}' WHERE id='job'")
             next_request = await submit(index=1, operation='install_library')
             next_task = await claim_one()
             assert next_task['request_id'] != task['request_id']

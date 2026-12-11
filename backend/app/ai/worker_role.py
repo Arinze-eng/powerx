@@ -29,8 +29,16 @@ def external_assistant_enabled() -> bool:
     return mode == 'external'
 
 
-def offline_library_install_enabled() -> bool:
+def offline_arduino_enabled() -> bool:
     return external_tools_enabled() and bool(os.environ.get('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE', '').strip())
+
+
+def offline_micropython_enabled() -> bool:
+    return external_tools_enabled() and bool(os.environ.get('POWERX_AI_MPY_CATALOGUE', '').strip())
+
+
+def offline_library_install_enabled() -> bool:
+    return offline_arduino_enabled() or offline_micropython_enabled()
 
 
 def avr_session_enabled() -> bool:

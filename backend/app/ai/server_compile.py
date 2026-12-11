@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import sys
@@ -10,11 +11,13 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.ai.server_libraries import (
-    offline_library_install_enabled, plan_snapshot_library_install, search_vetted_libraries,
+    apply_snapshot_library_install, plan_snapshot_library_install, search_vetted_libraries,
 )
-from app.ai.worker_role import dedicated_worker, esp32_uart_enabled
+from app.ai.worker_role import dedicated_worker, esp32_uart_enabled, offline_arduino_enabled
 from app.ai.snapshot_tools import ToolError, _active_files, _array, _find
-from app.api.routes.compile import CompileRequest, SketchFile, arduino_cli, compile_for_user
+from app.api.routes.compile import (CompileRequest, SketchFile, arduino_cli, compile_for_user,
+    _esp32_compile_refusal, _resolve_compile_scope, _admit_compile, _resolve_files, _manifest_specs, espidf_compiler)
+from app.ai import compiler_settings
 
 log = logging.getLogger(__name__)
 # Server-owned mappings: neither model arguments nor arbitrary snapshot FQBNs
@@ -242,6 +245,11 @@ def list_snapshot_libraries(workspace: dict, arguments: str) -> dict:
             raise ToolError('List libraries takes no arguments.')
         boards = _array(workspace, 'boards_json')
         board = _find(boards, workspace.get('active_board_id'), 'Active board') if boards else workspace
+        if board.get('languageMode') == 'micropython':
+            files = _active_files(workspace, boards)
+            return {'ok': True, 'data': {'board_id': board.get('id'), 'language': 'micropython',
+                'python_files': [f['name'] for f in files if f['name'].endswith('.py')],
+                'note': 'Python source files in the active board group, not proof of import compatibility.'}}
         libs = board.get('libraries')
         if libs is not None and (not isinstance(libs, list) or len(libs) > 64 or any(
             not isinstance(lib, str) or len(lib) > 240 or any(ord(ch) < 32 for ch in lib) for lib in libs
@@ -255,10 +263,98 @@ def list_snapshot_libraries(workspace: dict, arguments: str) -> dict:
 
 
 def install_snapshot_library(workspace: dict, arguments: str, owner_id: str) -> dict:
+    try:
+        boards = _array(workspace, 'boards_json')
+        board = _find(boards, workspace.get('active_board_id'), 'Active board')
+        if board.get('languageMode') == 'micropython':
+            from app.ai.server_micropython import plan
+            return plan(workspace, arguments, owner_id)
+    except ToolError as exc:
+        return {'ok': False, 'error': str(exc)}
     return plan_snapshot_library_install(workspace, arguments, owner_id, _FQBN)
 
 
-def search_snapshot_libraries(arguments: str) -> dict:
+async def install_snapshot_library_checked(workspace: dict, arguments: str, owner_id: str) -> dict:
+    """Verify the selected ESP32 build lane and its admission policy.
+
+    Actions currently strips pins and downloads by name. A local cache probe
+    cannot certify that remote build. This preflight is not a reservation.
+    """
+    try:
+        boards = _array(workspace, 'boards_json')
+        board = _find(boards, workspace.get('active_board_id'), 'Active board')
+        kind = board.get('boardKind')
+        if kind not in _ESP_FQBN:
+            return await asyncio.to_thread(install_snapshot_library, workspace, arguments, owner_id)
+        if not dedicated_worker.get() or not offline_arduino_enabled() or not owner_id:
+            raise ToolError('Offline library activation requires a configured dedicated board worker and a verified owner.')
+        if (board.get('languageMode') or 'arduino') != 'arduino':
+            raise ToolError('ESP32 offline library activation supports Arduino mode only; use the live editor for other languages.')
+        request, _, _ = _request(workspace, '{}')
+        if await _esp32_compile_refusal(request, owner_id) is not None:
+            raise ToolError('ESP32 compile access is required and must be verifiable to activate libraries for this board.')
+        if await compiler_settings.esp32_compile_location() != 'server':
+            raise ToolError('The selected GitHub Actions compiler does not verify these pinned cache entries; no library was activated. Use the live editor or switch to a verified local compiler.')
+        if not espidf_compiler.available and not await _core_ready(b'esp32:esp32'):
+            raise ToolError('The selected local ESP32 compiler and Arduino core are unavailable; no library was activated.')
+        plan = await asyncio.to_thread(plan_snapshot_library_install, workspace, arguments, owner_id, {**_FQBN, **_ESP_FQBN})
+        if not plan.get('ok'):
+            return plan
+        candidate = copy.deepcopy(workspace)
+        applied = apply_snapshot_library_install(candidate, arguments, plan)
+        if not applied.get('ok'):
+            return applied
+        request, _, _ = _request(candidate, '{}')
+        files = _resolve_files(request)
+        allowed, scope_owner = await _resolve_compile_scope(request, owner_id)
+        allowed, _, _, refusal = await _admit_compile(request, files, allowed, scope_owner, owner_id)
+        if refusal is not None or scope_owner != owner_id or allowed != _manifest_specs(request.libraries):
+            raise ToolError('Compiler admission did not preserve the active board library scope. No library was activated.')
+        # The job runner separately fences commit on lease, active state,
+        # and cancellation. Selection may still change later.
+        if await _esp32_compile_refusal(request, owner_id) is not None:
+            raise ToolError('ESP32 compile access is no longer available; no library was activated.')
+        if await compiler_settings.esp32_compile_location() != 'server':
+            raise ToolError('The selected ESP32 compiler changed during verification; no library was activated.')
+        plan['data']['compiler_lane'] = 'server'
+        return plan
+    except ToolError as exc:
+        return {'ok': False, 'error': str(exc)}
+    except HTTPException:
+        return {'ok': False, 'error': 'ESP32 compile policy or compiler selection is unavailable; no library was activated.'}
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return {'ok': False, 'error': 'Invalid board or compiler policy; no library was activated.'}
+    except Exception:
+        log.exception('ESP32 library activation preflight failed')
+        return {'ok': False, 'error': 'ESP32 compile policy could not be verified; no library was activated.'}
+
+
+async def recheck_esp32_library_commit(workspace: dict, result: dict, owner_id: str) -> dict:
+    """Fail closed if ESP32 access or the selected lane changed in transit."""
+    try:
+        board = _find(_array(workspace, 'boards_json'), workspace.get('active_board_id'), 'Active board')
+        kind = board.get('boardKind')
+        if kind not in _ESP_FQBN:
+            return result
+        if (not result.get('ok') or result.get('data', {}).get('compiler_lane') != 'server'
+                or (board.get('languageMode') or 'arduino') != 'arduino'):
+            raise ToolError('The ESP32 activation result does not match the selected board and verified compiler lane.')
+        # This is the assistant process, not the dedicated compiler process;
+        # build only the entitlement request, not a worker-gated _request().
+        request = CompileRequest(board_fqbn=_ESP_FQBN[kind], board_kind=kind, language='arduino')
+        if await _esp32_compile_refusal(request, owner_id) is not None:
+            raise ToolError('ESP32 compile access is no longer available; no library was activated.')
+        if await compiler_settings.esp32_compile_location() != 'server':
+            raise ToolError('The selected ESP32 compiler changed during verification; no library was activated.')
+        return result
+    except (ToolError, HTTPException, ValueError, TypeError, KeyError, RecursionError):
+        return {'ok': False, 'error': 'ESP32 activation could not be revalidated at commit; no library was activated.'}
+    except Exception:
+        log.exception('ESP32 library commit revalidation failed')
+        return {'ok': False, 'error': 'ESP32 activation could not be revalidated at commit; no library was activated.'}
+
+
+def search_snapshot_libraries(arguments: str, workspace: dict | None = None) -> dict:
     if not dedicated_worker.get():
         return {"ok": False, "error": "Background library search requires the dedicated board worker."}
     try:
@@ -270,7 +366,16 @@ def search_snapshot_libraries(arguments: str) -> dict:
             raise ValueError
     except (ValueError, RecursionError):
         return {"ok": False, "error": "Provide a library search query of 1 to 80 characters."}
-    if offline_library_install_enabled():
+    if workspace is not None:
+        try:
+            boards = _array(workspace, 'boards_json')
+            board = _find(boards, workspace.get('active_board_id'), 'Active board')
+            if board.get('languageMode') == 'micropython':
+                from app.ai.server_micropython import search
+                return search(workspace, query)
+        except ToolError as exc:
+            return {'ok': False, 'error': str(exc)}
+    if offline_arduino_enabled():
         return search_vetted_libraries(query)
     from app.services import library_index
     try:
@@ -317,6 +422,10 @@ async def _check_python(kind: str, files: list) -> dict:
 
 
 async def _pico_core_ready() -> bool:
+    return await _core_ready(b'rp2040:rp2040')
+
+
+async def _core_ready(core_id: bytes) -> bool:
     # Query fresh rather than using the service's substring-matched cache. This
     # is only a preflight; the compile service independently enforces no install.
     process = None
@@ -339,7 +448,7 @@ async def _pico_core_ready() -> bool:
         output = await asyncio.wait_for(read_listing(), timeout=_CORE_PREFLIGHT_TIMEOUT)
         if output is None or process.returncode != 0:
             return False
-        return any(line.split() and line.split()[0] == b'rp2040:rp2040'
+        return any(line.split() and line.split()[0] == core_id
                    for line in output.splitlines())
     except (OSError, asyncio.TimeoutError):
         return False
