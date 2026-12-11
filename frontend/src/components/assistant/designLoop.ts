@@ -89,12 +89,15 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'remove_component',
   'add_wire',
   'remove_wire',
-  'install_library',
 ]);
 
 export function isMutatingTool(name: string): boolean {
   return MUTATING_TOOLS.has(name);
 }
+
+/** Tools that change the project but not the hardware. The lock lets them through, and they
+ * still count as work done when a turn fails part way. */
+export const PROJECT_CHANGE_TOOLS: ReadonlySet<string> = new Set(['install_library']);
 
 export const LOCKED_MESSAGE =
   'The design is locked: the user asked to keep it as is. Do not change parts, values or wires. ' +

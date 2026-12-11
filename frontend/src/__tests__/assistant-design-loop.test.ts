@@ -7,6 +7,7 @@ import {
   isDesignLocked,
   isMutatingTool,
   lockIntentFromText,
+  PROJECT_CHANGE_TOOLS,
   parseSpec,
   resetDesignLoop,
   setDesignLocked,
@@ -66,9 +67,10 @@ describe('lock state', () => {
     for (const name of ['add_component', 'set_property', 'add_wire', 'remove_wire', 'add_board']) {
       expect(isMutatingTool(name)).toBe(true);
     }
-    for (const name of ['electrical_check', 'set_spec', 'describe_part', 'write_file', 'compile']) {
+    for (const name of ['electrical_check', 'set_spec', 'describe_part', 'write_file', 'compile', 'install_library']) {
       expect(isMutatingTool(name)).toBe(false);
     }
+    expect(PROJECT_CHANGE_TOOLS.has('install_library')).toBe(true);
   });
 });
 

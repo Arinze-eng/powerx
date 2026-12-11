@@ -93,14 +93,16 @@ describe('install_library on an Arduino-style board', () => {
     expect(boardById(id).libraries ?? []).toEqual([]);
   });
 
-  it('is refused while the design is locked, and the index is never called', async () => {
-    await placeUno();
+  it('goes ahead while the design is locked, since it changes no hardware', async () => {
+    const id = await placeUno();
     setDesignLocked(true);
+    vi.mocked(libraryService.installLibrary).mockResolvedValue({ success: true });
 
     const result = await call('install_library', { name: 'Servo' });
 
-    expect(result.ok).toBe(false);
-    expect(libraryService.installLibrary).not.toHaveBeenCalled();
+    expect(result.ok).toBe(true);
+    expect(libraryService.installLibrary).toHaveBeenCalledWith('Servo', undefined);
+    expect(boardById(id).libraries).toEqual(['Servo']);
   });
 
   it('needs a board', async () => {

@@ -53,6 +53,7 @@ import {
   getSpec,
   isMutatingTool,
   isDesignLocked,
+  PROJECT_CHANGE_TOOLS,
   lockIntentFromText,
   resetDesignLoop,
   setDesignLocked,
@@ -954,7 +955,12 @@ export function AssistantPanel() {
             if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
             const outcome = await executeAssistantTool(call.function.name, call.function.arguments);
             if (outcome.ok && isMutatingTool(call.function.name)) changed = true;
-            if (outcome.ok && (isMutatingTool(call.function.name) || call.function.name === 'write_file'))
+            if (
+              outcome.ok &&
+              (isMutatingTool(call.function.name) ||
+                PROJECT_CHANGE_TOOLS.has(call.function.name) ||
+                call.function.name === 'write_file')
+            )
               taskEffectsOccurred = true;
             history.current.push({
               role: 'tool',
