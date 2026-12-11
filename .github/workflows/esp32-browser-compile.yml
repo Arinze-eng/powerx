@@ -225,11 +225,50 @@ jobs:
           }
           if status == 0:
               merged = pathlib.Path('/tmp/powerx-merged.bin')
+              if not merged.is_file() and pathlib.Path('/tmp/powerx-mode').read_text().strip() == 'arduino':
+                  # Arduino-ESP32 emits separate bootloader, partition-table,
+                  # and application images. QEMU must receive their complete
+                  # flash layout; an app-only image boots into garbage and
+                  # fails before setup() (often as a coredump CRC loop).
+                  build = pathlib.Path('/tmp/powerx-sketch')
+                  boots = [pathlib.Path(p) for p in glob.glob(str(build / '*.bootloader.bin'))]
+                  parts = [pathlib.Path(p) for p in glob.glob(str(build / '*.partitions.bin'))]
+                  apps = [pathlib.Path(p) for p in glob.glob(str(build / '*.bin'))
+                          if not p.endswith('.bootloader.bin') and not p.endswith('.partitions.bin')]
+                  if not boots or not parts or not apps:
+                      status = 1
+                      result['success'] = False
+                      result['error'] = 'ESP32 Arduino build did not produce bootloader, partition table, and application binaries.'
+                      diagnostic = result['error'] + '\n' + diagnostic
+                      binary = None
+                  else:
+                      boot = boots[0].read_bytes()
+                      partition = parts[0].read_bytes()
+                      app = max(apps, key=lambda p: p.stat().st_size).read_bytes()
+                      if len(boot) < 4 or boot[0] != 0xe9:
+                          raise SystemExit('ESP32 bootloader has an invalid image header')
+                      flash_sizes = {0: 1, 1: 2, 2: 4, 3: 8, 4: 16}
+                      flash_mb = flash_sizes.get((boot[3] >> 4) & 0x0f)
+                      if flash_mb is None:
+                          raise SystemExit(f'Unsupported ESP32 flash-size code in bootloader: {boot[3]:#x}')
+                      request = json.loads(pathlib.Path('/tmp/powerx-request.json').read_text())
+                      variant = request.get('board_fqbn', '').split(':')[-1].lower()
+                      boot_offset = 0 if any(tag in variant for tag in ('s3', 'c3', 'c6', 'h2')) else 0x1000
+                      placements = [(boot_offset, boot, 'bootloader'), (0x8000, partition, 'partition table'), (0x10000, app, 'application')]
+                      flash = bytearray(b'\xff' * (flash_mb * 1024 * 1024))
+                      for offset, data, name in placements:
+                          if offset + len(data) > len(flash):
+                              raise SystemExit(f'{name} exceeds the {flash_mb} MB flash image')
+                          flash[offset:offset + len(data)] = data
+                      merged.write_bytes(bytes(flash))
               if merged.is_file():
                   binary = merged
+              elif pathlib.Path('/tmp/powerx-mode').read_text().strip() == 'arduino':
+                  # Never return an app-only Arduino image to QEMU.
+                  binary = None
               else:
                   candidates = [pathlib.Path(p) for p in glob.glob('/tmp/powerx-sketch/**/*.bin', recursive=True)]
-                  candidates = [p for p in candidates if p.name not in {'bootloader.bin', 'partitions.bin'}]
+                  candidates = [p for p in candidates if 'bootloader' not in p.name and 'partitions' not in p.name]
                   binary = max(candidates, key=lambda p: p.stat().st_size) if candidates else None
               if binary is None:
                   result['success'] = False
