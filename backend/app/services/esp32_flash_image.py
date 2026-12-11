@@ -29,18 +29,28 @@ _MIB = 1024 * 1024
 _BOOTLOADER_OFFSET = 0x1000
 
 
+# Bootloader offsets an ESP32 image can carry: classic ESP32 and S2 boot from
+# 0x1000, S3 / C3 / C6 / H2 from 0x0. A merged image has 0xFF at the other one.
+_BOOTLOADER_OFFSETS = (_BOOTLOADER_OFFSET, 0x0)
+
+
 def declared_flash_size(fw_bytes: bytes) -> int:
     """Flash size in bytes that the bootloader image header declares, or 0.
 
-    Byte 3 of the esp_image_header at 0x1000 carries the flash size in its high
-    nibble: 0..4 mean 1, 2, 4, 8, 16 MB. QEMU's flash probe compares the drive
-    size with this declaration and aborts when the drive is smaller:
-    "Detected size(4096k) smaller than the size in the binary image header(8192k)".
+    Byte 3 of the esp_image_header (magic 0xE9 at the bootloader offset) carries
+    the flash size in its high nibble: 0..4 mean 1, 2, 4, 8, 16 MB. QEMU's flash
+    probe compares the drive size with this declaration and aborts when the drive
+    is smaller: "Detected size(4096k) smaller than the size in the binary image
+    header(8192k)". The header sits at 0x1000 on classic ESP32 and at 0x0 on S3,
+    C3, C6 and H2, so both are checked.
     """
-    if len(fw_bytes) < _BOOTLOADER_OFFSET + 24 or fw_bytes[_BOOTLOADER_OFFSET] != 0xE9:
-        return 0
-    code = fw_bytes[_BOOTLOADER_OFFSET + 3] >> 4
-    return _MIB << code if code <= 4 else 0
+    for offset in _BOOTLOADER_OFFSETS:
+        if len(fw_bytes) < offset + 24 or fw_bytes[offset] != 0xE9:
+            continue
+        code = fw_bytes[offset + 3] >> 4
+        if code <= 4:
+            return _MIB << code
+    return 0
 
 
 def pad_to_flash_size(fw_bytes: bytes) -> bytes:

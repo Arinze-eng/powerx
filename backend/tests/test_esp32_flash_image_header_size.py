@@ -59,3 +59,25 @@ def test_flash_image_bytes_uses_declared_size():
 def test_micropython_style_headerless_bytes_still_pad_to_4mb():
     assert len(pad_to_flash_size(b'\x01' * (3 * MIB))) == 4 * MIB
 
+
+
+def _s3_image(size_code: int, app_bytes: int = 0x40000) -> bytes:
+    """S3 / C3 / C6 / H2 layout: bootloader header at 0x0, app at 0x10000."""
+    flash = bytearray(b'\xff' * 0x10000)
+    header = bytearray(24)
+    header[0] = 0xE9
+    header[1] = 1
+    header[2] = 0x02
+    header[3] = (size_code << 4) | 0x0F
+    flash[0x0:0x18] = header
+    flash += b'\x42' * app_bytes
+    return bytes(flash)
+
+
+@pytest.mark.parametrize("size_code, size", [(2, 4 * MIB), (3, 8 * MIB), (4, 16 * MIB)])
+def test_s3_header_at_offset_zero_is_honoured(size_code, size):
+    trimmed = _s3_image(size_code).rstrip(b'\xff')
+    assert declared_flash_size(trimmed) == size
+    padded = pad_to_flash_size(trimmed)
+    assert len(padded) == size
+    assert padded[:len(trimmed)] == trimmed
