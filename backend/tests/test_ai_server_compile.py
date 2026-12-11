@@ -96,3 +96,105 @@ def test_compile_returns_editor_error_category(monkeypatch):
     result = asyncio.run(server_compile.compile_snapshot(snapshot(), '{}', 'owner'))
     assert not result['ok']
     assert result['data']['error_kind'] == 'missing_library'
+
+
+def test_external_esp32_keeps_board_and_library_options(monkeypatch):
+    from app.ai.worker_role import dedicated_worker
+    compiler = AsyncMock(return_value=CompileResponse(success=True, stdout='build log', stderr='', binary_content='hidden'))
+    monkeypatch.setattr(server_compile, 'compile_for_user', compiler)
+    ws = snapshot('esp32-s3')
+    board = json.loads(ws['boards_json'])[0]
+    board.update(languageMode='espidf', boardOptions={'flashSize': '8MB', 'flagInjection': '-bad'})
+    ws['boards_json'] = json.dumps([board])
+    scope = dedicated_worker.set(True)
+    try:
+        result = asyncio.run(server_compile.compile_snapshot(ws, '{}', 'owner'))
+    finally:
+        dedicated_worker.reset(scope)
+    assert result == {'ok': True, 'data': {'board': 'esp32-s3', 'stdout': 'build log'}}
+    request, owner = compiler.await_args.args
+    assert owner == 'owner' and request.board_fqbn == 'esp32:esp32:esp32s3'
+    assert request.board_options == {'flashSize': '8MB'}
+    assert request.libraries == ['Wire'] and request.language == 'espidf'
+    # The compile service, not the caller, resolves the durable ESP32 mode.
+    assert request.compile_backend == 'server'
+    assert not request.for_hardware
+
+
+def test_simulation_uses_current_build_only(monkeypatch):
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    monkeypatch.setenv('POWERX_AI_ESP32_UART', '1')
+    from app.ai import server_simulation
+    from app.ai.worker_role import dedicated_worker
+    compiler = AsyncMock(side_effect=[
+        CompileResponse(success=True, stdout='', stderr='', binary_content='image', binary_type='bin'),
+        CompileResponse(success=True, stdout='', stderr='', binary_content='wrong', binary_type='uf2'),
+        JSONResponse(status_code=402, content={'success': False}),
+    ])
+    simulator = AsyncMock(return_value={'ok': True, 'data': {'uart_output': 'ready'}})
+    monkeypatch.setattr(server_compile, 'compile_for_user', compiler)
+    monkeypatch.setattr(server_simulation, 'simulate_firmware', simulator)
+
+    async def run():
+        abort = asyncio.Event()
+        ws = snapshot('esp32', content='current')
+        assert not (await server_compile.simulate_snapshot(ws, '{}', 'owner', abort))['ok']
+        compiler.assert_not_awaited()
+        marker = dedicated_worker.set(True)
+        try:
+            assert not (await server_compile.simulate_snapshot(snapshot('esp32-s3'), '{}', 'owner', abort))['ok']
+            assert not (await server_compile.simulate_snapshot(ws, '{"seconds": 120}', 'owner', abort))['ok']
+            compiler.assert_not_awaited()
+            assert (await server_compile.simulate_snapshot(ws, '{"seconds": 3}', 'owner', abort))['ok']
+            simulator.assert_awaited_once_with('esp32', 'image', 3)
+            assert compiler.await_args.args[0].files[0].content == 'current'
+            assert 'merged' in (await server_compile.simulate_snapshot(ws, '{}', 'owner', abort))['error']
+            assert 'active ESP32' in (await server_compile.simulate_snapshot(ws, '{}', 'owner', abort))['error']
+            assert simulator.await_count == 1
+        finally:
+            dedicated_worker.reset(marker)
+    asyncio.run(run())
+
+
+def test_library_tools_use_declared_board_and_only_compact_index(monkeypatch):
+    from app.ai.worker_role import dedicated_worker
+    from app.services import library_index
+    monkeypatch.setattr(library_index, 'load_compact', lambda: [
+        {'name': 'Test LED', 'sentence': 'Library description', 'latest': {'version': '2.0'}},
+    ])
+    assert server_compile.list_snapshot_libraries(snapshot(), '{}')['data']['declared'] == ['Wire']
+    assert not server_compile.search_snapshot_libraries('{"query":"Test"}')['ok']
+    marker = dedicated_worker.set(True)
+    try:
+        result = server_compile.search_snapshot_libraries('{"query":"Test"}')
+        assert result['ok'] and result['data']['matches'][0]['latest_version'] == '2.0'
+        assert not server_compile.search_snapshot_libraries('{"query":true}')['ok']
+        monkeypatch.setattr(library_index, 'load_compact', lambda: None)
+        assert not server_compile.search_snapshot_libraries('{"query":"Test"}')['ok']
+    finally:
+        dedicated_worker.reset(marker)
+
+
+def test_dedicated_worker_does_not_bootstrap_the_arduino_cli(monkeypatch):
+    from unittest.mock import Mock
+    from app.ai.worker_role import dedicated_worker
+    from app.services.arduino_cli import ArduinoCLIService
+    configure = Mock()
+    bootstrap = Mock()
+    monkeypatch.setattr(ArduinoCLIService, '_ensure_board_urls', configure)
+    monkeypatch.setattr(ArduinoCLIService, '_ensure_core_installed', bootstrap)
+    role = dedicated_worker.set(True)
+    try:
+        compiler = ArduinoCLIService()
+        assert compiler.cli_path == 'arduino-cli'
+    finally:
+        dedicated_worker.reset(role)
+    configure.assert_not_called()
+    bootstrap.assert_not_called()
+
+
+def test_invalid_worker_mode_does_not_silently_run_local_tools(monkeypatch):
+    from app.ai.worker_role import external_tools_enabled
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'externl')
+    with pytest.raises(RuntimeError, match='POWERX_AI_BOARD_TOOLS'):
+        external_tools_enabled()

@@ -1,7 +1,7 @@
 """The library manager is part of the live act tool surface.
 
-The browser runs these tools (assistantTools.ts). The offline server job has no
-browser and no network index access, so it must not be offered them.
+The browser can install. Server jobs can list saved declarations and, when
+configured, search the dedicated worker’s compact index without installing.
 """
 from pathlib import Path
 
@@ -24,9 +24,20 @@ def test_library_tools_advertised_only_after_skill_read():
     assert set(LIBRARY_TOOLS) <= live
 
 
-def test_library_tools_are_not_offered_to_the_offline_job():
+def test_safe_library_and_simulation_tools_match_server_configuration(monkeypatch):
+    monkeypatch.delenv('POWERX_AI_BOARD_TOOLS', raising=False)
+    monkeypatch.delenv('POWERX_AI_ESP32_UART', raising=False)
     names = server_allowed_tool_names('act', True)
-    assert not names.intersection(LIBRARY_TOOLS)
+    assert names.intersection(LIBRARY_TOOLS) == {'list_libraries'}
+    assert 'simulate_firmware' not in names
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    names = server_allowed_tool_names('act', True)
+    assert names.intersection(LIBRARY_TOOLS) == {'list_libraries', 'search_libraries'}
+    assert 'simulate_firmware' not in names
+    monkeypatch.setenv('POWERX_AI_ESP32_UART', '1')
+    assert 'simulate_firmware' in server_allowed_tool_names('act', True)
+    assert server_allowed_tool_names('act', False) == {'read_component_skill'}
+    assert not server_allowed_tool_names('suggest', True)
 
 
 def test_install_library_schema_requires_name_and_allows_an_optional_version():

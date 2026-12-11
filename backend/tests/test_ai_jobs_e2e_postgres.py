@@ -2,7 +2,8 @@
 import asyncio, copy, json, os, types, uuid
 import httpx, pytest
 from fastapi import FastAPI
-from app.ai import jobs, server_compile
+from app.ai import board_queue, jobs, run_worker, server_compile
+from app.ai.worker_role import dedicated_worker
 from app.api.routes.compile import CompileResponse
 from app.auth.routes import require_auth_enabled, require_user
 
@@ -13,7 +14,8 @@ def ws():
 def tool(name, id, args):
  return {'id':id,'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
 
-def test_real_postgres_worker_api(monkeypatch):
+@pytest.mark.parametrize("external_tools", [False, True], ids=["embedded", "dedicated"])
+def test_real_postgres_worker_api(monkeypatch, external_tools):
  if not URL:
   pytest.skip('TEST_AI_JOBS_DATABASE_URL is not configured')
  asyncpg=pytest.importorskip('asyncpg')
@@ -23,6 +25,8 @@ def test_real_postgres_worker_api(monkeypatch):
   await admin.execute(f'CREATE SCHEMA "{schema}"')
   pool=None
   worker=None
+  board_worker=None
+  board_stop=asyncio.Event()
   try:
    pool=await asyncpg.create_pool(URL,min_size=1,max_size=8, server_settings={'search_path':schema})
   except BaseException:
@@ -48,6 +52,23 @@ def test_real_postgres_worker_api(monkeypatch):
    monkeypatch.setattr(jobs,'_schema_lock',asyncio.Lock())
    monkeypatch.setattr(jobs,'POLL_SECONDS',0.02)
    monkeypatch.setattr(jobs,'CANCEL_POLL_SECONDS',0.02)
+   monkeypatch.delenv('POWERX_AI_BOARD_TOOLS', raising=False)
+   if external_tools:
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    monkeypatch.setattr(board_queue, '_schema_ready', False)
+    monkeypatch.setattr(board_queue, '_schema_lock', asyncio.Lock())
+    monkeypatch.setattr(board_queue, 'POLL_SECONDS', 0.02)
+    await jobs.ensure_schema()
+    await board_queue.ensure_schema(pool)
+    async def consume():
+     marker = dedicated_worker.set(True)
+     try:
+      async with pool.acquire() as conn:
+       assert await conn.fetchval(run_worker._LOCK_SQL)
+       await run_worker._consume(pool, board_stop, conn)
+     finally:
+      dedicated_worker.reset(marker)
+    board_worker = asyncio.create_task(consume())
    monkeypatch.setattr(jobs._assistant_limiter,'check',lambda *a: None)
    route=types.SimpleNamespace(key='stub',model_id='stub',reasoning=None,key_id='stub')
    service=types.SimpleNamespace(store=types.SimpleNamespace(get_settings=lambda:{'execution_location':'server'}),check_routes=lambda **kw:[route],pool=types.SimpleNamespace(pick=lambda candidates:route,report_ok=lambda key:None,cooldown=lambda *a:None),http=None)
@@ -55,6 +76,7 @@ def test_real_postgres_worker_api(monkeypatch):
    started=asyncio.Event(); release=asyncio.Event(); calls=[]; mode={'value':'build'}
    compiling=asyncio.Event(); finish_compile=asyncio.Event(); builds=[]
    async def compile_on_server(request, user_id):
+    assert dedicated_worker.get() is external_tools
     builds.append((request, user_id))
     compiling.set(); await finish_compile.wait()
     return CompileResponse(success=True, stdout='Sketch uses 444 bytes', stderr='')
@@ -164,6 +186,10 @@ def test_real_postgres_worker_api(monkeypatch):
   finally:
    if worker:
     worker.cancel(); await asyncio.gather(worker,return_exceptions=True)
+   if board_worker:
+    board_stop.set()
+    finish_compile.set()
+    await asyncio.wait_for(board_worker, 5)
    await pool.close()
    await admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
    await admin.close()
