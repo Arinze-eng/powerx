@@ -28,6 +28,9 @@ async def _process(pool, task, stop: asyncio.Event, uno=None) -> None:
             from app.ai.server_analog import execute_analog_snapshot
             return await execute_analog_snapshot(task['operation'], workspace, task['arguments'],
                                                  design_locked=task['design_locked'], abort=abort)
+        if task['operation'] == 'simulate_uno_resistive':
+            from app.ai.server_resistive_cosim import run_resistive_cosim
+            return await run_resistive_cosim(workspace, task['arguments'], owner, abort)
         if task['operation'] == 'avr_session' and uno is not None:
             return await uno.execute(task, workspace, abort)
         if task['operation'] == 'compile':

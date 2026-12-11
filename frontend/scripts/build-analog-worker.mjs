@@ -13,6 +13,11 @@ await build({
   platform: 'node', target: 'node24', format: 'esm', outfile: resolve(out, 'analogSnapshot.mjs'),
   define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
 });
+await build({
+  absWorkingDir: root, entryPoints: ['src/offline/unoResistiveCosim.ts'], bundle: true,
+  platform: 'node', target: 'node24', format: 'esm', outfile: resolve(out, 'unoResistiveCosim.mjs'),
+  define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
+});
 await cp(resolve(root, 'public/wasm/ngspice-interactive'), resolve(out, 'ngspice'), { recursive: true });
 const { components } = JSON.parse(await readFile(resolve(root, 'public/components-metadata.json'), 'utf8'));
 await writeFile(resolve(out, 'ratings.json'), JSON.stringify(Object.fromEntries(

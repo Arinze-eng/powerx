@@ -21,7 +21,7 @@ MAX_RESULT_BYTES = 32_000
 # board worker is absent. A running build gets the compiler's own timeout.
 QUEUE_TIMEOUT_SECONDS = 120
 RUN_TIMEOUT_SECONDS = 25 * 60
-_ALLOWED = frozenset({'compile', 'simulate_firmware', 'search_libraries', 'install_library', 'avr_session'}) | ANALOG_SNAPSHOT_OPERATIONS
+_ALLOWED = frozenset({'compile', 'simulate_firmware', 'search_libraries', 'install_library', 'avr_session', 'simulate_uno_resistive'}) | ANALOG_SNAPSHOT_OPERATIONS
 _ANALOG_MAX_ARGS = 16_384
 _OPERATION_SQL = ','.join(f"'{op}'" for op in sorted(_ALLOWED))
 _ANALOG_SQL = ','.join(f"'{op}'" for op in sorted(ANALOG_SNAPSHOT_OPERATIONS))
