@@ -65,7 +65,7 @@ def test_unlabelled_led_obstacle_gets_a_clear_detour():
     assert route == [{'x': 0, 'y': 100}]
 
 
-@pytest.mark.parametrize('extra', [{'label': 'long custom label'}, {'rotation': 90}])
+@pytest.mark.parametrize('extra', [{'label': 'Ω'}, {'label': 'long custom label', 'rotation': 90}, {'rotation': 90}])
 def test_uncertain_led_obstacle_still_fails_closed(extra):
     ws = workspace()
     target = add(ws, 'add_component', type='led', x=500, y=100, properties={})['id']
@@ -78,3 +78,24 @@ def test_uncertain_led_obstacle_still_fails_closed(extra):
                   to_component_id=target, to_pin='A')
     assert not result['ok'] and 'Obstacle geometry' in result['data']['error']
     assert ws == before
+
+
+def test_labelled_traffic_lights_and_walk_button_remain_labelled_when_wired():
+    ws, pairs = workspace(), []
+    for index, (label, color) in enumerate([('RED', 'red'), ('YELLOW', 'yellow'), ('GREEN', 'green'), ('WALK', 'green')]):
+        y = 100 + index * 250
+        led = add(ws, 'add_component', type='led', x=1000, y=y, properties={'label': label, 'color': color})['id']
+        resistor = add(ws, 'add_component', type='resistor', x=650, y=y, properties={'value': '220', 'rotation': 90})['id']
+        pairs.append((led, resistor))
+    button = add(ws, 'add_component', type='pushbutton', x=1500, y=1200, properties={'label':'WALK'})['id']
+    for index, (led, resistor) in enumerate(pairs):
+        for a, ap, b, bp in [('uno',str(index+2),resistor,'1'), (resistor,'2',led,'A'), (led,'C','uno','GND.1')]:
+            add(ws, 'add_wire', from_component_id=a, from_pin=ap, to_component_id=b, to_pin=bp)
+    add(ws, 'add_wire', from_component_id='uno', from_pin='8', to_component_id=button, to_pin='1.r')
+    add(ws, 'add_wire', from_component_id=button, from_pin='2.l', to_component_id='uno', to_pin='GND.1')
+    before = ws['wires_json']
+    add(ws, 'set_property', component_id=pairs[0][0], key='label', value='STOP')
+    add(ws, 'set_property', component_id=button, key='label', value='PRESS')
+    assert ws['wires_json'] == before and len(json.loads(before)) == 14
+    labels = [c.get('properties', {}).get('label') for c in json.loads(ws['components_json'])]
+    assert all(label in labels for label in ['STOP', 'YELLOW', 'GREEN', 'WALK', 'PRESS'])

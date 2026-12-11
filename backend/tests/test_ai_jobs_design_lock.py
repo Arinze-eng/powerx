@@ -42,6 +42,7 @@ def test_all_hardware_mutators_blocked_at_every_checkpoint_and_read_allowed(monk
         return {'ok': True, 'data': 'read'}
     fake.execute_tool = execute
     monkeypatch.setitem(sys.modules, 'app.ai.snapshot_tools', fake)
+    assert 'set_property' in jobs._MUTATING_TOOLS  # includes wired-label edits
     names = sorted(jobs._MUTATING_TOOLS)
     calls = [call(name, str(i)) for i, name in enumerate(names + ['read_file'])]
     state = job(phase='tools', design_locked=True,

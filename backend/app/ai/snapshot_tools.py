@@ -1013,12 +1013,10 @@ def _fixed_wokwi_properties(kind: str, props: dict) -> bool:
     # infer geometry for such snapshots. distance occurs in imported examples.
     allowed = {'hc-sr04': {'rotation', 'distance'},
                'servo': {'rotation', 'angle', 'horn', 'hornColor'},
-               'pushbutton': {'rotation', 'color', 'pressed', 'label', 'xray'}}.get(kind)
+               'pushbutton': {'rotation', 'color', 'pressed', 'label', 'xray', 'key'},
+               'pushbutton-6mm': {'rotation', 'color', 'pressed', 'label', 'xray', 'key'},
+               'led': {'rotation', 'value', 'brightness', 'color', 'lightColor', 'label', 'flip'}}.get(kind)
     if allowed is None or not set(props) <= allowed:
-        return False
-    # A nonempty button label changes the element's intrinsic height and can
-    # wrap. It is not the fixed metadata-name label below the element.
-    if kind == 'pushbutton' and props.get('label') not in (None, ''):
         return False
     return all(v is None or isinstance(v, (str, bool, int, float)) and
                (not isinstance(v, float) or math.isfinite(v))
@@ -1027,12 +1025,11 @@ def _fixed_wokwi_properties(kind: str, props: dict) -> bool:
 def _routing_box(kind: str, props: dict):
     """Conservative unrotated obstacle geometry, separate from pin rotation.
 
-    Dimensions include DynamicComponent's metadata-name label and the
-    element's own label line. A nonempty element label can wrap unpredictably.
+    Dimensions include DynamicComponent's metadata-name label. Labeled
+    LED/button bounds are expanded separately by _routing_rect, below.
     """
     if kind == 'led':
-        if (not set(props) <= {'rotation', 'value', 'brightness', 'color', 'lightColor', 'label', 'flip'}
-                or props.get('label') not in (None, '') or _rotation(props)):
+        if not _fixed_wokwi_properties(kind, props) or _rotation(props):
             return None
         # Chromium measures 52 x 89.5 with the editor label and 1.5 line-height.
         return (52, 90)
@@ -1049,6 +1046,36 @@ def _routing_box(kind: str, props: dict):
         # dimensions; _route adds 9px clearance for CSSOM centre rounding.
         return {'hc-sr04': (183, 135), 'servo': (183, 160)}[kind]
     return _component_box(kind)
+
+
+def _routing_rect(kind: str, props: dict, x: float, y: float):
+    box = _routing_box(kind, props)
+    if box is None:
+        return None
+    angle = _rotation(props)
+    label = props.get('label') if kind in ('led', 'pushbutton') else None
+    if label not in (None, ''):
+        # Wokwi places the text in normal flow under the SVG. Its wrapper is
+        # narrow and a long unbreakable word can PAINT OUTSIDE it. CSS rotates
+        # around the *actual* wrapper centre, which varies with wrapping, not
+        # around an enlarged AABB; do not guess that pivot for rotated labels.
+        if (angle or not isinstance(label, str) or len(label) > 128 or
+                any(ord(ch) < 32 or ord(ch) > 126 for ch in label)):
+            return None
+        # Wokwi 1.9.2: fixed inner widths 40px / 17.802mm; line heights
+        # 10px / 12px. ASCII glyphs conservatively budgeted at 16px each;
+        # every character may occupy its own 12px line. Expand both sides
+        # for overflowing text and below for wrapping. This is deliberately
+        # much larger than the measured DOM for ordinary labels.
+        inner_width = 40 if kind == 'led' else 67
+        overflow = max(0, 16 * len(label) - inner_width)
+        return (x - overflow, y, x + box[0] + overflow,
+                y + box[1] + 12 * len(label))
+    c, s = abs(math.cos(math.radians(angle))), abs(math.sin(math.radians(angle)))
+    w, h = box
+    rw, rh = c*w+s*h, s*w+c*h
+    cx, cy = x+w/2, y+h/2
+    return (cx-rw/2, cy-rh/2, cx+rw/2, cy+rh/2)
 
 
 def _rotation(props: dict) -> float:
@@ -1078,18 +1105,13 @@ def _route(start: dict, end: dict, components: list, exclude: set) -> list:
         kind = obj.get('metadataId')
         props = obj.get('properties', {})
         if not isinstance(props, dict): raise ToolError('Malformed component properties.')
-        box = _routing_box(kind, props)
-        if box is None:
-            raise ToolError(f'Obstacle geometry for component "{obj.get("id")}" ({kind}) is unavailable offline; use the editor to route this wire.')
         x = _number(obj.get('x'), 'obstacle x'); y = _number(obj.get('y'), 'obstacle y')
-        angle = _rotation(props)
-        # Conservative rotated wrapper AABB. CSS uses the fractional layout box
-        # rather than offsetWidth, so the extra pixel covers integer rounding.
-        c, s = abs(math.cos(math.radians(angle))), abs(math.sin(math.radians(angle)))
-        w, h = box
-        rw, rh = c*w+s*h, s*w+c*h
-        cx, cy = x+w/2, y+h/2
-        rects.append((cx-rw/2-9, cy-rh/2-9, cx+rw/2+9, cy+rh/2+9))
+        rect = _routing_rect(kind, props, x, y)
+        if rect is None:
+            raise ToolError(f'Obstacle geometry for component "{obj.get("id")}" ({kind}) is unavailable offline; use the editor to route this wire.')
+        # Nine pixels of clearance also cover fractional CSSOM rounding.
+        l, t, r, b = rect
+        rects.append((l-9, t-9, r+9, b+9))
     if len(rects) > 30: raise ToolError('Too many obstacles for offline routing; use the editor.')
     a, b = (start['x'], start['y']), (end['x'], end['y'])
     def inside(p, r): return r[0] < p[0] < r[2] and r[1] < p[1] < r[3]
@@ -1167,6 +1189,8 @@ def _pin(ws: dict, item_id: str, pin: str, components: list, boards: list, wires
         box = _component_box(kind)
         if not angle or box is not None:
             kind = obj.get('metadataId')
+            if kind == 'led' and not _fixed_wokwi_properties(kind, props):
+                raise ToolError('Pin geometry for led has unsupported properties; use the editor.')
             if kind == 'led' and isinstance(props.get('flip', False), bool):
                 flip = props.get('flip', False)
                 pos = {'A': (15 if flip else 25,42), 'C': (25 if flip else 15,42)}.get(pin)
@@ -1345,12 +1369,23 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
         if not meta: raise ToolError('Part type is not available in the offline catalogue.')
         value = _normalize_property(meta,key,a['value'])
         _property(meta,key,value); wires = _wires(ws)
-        if _attached(wires,cid) and not ((part.get('metadataId') == 'led' and key in ('value','color','brightness','lightColor')) or (str(part.get('metadataId', '')).startswith('resistor') and key in ('value','power'))):
-            raise ToolError('Changing this property on a wired component may change pin geometry; use the editor.')
         props = part.get('properties',{})
         if not isinstance(props,dict): raise ToolError('Malformed component properties.')
+        kind = part.get('metadataId')
+        # Unrotated Wokwi LED/button pinInfo remains fixed while a label
+        # changes. Rotated wrappers pivot about offsetWidth/offsetHeight, so a
+        # wrapping label can move every pin even though pinInfo is unchanged.
+        safe_label = (key == 'label' and kind in ('led', 'pushbutton', 'pushbutton-6mm') and
+                      isinstance(value, str) and _fixed_wokwi_properties(kind, props) and
+                      _rotation(props) == 0)
+        if _attached(wires,cid) and not (safe_label or
+                (kind == 'led' and key in ('value','color','brightness','lightColor')) or
+                (_is_resistor(kind) and key in ('value','power'))):
+            raise ToolError('Changing this property on a wired component may change pin geometry; use the editor.')
         props[key] = value; part['properties'] = props; _put(ws,'components_json',components)
-        return {'id':cid,'key':key,'value':value}
+        note = ('Label bounds may change; existing wires were not obstacle-rerouted.'
+                if safe_label and _attached(wires, cid) else None)
+        return {'id':cid,'key':key,'value':value, **({'note':note} if note else {})}
     if name in ('move_component','move_board'):
         is_board = name == 'move_board'; item_id = _need(a,'board_id' if is_board else 'component_id')
         items = boards if is_board else components; obj = _find(items,item_id,'Board' if is_board else 'Component'); x,y = _coords(a)

@@ -6,7 +6,7 @@ import logging
 import signal
 
 from app.ai import board_queue
-from app.ai.worker_role import ANALOG_SNAPSHOT_OPERATIONS, dedicated_worker, external_tools_enabled
+from app.ai.worker_role import ANALOG_SNAPSHOT_OPERATIONS, SAVED_UNO_OPERATIONS, dedicated_worker, external_tools_enabled
 from app.auth import db
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ async def _process(pool, task, stop: asyncio.Event, uno=None) -> None:
         if task['operation'] == 'simulate_uno_resistive':
             from app.ai.server_resistive_cosim import run_resistive_cosim
             return await run_resistive_cosim(workspace, task['arguments'], owner, abort)
+        if task['operation'] in SAVED_UNO_OPERATIONS and uno is not None:
+            from app.ai.saved_uno_session import execute_saved_uno
+            return await execute_saved_uno(uno, task, workspace, abort)
         if task['operation'] == 'avr_session' and uno is not None:
             return await uno.execute(task, workspace, abort)
         if task['operation'] == 'compile':
@@ -43,7 +46,7 @@ async def _process(pool, task, stop: asyncio.Event, uno=None) -> None:
             return await asyncio.to_thread(server_compile.search_snapshot_libraries, task['arguments'], workspace)
         raise RuntimeError('Unknown board operation')
 
-    is_uno = task['operation'] == 'avr_session' and uno is not None
+    is_uno = (task['operation'] == 'avr_session' or task['operation'] in SAVED_UNO_OPERATIONS) and uno is not None
     published = False
     operation = asyncio.create_task(run_tool())
     try:
@@ -97,7 +100,7 @@ async def _consume(pool, stop, lock_connection) -> None:
                         done, _ = await asyncio.wait({running}, timeout=2)
                         if not done:
                             await lock_connection.fetchval('SELECT 1', timeout=3)
-                            if task['operation'] != 'avr_session':
+                            if task['operation'] != 'avr_session' and task['operation'] not in SAVED_UNO_OPERATIONS:
                                 await uno.sweep(pool)
                     await running
                 finally:

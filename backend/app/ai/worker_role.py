@@ -45,6 +45,9 @@ def avr_session_enabled() -> bool:
     return external_tools_enabled() and os.environ.get('POWERX_AI_AVR_SESSION', '').strip() == '1'
 
 
+SAVED_UNO_OPERATIONS = frozenset({'start_simulation', 'stop_simulation', 'read_serial', 'write_serial', 'control_button'})
+
+
 ANALOG_SPEC_KEY = '_assistant_analog_spec'
 ANALOG_SNAPSHOT_OPERATIONS = frozenset({'electrical_check', 'probe_voltage', 'inspect_waveform', 'set_spec'})
 

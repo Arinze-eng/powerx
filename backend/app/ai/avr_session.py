@@ -47,7 +47,7 @@ def _parse(raw):
 
 @dataclass
 class _Session:
-    identity: tuple[str, str, str]  # Job ID, account, parent lease (never model-supplied).
+    identity: tuple[str, str, str, str]  # Job, account, parent lease, interface namespace.
     child: asyncio.subprocess.Process
     expires_at: float
 
@@ -64,13 +64,17 @@ class UnoSessions:
 
     @staticmethod
     def identity(task):
-        return task['job_id'], str(task['owner_id']), task['parent_lease']
+        return (task['job_id'], str(task['owner_id']), task['parent_lease'],
+                'fixture' if task['operation'] == 'avr_session' else 'saved')
 
     async def close(self, identity=None):
         session = self.session
         if session is None or (identity is not None and identity != session.identity):
             return
         self.session = None
+        state = getattr(self, '_saved_state', None)
+        if state and state.get('identity') == session.identity:
+            self._saved_state = None
         proc = session.child
         if proc.returncode is None:
             try:

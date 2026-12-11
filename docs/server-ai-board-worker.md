@@ -53,3 +53,26 @@ The worker also supports independently gated [analog snapshot checks, probes, wa
 For MicroPython on Pico/Pico W, a separately provisioned offline package cache is supported; see [Offline MicroPython packages](OFFLINE_MICROPYTHON_PACKAGES.md). This is not an ESP32 MicroPython installer.
 
 A separately gated experimental [Uno resistive co-simulation](OFFLINE_UNO_RESISTIVE_COSIM.md) compiles the current sketch and samples a constrained saved Uno/resistor network. It is not general circuit simulation or interactive live measurements.
+
+### Narrow saved Uno interaction through standard tools
+
+When `POWERX_AI_BOARD_TOOLS=external` and `POWERX_AI_AVR_SESSION=1`, the
+server Act assistant also exposes `start_simulation`, `stop_simulation`,
+`control_button`, `read_serial` and `write_serial`, routed to the same isolated
+Uno fixture worker. Start recompiles the active saved sketch. It **rejects**
+every circuit except one unpressed `pushbutton` directly connected by exactly
+two wires between Uno pin `2` and `GND`, on opposite contact groups (`1.l` /
+`1.r` versus `2.l` / `2.r`). Breadboards, other parts or wiring, other boards,
+initially pressed buttons and nonzero wire lengths are not supported. The
+fixture forces D2 HIGH when released and LOW when pressed; it does not model a
+floating input, electrical safety, other peripherals or a general circuit.
+
+The runtime is frozen between commands and each interaction advances 20 guest
+milliseconds; a start also advances 20 ms. This is not real-time execution.
+The saved snapshot is frozen, and edits require stop/restart. Reads return a
+bounded 8000-character session history (including output from start and other
+commands); truncation is reported. UART input is limited to the fixture's ASCII
+1–128 bytes per action and 1024 bytes per session. One process has one slot;
+it is bound to job, owner and lease and is destroyed on cancellation, lost
+lease, timeout, restart or stop. Limitations of the fixture (90 seconds wall,
+5 seconds guest, 48 commands) still apply. No action changes the browser editor.
