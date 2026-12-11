@@ -237,9 +237,9 @@ jobs:
                   # flash layout; an app-only image boots into garbage and
                   # fails before setup() (often as a coredump CRC loop).
                   build = pathlib.Path('/tmp/powerx-sketch')
-                  boots = [pathlib.Path(p) for p in glob.glob(str(build / '*.bootloader.bin'))]
-                  parts = [pathlib.Path(p) for p in glob.glob(str(build / '*.partitions.bin'))]
-                  apps = [pathlib.Path(p) for p in glob.glob(str(build / '*.bin'))
+                  boots = [pathlib.Path(p) for p in glob.glob(str(build / '**/*.bootloader.bin'), recursive=True)]
+                  parts = [pathlib.Path(p) for p in glob.glob(str(build / '**/*.partitions.bin'), recursive=True)]
+                  apps = [pathlib.Path(p) for p in glob.glob(str(build / '**/*.bin'), recursive=True)
                           if not p.endswith('.bootloader.bin') and not p.endswith('.partitions.bin')]
                   if not boots or not parts or not apps:
                       status = 1

@@ -15,8 +15,8 @@ def merge_classic_esp32(bootloader: bytes, partitions: bytes, app: bytes) -> byt
 def test_workflow_assembles_all_arduino_esp32_flash_parts():
     workflow = WORKFLOW.read_text()
 
-    assert "*.bootloader.bin" in workflow
-    assert "*.partitions.bin" in workflow
+    assert "**/*.bootloader.bin" in workflow
+    assert "**/*.partitions.bin" in workflow
     assert "0x8000" in workflow
     assert "0x10000" in workflow
     assert "bootloader, partition table, and application binaries" in workflow
