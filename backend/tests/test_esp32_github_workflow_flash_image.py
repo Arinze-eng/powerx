@@ -67,7 +67,8 @@ def test_ai_does_not_dismiss_esp32_boot_loops():
     routes = (root / 'backend/app/ai/routes.py').read_text()
     for prompt in (store, routes):
         assert 'do not call it pre-existing without evidence' in prompt
-        assert 'do not replace' in prompt
         assert 'firmware simulation' in prompt
         assert 'report exactly' in prompt
         assert 'what was and was not verified' in prompt
+    assert 'do not replace' in store
+    assert 'substitute electrical-only validation' in routes
