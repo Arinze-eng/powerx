@@ -130,6 +130,57 @@ describe('assistant job API', () => {
     expect(validAssistantJobWorkspace({ ...snapshot, wires_json: '[{}]' })).toBe(false);
   });
 
+  it('supports waiting poll responses and encodes both owner-scoped lease requests', async () => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const step = { id: 'step-1', seconds: 3, revision: 'rev' };
+    const waiting = { job_id: 'a/b', status: 'waiting_browser', workspace: null,
+      messages: [], events: [], error: null, workspace_revision: 'rev', browser_step: step };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(waiting)))
+      .mockResolvedValueOnce(new Response('{"lease_token":"lease"}'))
+      .mockResolvedValueOnce(new Response('{"job_id":"a/b","status":"queued"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await assistantJobsApi.get('a/b')).toEqual(waiting);
+    expect(isTerminalAssistantJob(waiting.status)).toBe(false);
+    expect(await assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).toBe('lease');
+    await assistantJobsApi.submitBrowserResult('a/b', step.id, 'lease', { ok: true, serial: 'A' }, 'owner');
+    expect(fetchMock.mock.calls.slice(1).map(([url, init]) => [url, init.headers.Authorization, JSON.parse(init.body)])).toEqual([
+      ['/api/assistant/jobs/a%2Fb/browser-step/claim', 'Bearer owner', { step_id: 'step-1', revision: 'rev' }],
+      ['/api/assistant/jobs/a%2Fb/browser-step/result', 'Bearer owner', { step_id: 'step-1', lease_token: 'lease', result: { ok: true, serial: 'A' } }],
+    ]);
+    localStorage.setItem('powerx.auth.token', 'another-owner');
+    await expect(assistantJobsApi.claimBrowserStep('a/b', step, 'owner')).rejects.toThrow('Account changed');
+    await expect(assistantJobsApi.submitBrowserResult('a/b', step.id, 'lease', { ok: false }, 'owner')).rejects.toThrow('Account changed');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts per-job execution locations and legacy views but rejects unknown values', async () => {
+    const job = { job_id: 'id', status: 'running', workspace: null, messages: [], events: [], error: null };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ ...job, execution_location: 'intermediary' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...job, execution_location: 'server' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify(job)))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...job, execution_location: 'browser' })));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await assistantJobsApi.get('id')).execution_location).toBe('intermediary');
+    expect((await assistantJobsApi.get('id')).execution_location).toBe('server');
+    expect((await assistantJobsApi.get('id')).execution_location).toBeUndefined();
+    await expect(assistantJobsApi.get('id')).rejects.toThrow('Invalid job status response');
+  });
+
+  it.each(['claim', 'result'])('propagates abort to a hung %s request without a retry', async which => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const fetchMock = vi.fn().mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const ctrl = new AbortController();
+    const request = which === 'claim' ? assistantJobsApi.claimBrowserStep('id', { id: 'step', revision: 'rev', seconds: 3 }, 'owner', ctrl.signal) :
+      assistantJobsApi.submitBrowserResult('id', 'step', 'lease', { ok: true, serial: 'x', serial_truncated: true }, 'owner', ctrl.signal);
+    ctrl.abort();
+    await expect(request).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1].signal).toBe(ctrl.signal);
+    if (which === 'result') expect(JSON.parse(fetchMock.mock.calls[0][1].body).result.serial_truncated).toBe(true);
+  });
+
   it('only treats known terminal states as terminal and refuses malformed snapshots', () => {
     expect(isTerminalAssistantJob('completed')).toBe(true);
     expect(isTerminalAssistantJob('failed')).toBe(true);

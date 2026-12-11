@@ -1,7 +1,7 @@
-"""Tools available to an offline server assistant job.
+"""Tools available to server-run assistant jobs.
 
-The live editor exposes simulation, serial, electrical measurements, and other tools
-that require a browser. Do not offer them to a model that cannot execute them.
+Only Intermediary jobs can request a live browser simulation. Their simulation
+and serial observations come from the browser, not dedicated worker simulators.
 """
 from __future__ import annotations
 
@@ -20,20 +20,38 @@ SERVER_TOOL_NAMES = frozenset({
 })
 
 
-def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] | None:
+BROWSER_SIMULATION_TOOL_NAME = 'run_browser_simulation'
+
+
+def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = False) -> list[dict[str, Any]] | None:
     tools = tools_for_mode(mode, skill_read)
     if tools is None:
         return None
     external = external_tools_enabled()
     library_activation = offline_library_install_enabled()
     available = [copy.deepcopy(tool) for tool in tools if tool['function']['name'] in SERVER_TOOL_NAMES
+                 or (intermediary and tool['function']['name'] in {'read_live_measurements', 'probe_voltage', 'inspect_waveform'})
                  or (external and tool['function']['name'] == 'search_libraries')
                  or (library_activation and tool['function']['name'] == 'install_library')
-                 or (analog_snapshot_enabled() and tool['function']['name'] in ANALOG_SNAPSHOT_OPERATIONS)
-                 or (avr_session_enabled() and tool['function']['name'] in SAVED_UNO_OPERATIONS)]
+                 or (not intermediary and analog_snapshot_enabled() and tool['function']['name'] in ANALOG_SNAPSHOT_OPERATIONS)
+                 or (not intermediary and avr_session_enabled() and tool['function']['name'] in SAVED_UNO_OPERATIONS)]
     for tool in available:
         name = tool['function']['name']
-        if name in SAVED_UNO_OPERATIONS:
+        if intermediary and name in {'probe_voltage', 'inspect_waveform'}:
+            tool['function']['description'] += (' Runs a dedicated browser ngspice worker on the current saved snapshot; '
+                'the report is unverified and excludes firmware GPIO. It is not a safety check.')
+        elif intermediary and name in {'list_parts', 'list_boards', 'describe_part', 'read_live_measurements'}:
+            params = tool['function']['parameters']
+            params['additionalProperties'] = False
+            if name in {'list_parts', 'list_boards'}:
+                params['properties']['query'].update({'maxLength': 160, 'pattern': r'^[A-Za-z0-9 ._+/%-]*$'})
+            else:
+                key = 'type' if name == 'describe_part' else 'component_id'
+                params['properties'][key].update({'minLength': 1, 'maxLength': 128,
+                                                   'pattern': r'^[A-Za-z0-9_.:-]+$'})
+            if name == 'read_live_measurements':
+                tool['function']['description'] += ' This parks the job for an unverified browser report; it does not run a solve.'
+        elif name in SAVED_UNO_OPERATIONS:
             fn = tool['function']
             if saved_uno_cosim_enabled():
                 overview = ('Saved Uno co-simulation on the dedicated worker. Supports direct D2–D13 LED/series-resistor '
@@ -95,6 +113,19 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                 'and unwired LED and resistor pins. This is a structural snapshot check only. '
                 'It does not validate all pins, electrical connectivity, voltage, or safety.'
             )
+    if intermediary:
+        if mode == 'act' and skill_read:
+            available.append({'type': 'function', 'function': {
+                'name': BROWSER_SIMULATION_TOOL_NAME,
+                'description': ('Request a basic, bounded run and serial observation in the live browser for the active Arduino Uno, Nano, or Mega. Other boards, including ESP32, are not supported. '
+                                'The job may suspend until the browser reconnects. '
+                                'Returns serial observations only: no electrical measurements, interactive controls, '
+                                'or proof of correctness or safety.'),
+                'parameters': {'type': 'object', 'properties': {
+                    'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 10},
+                }, 'required': [], 'additionalProperties': False},
+            }})
+        return available
     if esp32_uart_enabled() and mode == 'act' and skill_read:
         available.append({'type': 'function', 'function': {
             'name': 'simulate_firmware',
@@ -138,5 +169,5 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
     return available
 
 
-def server_allowed_tool_names(mode: str, skill_read: bool) -> frozenset[str]:
-    return frozenset(tool['function']['name'] for tool in (server_tools_for_mode(mode, skill_read) or []))
+def server_allowed_tool_names(mode: str, skill_read: bool, intermediary: bool = False) -> frozenset[str]:
+    return frozenset(tool['function']['name'] for tool in (server_tools_for_mode(mode, skill_read, intermediary) or []))

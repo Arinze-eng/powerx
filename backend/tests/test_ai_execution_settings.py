@@ -39,10 +39,11 @@ def execution_env(tmp_path, monkeypatch):
     return TestClient(app), store, key, tmp_path
 
 
-def test_selection_is_saved_and_reported_only_to_authenticated_users(execution_env):
+@pytest.mark.parametrize('location', ['server', 'intermediary'])
+def test_selection_is_saved_and_reported_only_to_authenticated_users(execution_env, location):
     client, _, key, tmp_path = execution_env
     assert client.get("/api/admin/config").status_code == 401
-    assert client.put("/api/admin/settings", json={"execution_location": "server"}).status_code == 401
+    assert client.put("/api/admin/settings", json={"execution_location": location}).status_code == 401
     assert client.get("/api/assistant/capabilities").status_code == 401
     token = client.post("/api/admin/login", json={"password": "correct horse"}).json()["token"]
     admin = {"Authorization": f"Bearer {token}"}
@@ -52,16 +53,16 @@ def test_selection_is_saved_and_reported_only_to_authenticated_users(execution_e
     assert client.get("/api/assistant/capabilities", headers=user).json() == {
         "vision": False, "execution_location": "browser"
     }
-    updated = client.put("/api/admin/settings", headers=admin, json={"execution_location": "server"})
+    updated = client.put("/api/admin/settings", headers=admin, json={"execution_location": location})
     assert updated.status_code == 200
-    assert updated.json()["settings"]["execution_location"] == "server"
+    assert updated.json()["settings"]["execution_location"] == location
     assert "execution_location" not in AIStore(tmp_path / "ai.db", Fernet(key)).get_settings()
     assert client.get("/api/assistant/capabilities", headers=user).json() == {
-        "vision": False, "execution_location": "server"
+        "vision": False, "execution_location": location
     }
     # Unrelated settings updates leave the selection intact.
     updated = client.put("/api/admin/settings", headers=admin, json={"rate_limit_per_minute": 9})
-    assert updated.json()["settings"]["execution_location"] == "server"
+    assert updated.json()["settings"]["execution_location"] == location
     updated = client.put("/api/admin/settings", headers=admin, json={"execution_location": "browser"})
     assert updated.json()["settings"]["execution_location"] == "browser"
     assert client.get("/api/assistant/capabilities", headers=user).json()["execution_location"] == "browser"

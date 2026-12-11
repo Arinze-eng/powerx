@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
-from app.ai import jobs, routes
+from app.ai import execution_settings, jobs, routes
 from app.ai.pool import KeyPool
 from app.ai.store import AIStore
 from app.auth import routes as auth_routes
@@ -51,6 +51,9 @@ def test_real_postgres_authority_and_fail_closed(tmp_path, monkeypatch):
             monkeypatch.setattr(jobs, '_schema_lock', asyncio.Lock())
             # A fresh schema can be initialized concurrently by multiple replicas.
             assert await asyncio.gather(*(routes.execution_settings.get_execution_location() for _ in range(5))) == ['browser'] * 5
+            await execution_settings.set_execution_location('intermediary')
+            assert await execution_settings.get_execution_location() == 'intermediary'
+            await execution_settings.set_execution_location('browser')
             monkeypatch.setenv('ADMIN_PASSWORD', 'correct horse')
             monkeypatch.setattr(routes, '_login_limiter', type(routes._login_limiter)())
             key = Fernet.generate_key()
@@ -119,6 +122,76 @@ def test_real_postgres_authority_and_fail_closed(tmp_path, monkeypatch):
                 assert result.status_code == 503
                 assert service.store.get_settings()['model'] == 'other'
                 assert (await client.post('/jobs', json={**body, 'request_id':str(uuid.uuid4())})).status_code == 503
+        finally:
+            if pool is not None:
+                await pool.close()
+            await admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
+            await admin.close()
+
+    asyncio.run(exercise())
+
+
+def test_legacy_check_migration_is_lazy_serialized_and_preserves_other_constraints(monkeypatch):
+    if not URL:
+        pytest.skip('TEST_AI_JOBS_DATABASE_URL is not configured')
+    asyncpg = pytest.importorskip('asyncpg')
+    old_check = 'powerx_ai_execution_location_v1_execution_location_check'
+    new_check = 'powerx_ai_execution_location_v1_location_modes_check'
+
+    async def exercise():
+        schema = 'test_ai_execution_' + uuid.uuid4().hex
+        admin = await asyncpg.connect(URL)
+        await admin.execute(f'CREATE SCHEMA "{schema}"')
+        pool = None
+        try:
+            pool = await asyncpg.create_pool(URL, min_size=1, max_size=3,
+                                              server_settings={'search_path': schema})
+            await pool.execute('''CREATE TABLE powerx_ai_execution_location_v1 (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                execution_location text NOT NULL CHECK (execution_location IN ('browser', 'server')),
+                CONSTRAINT operator_check CHECK (length(execution_location) < 32),
+                CONSTRAINT operator_blocks_intermediary CHECK (execution_location <> 'intermediary')
+            )''')
+
+            async def get_pool(): return pool
+
+            async def constraints():
+                rows = await pool.fetch('''SELECT conname, oid FROM pg_catalog.pg_constraint
+                    WHERE conrelid = 'powerx_ai_execution_location_v1'::regclass''')
+                return {row['conname']: row['oid'] for row in rows}
+
+            monkeypatch.setattr(execution_settings.db, 'get_pool', get_pool)
+            monkeypatch.setattr(execution_settings, '_schema_ready', False)
+            monkeypatch.setattr(execution_settings, '_schema_lock', asyncio.Lock())
+            assert await execution_settings.get_execution_location() == 'browser'
+            before = await constraints()
+            assert old_check in before and new_check not in before
+            for location in ('server', 'browser', 'server'):
+                await execution_settings.set_execution_location(location)
+                assert await execution_settings.get_execution_location() == location
+            assert await constraints() == before  # plain modes never need ALTER privileges
+
+            with pytest.raises(HTTPException) as failed:
+                await execution_settings.set_execution_location('intermediary')
+            assert failed.value.status_code == 503
+            assert await execution_settings.get_execution_location() == 'server'
+            assert await constraints() == before  # failed write also rolls back the DDL
+
+            await pool.execute('ALTER TABLE powerx_ai_execution_location_v1 DROP CONSTRAINT operator_blocks_intermediary')
+            before.pop('operator_blocks_intermediary')
+            await asyncio.gather(*(execution_settings.set_execution_location('intermediary') for _ in range(3)))
+            assert await execution_settings.get_execution_location() == 'intermediary'
+            after = await constraints()
+            assert old_check not in after and new_check in after
+            assert {name: oid for name, oid in after.items() if name != new_check} == {
+                name: oid for name, oid in before.items() if name != old_check
+            }
+            for location in ('browser', 'server', 'intermediary'):
+                await execution_settings.set_execution_location(location)
+                assert await execution_settings.get_execution_location() == location
+            assert await constraints() == after
+            with pytest.raises(asyncpg.CheckViolationError, match=new_check):
+                await pool.execute("UPDATE powerx_ai_execution_location_v1 SET execution_location = 'invalid'")
         finally:
             if pool is not None:
                 await pool.close()

@@ -227,10 +227,12 @@ export function buildLoadPayload(project: RawProject) {
     ];
   }
 
-  // P2.4 migration — projects saved before per-board manifests stored a single
-  // project-level manifest (libraries_json). If no board carries its own, seed
-  // every board with the project union so it keeps compiling scoped.
-  if (!boards.some((b) => b.libraries && b.libraries.length)) {
+  // P2.4 migration — only projects with no board-local manifest are legacy:
+  // seed every board from their project-level libraries_json to preserve scope.
+  // Once any board has a manifest, boards_json is authoritative, including []
+  // and missing fields on other boards. Do not mask malformed local values;
+  // loadProjectState validates them before replacing the current workspace.
+  if (!boards.some((b) => b.libraries !== undefined)) {
     try {
       const union = JSON.parse(project.libraries_json || '[]');
       if (Array.isArray(union) && union.length) {

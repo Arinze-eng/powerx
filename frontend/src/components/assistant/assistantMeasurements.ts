@@ -13,6 +13,7 @@ let revisionCounter = 0;
 export async function runAssistantMeasurement(
   name: 'probe_voltage' | 'inspect_waveform',
   args: unknown,
+  signal?: AbortSignal,
 ): Promise<ToolOutcome> {
   let unsubscribe: (() => void) | undefined;
   try {
@@ -44,7 +45,7 @@ export async function runAssistantMeasurement(
         makeSolver: () => new NgSpiceWorkerAdapter(),
         isStale: () => stale,
       };
-    });
+    }, signal);
   } finally {
     if (unsubscribe) {
       unsubscribe();

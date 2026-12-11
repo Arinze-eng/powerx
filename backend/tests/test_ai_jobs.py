@@ -445,11 +445,12 @@ class AdmissionConnection:
             self.pool.design_locks[args[0]] = args[1]
         else:
             assert self.locked and "INSERT INTO powerx_ai_jobs" in sql
-            ident, owner, mode, context, workspace, messages, fingerprint, design_locked = args
+            ident, owner, mode, context, workspace, messages, fingerprint, design_locked, status, *optional = args
+            intermediary = optional[0] if optional else False
             assert ident not in self.pool.rows
-            self.pool.rows[ident] = dict(id=ident, owner_id=owner, status="queued",
+            self.pool.rows[ident] = dict(id=ident, owner_id=owner, status=status,
                                          request_hash=fingerprint, workspace=workspace, messages=messages,
-                                         design_locked=design_locked)
+                                         design_locked=design_locked, intermediary=intermediary)
 
     async def fetchrow(self, sql, *args):
         assert self.locked
@@ -463,7 +464,7 @@ class AdmissionConnection:
             row = self.pool.rows.get(args[0])
             return row if row and row["owner_id"] == args[1] else None
         assert "count(*) FILTER (WHERE owner_id=$1::uuid)" in sql
-        active = [row for row in self.pool.rows.values() if row["status"] in {"queued", "running"}]
+        active = [row for row in self.pool.rows.values() if row["status"] in {"queued", "running", "waiting_browser"}]
         return {"total": len(active), "owned": sum(row["owner_id"] == args[0] for row in active)}
 
 
@@ -536,7 +537,7 @@ def test_latest_prioritizes_active_work(monkeypatch):
     async def schema(): pass
     class Pool:
         async def fetchrow(self, sql, *args):
-            assert "ORDER BY (status IN ('queued','running')) DESC" in sql
+            assert f"ORDER BY (status IN {jobs._ACTIVE_STATUSES}) DESC" in sql
             return None
     async def pool(): return Pool()
     monkeypatch.setattr(jobs, "ensure_schema", schema)

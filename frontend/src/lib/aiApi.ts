@@ -51,7 +51,7 @@ export interface AdminEndpoint {
   keys: AdminKey[];
 }
 
-export type ExecutionLocation = 'browser' | 'server';
+export type ExecutionLocation = 'browser' | 'server' | 'intermediary';
 export type CompilerLocation = 'server' | 'browser';
 
 export interface CompilerSettings {

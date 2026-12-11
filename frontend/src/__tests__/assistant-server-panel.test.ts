@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  claim: vi.fn(), result: vi.fn(), runBrowser: vi.fn(), runReadOnly: vi.fn(), canRun: vi.fn(), account: { token: 'owner-token' },
   latest: vi.fn(), get: vi.fn(), byRequest: vi.fn(), checkpoint: vi.fn(), start: vi.fn(), cancel: vi.fn(),
   readDraft: vi.fn(), writeDraft: vi.fn(), clearDraft: vi.fn(), applyFiles: vi.fn(),
   hash: vi.fn(), project: { currentProject: null as { id: string } | null, currentExampleId: null as string | null, workspaceVersion: 1 },
@@ -20,14 +21,17 @@ vi.mock('../lib/aiApi', () => ({
   ApiError: class ApiError extends Error { status = 0; retryAfter = null; },
   assistantCapabilities: mocks.capabilities, assistantComplete: mocks.complete,
 }));
-vi.mock('../lib/assistantJobsApi', () => ({
-  assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel },
+vi.mock('../lib/assistantJobsApi', async (importOriginal) => ({
+  validBrowserStep: (await importOriginal<typeof import('../lib/assistantJobsApi')>()).validBrowserStep,
+  assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel, claimBrowserStep: mocks.claim, submitBrowserResult: mocks.result },
   isTerminalAssistantJob: (s: string) => ['completed', 'failed', 'cancelled', 'canceled'].includes(s),
   validAssistantJobWorkspace: (v: unknown) => !!v,
 }));
 vi.mock('../lib/assistantLiveDraft', () => ({ readLiveDraft: mocks.readDraft, writeLiveDraft: mocks.writeDraft, clearLiveDraft: mocks.clearDraft }));
 vi.mock('../lib/assistantLiveFiles', () => ({ applyFileOnlyCheckpoint: mocks.applyFiles }));
-vi.mock('../lib/authApi', () => ({ getToken: () => 'owner-token' }));
+vi.mock('../lib/authApi', () => ({ getToken: () => mocks.account.token }));
+vi.mock('../lib/assistantBrowserSimulation', () => ({ browserSimulationBlock: mocks.canRun, runAssistantBrowserSimulation: mocks.runBrowser }));
+vi.mock('../lib/assistantBrowserReadOnly', async (original) => ({ ...(await original<typeof import('../lib/assistantBrowserReadOnly')>()), runAssistantBrowserReadOnly: mocks.runReadOnly }));
 vi.mock('../utils/projectPayload', () => ({ buildSavePayload: () => ({ name: 'snapshot', file_groups: [], wires_json: JSON.stringify(mocks.sim.wires), code: mocks.text.value }), computeProjectStateHash: mocks.hash }));
 vi.mock('../store/useProjectStore', () => ({ useProjectStore: { getState: () => ({ ...mocks.project, clearCurrentProject: mocks.clearProject }) } }));
 vi.mock('../store/useSimulatorStore', () => ({ useSimulatorStore: { getState: () => ({ ...mocks.sim, loadProjectState: mocks.load }) } }));
@@ -75,6 +79,12 @@ beforeEach(async () => {
   mocks.load.mockReset();
   mocks.project.currentProject = null; mocks.project.currentExampleId = null; mocks.project.workspaceVersion = 1;
   mocks.confirm.mockReturnValue(false);
+  mocks.account.token = 'owner-token';
+  mocks.claim.mockReset().mockResolvedValue('lease');
+  mocks.result.mockReset().mockResolvedValue(undefined);
+  mocks.runBrowser.mockReset().mockResolvedValue({ ok: true, serial: 'boot\n' });
+  mocks.runReadOnly.mockReset().mockResolvedValue({ ok: true, data_json: '{\"boards\":[]}' });
+  mocks.canRun.mockReset().mockReturnValue(null);
   vi.stubGlobal('confirm', mocks.confirm);
   container = document.createElement('div'); document.body.appendChild(container);
   root = createRoot(container);
@@ -494,5 +504,263 @@ describe('checkpoint geometry normalization', () => {
     await pollAgain();
     expect(mocks.load).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('Live updates paused');
+  });
+});
+
+
+describe('intermediary browser handoff', () => {
+  const pending = { ...view('waiting_browser'), workspace: null, workspace_revision: 'rev-1',
+    browser_step: { id: 'step-1', revision: 'rev-1', seconds: 3 } };
+  const checkpoint = { ...pending, workspace: { ...workspace, active_board_id: 'board-1' } };
+  const baseline = () => JSON.stringify({ name: 'snapshot', file_groups: [], wires_json: '[]', code: '', active_board_id: 'board-1' });
+  async function returnToEditor({ linked = true } = {}) {
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.latest.mockResolvedValue({ job: pending });
+    mocks.get.mockResolvedValue(pending);
+    if (linked) mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('reconnects, claims, and resumes with the drawer closed', async () => {
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    await returnToEditor();
+    expect(button('Open assistant')).toBeTruthy();
+    expect(mocks.claim).toHaveBeenCalledWith('job-1', pending.browser_step, 'owner-token', expect.any(AbortSignal));
+    expect(mocks.claim.mock.invocationCallOrder[0]).toBeLessThan(mocks.load.mock.invocationCallOrder[0]);
+    expect(mocks.runBrowser).toHaveBeenCalledWith(3, 'owner-token', expect.any(Object), expect.any(Function), expect.any(AbortSignal));
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, serial: 'boot\n' }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('claims and submits a read-only browser step without running a simulation', async () => {
+    const readonly = { ...pending, browser_step: { ...pending.browser_step, kind: 'readonly_v1', name: 'list_boards', arguments: {} } };
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: readonly.browser_step });
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.latest.mockResolvedValue({ job: readonly }); mocks.get.mockResolvedValue(readonly);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runReadOnly).toHaveBeenCalledWith(readonly.browser_step, expect.any(Function), expect.any(AbortSignal));
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, data_json: '{"boards":[]}' }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('reports a stale read-only result if the user edits during the operation', async () => {
+    const readonly = { ...pending, browser_step: { ...pending.browser_step, kind: 'readonly_v1', name: 'audit_wiring', arguments: {} } };
+    let release!: (result: { ok: boolean; data_json: string }) => void;
+    mocks.runReadOnly.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: readonly.browser_step });
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.latest.mockResolvedValue({ job: readonly }); mocks.get.mockResolvedValue(readonly);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    mocks.text.value = 'new user edit';
+    await act(async () => release({ ok: true, data_json: '{"boards":[]}' }));
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.stringContaining('changed') }, 'owner-token', expect.any(AbortSignal));
+    expect(mocks.text.value).toBe('new user edit');
+  });
+
+  it('never claims a malicious read-only operation', async () => {
+    const bad = { ...pending, browser_step: { ...pending.browser_step, kind: 'readonly_v1', name: 'write_file', arguments: {} } };
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: bad.browser_step });
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.latest.mockResolvedValue({ job: bad }); mocks.get.mockResolvedValue(bad);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.runReadOnly).not.toHaveBeenCalled(); expect(mocks.runBrowser).not.toHaveBeenCalled();
+  });
+
+  it('never downgrades intermediary submission to a browser-mode turn', async () => {
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    mocks.get.mockResolvedValue(view('running'));
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build it');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
+  it.each(['unlinked', 'different-project', 'dirty', 'running', 'stale-checkpoint', 'claimed-elsewhere'])('does not load or run for %s', async (reason) => {
+    mocks.checkpoint.mockResolvedValue(reason === 'stale-checkpoint' ? { ...checkpoint, workspace_revision: 'rev-2' } : checkpoint);
+    if (reason === 'claimed-elsewhere') {
+      const conflict = new ApiError(409, 'Already claimed', null);
+      conflict.status = 409;
+      mocks.claim.mockRejectedValue(conflict);
+    }
+    if (reason === 'dirty') mocks.text.value = 'unsaved changes';
+    if (reason === 'different-project') mocks.project.currentProject = { id: 'another-project' };
+    if (reason === 'running') { mocks.sim.running = true; mocks.canRun.mockReturnValue('Stop your running simulation'); }
+    await returnToEditor({ linked: reason !== 'unlinked' });
+    expect(mocks.claim).toHaveBeenCalledTimes(reason === 'claimed-elsewhere' ? 1 : 0);
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).not.toHaveBeenCalled();
+    await click('Open assistant');
+    expect(container.textContent).toContain('Waiting for browser simulation');
+  });
+
+  it('does not repeat an uncertain claim', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockRejectedValue(new Error('response lost'));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).not.toHaveBeenCalled();
+  });
+
+  it('never executes after the local lease deadline, even if claim returns late', async () => {
+    vi.useFakeTimers();
+    let release!: (value: string) => void;
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(40000); release('lease'); });
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', expect.objectContaining({ ok: false }), 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('does not execute a server job even when deployment mode is now intermediary', async () => {
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'intermediary', vision: false });
+    const serverJob = { ...pending, execution_location: 'server' };
+    mocks.latest.mockResolvedValue({ job: serverJob }); mocks.get.mockResolvedValue(serverJob);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.runBrowser).not.toHaveBeenCalled();
+  });
+
+  it('does not apply or execute if the editor changes during claim', async () => {
+    let release!: (value: string) => void;
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    mocks.text.value = 'typed during claim';
+    await act(async () => release('lease'));
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: expect.any(String) }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('does not apply, execute, or deliver after the signed-in account changes', async () => {
+    let release!: (value: string) => void;
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await returnToEditor();
+    mocks.account.token = 'new-token';
+    await act(async () => release('lease'));
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+    expect(mocks.result).not.toHaveBeenCalled();
+  });
+
+  it('reconnects an intermediary job after deployment mode changes to server', async () => {
+    const oldJob = { ...pending, execution_location: 'intermediary' };
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, execution_location: 'intermediary' });
+    await act(async () => root.unmount());
+    mocks.capabilities.mockResolvedValue({ execution_location: 'server', vision: false });
+    mocks.latest.mockResolvedValue({ job: oldJob }); mocks.get.mockResolvedValue(oldJob);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(AssistantPanel)); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.result).toHaveBeenCalledOnce();
+  });
+
+  it.each([403, 422, 409, 503])('only clears the durable marker for definitive claim rejection %i', async status => {
+    vi.useFakeTimers();
+    const error = new ApiError(status, 'rejected', null); error.status = status;
+    mocks.claim.mockRejectedValue(error); mocks.checkpoint.mockResolvedValue(checkpoint);
+    await returnToEditor();
+    const marker = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).find(k => k.startsWith('powerx.assistant.browser-attempt.'));
+    expect(!!marker).toBe(status !== 403 && status !== 422);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).not.toHaveBeenCalled();
+  });
+
+  it.each(['claim', 'result'])('aborts a hung %s request without replay', async which => {
+    vi.useFakeTimers(); mocks.checkpoint.mockResolvedValue(checkpoint);
+    const hang = (...args: unknown[]) => new Promise((_resolve, reject) => {
+      const signal = args[args.length - 1] as AbortSignal;
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    if (which === 'claim') mocks.claim.mockImplementation(hang);
+    else mocks.result.mockImplementation(hang);
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(which === 'claim' ? 10000 : 58000); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).toHaveBeenCalledTimes(which === 'claim' ? 0 : 1);
+    expect(mocks.result).toHaveBeenCalledTimes(which === 'claim' ? 0 : 1);
+    const call = which === 'claim' ? mocks.claim.mock.calls[0] : mocks.result.mock.calls[0];
+    expect((call[call.length - 1] as AbortSignal).aborted).toBe(true);
+  });
+
+  it('aborts an overlong operation at 50 seconds and submits an interruption within the lease', async () => {
+    vi.useFakeTimers(); mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.runBrowser.mockImplementation((_seconds, _owner, _snapshot, _matches, signal: AbortSignal) =>
+      new Promise(resolve => signal.addEventListener('abort', () => resolve({ ok: false, error: 'interrupted' }), { once: true })));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(49_999); });
+    expect(mocks.result).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: false, error: 'interrupted' }, 'owner-token', expect.any(AbortSignal));
+    expect(mocks.runBrowser).toHaveBeenCalledOnce();
+  });
+
+  it('allows the full 35 second build plus observation and result delivery', async () => {
+    vi.useFakeTimers();
+    const longStep = { ...pending, browser_step: { ...pending.browser_step, seconds: 10 } };
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: longStep.browser_step });
+    mocks.runBrowser.mockImplementation((seconds) => new Promise(resolve =>
+      setTimeout(() => resolve({ ok: true, serial: 'ok', serial_truncated: false }), 35_000 + seconds * 1000)));
+    await act(async () => root.unmount());
+    mocks.latest.mockResolvedValue({ job: longStep }); mocks.get.mockResolvedValue(longStep);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container); await act(async () => root.render(createElement(AssistantPanel)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(mocks.result).toHaveBeenCalledWith('job-1', 'step-1', 'lease', { ok: true, serial: 'ok', serial_truncated: false }, 'owner-token', expect.any(AbortSignal));
+  });
+
+  it('reserves the build and delivery budget after a slow claim', async () => {
+    vi.useFakeTimers();
+    const longStep = { ...pending, execution_location: 'intermediary', browser_step: { ...pending.browser_step, seconds: 10 } };
+    let release!: (value: string) => void;
+    mocks.claim.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    mocks.checkpoint.mockResolvedValue({ ...checkpoint, browser_step: longStep.browser_step });
+    await act(async () => root.unmount());
+    mocks.latest.mockResolvedValue({ job: longStep }); mocks.get.mockResolvedValue(longStep);
+    mocks.readDraft.mockResolvedValue({ jobId: 'job-1', requestId: 'request-1', projectId: null, expectedHash: baseline() });
+    root = createRoot(container); await act(async () => root.render(createElement(AssistantPanel)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); release('lease'); });
+    expect(mocks.runBrowser.mock.calls[0][0]).toBeLessThanOrEqual(6);
+    expect(mocks.result).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry an uncertain result or rerun the step', async () => {
+    vi.useFakeTimers();
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.result.mockRejectedValueOnce(new Error('result response lost'));
+    await returnToEditor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.runBrowser).toHaveBeenCalledOnce();
+    expect(mocks.result).toHaveBeenCalledTimes(1);
   });
 });

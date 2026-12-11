@@ -12,6 +12,41 @@ def test_server_only_advertises_offline_tools_and_respects_skill_gate():
                                    'control_button', 'set_spec', 'probe_voltage', 'inspect_waveform'})
 
 
+def test_intermediary_only_offers_bounded_browser_simulation_after_skill(monkeypatch):
+    monkeypatch.setenv('POWERX_AI_BOARD_TOOLS', 'external')
+    monkeypatch.setenv('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE', '/test/catalogue')
+    for flag in ('ESP32_UART', 'AVR_SESSION', 'SAVED_UNO_COSIM', 'ANALOG_SNAPSHOT', 'UNO_RESISTIVE_COSIM'):
+        monkeypatch.setenv(f'POWERX_AI_{flag}', '1')
+
+    assert server_tools_for_mode('suggest', True, intermediary=True) is None
+    assert server_allowed_tool_names('suggest', True, intermediary=True) == set()
+    assert server_allowed_tool_names('act', False, intermediary=True) == {'read_component_skill'}
+    server_names = server_allowed_tool_names('act', True)
+    server_only = {
+        'simulate_firmware', 'avr_session', 'simulate_uno_resistive',
+        'start_simulation', 'stop_simulation', 'read_serial', 'write_serial', 'control_button',
+        'electrical_check', 'probe_voltage', 'inspect_waveform', 'set_spec',
+    }
+    assert server_only <= server_names
+    assert {'compile', 'install_library', 'search_libraries', 'audit_wiring'} <= server_names
+    assert 'run_browser_simulation' not in server_names
+    tools = {t['function']['name']: t['function'] for t in server_tools_for_mode('act', True, intermediary=True)}
+    assert tools.keys() == server_allowed_tool_names('act', True, intermediary=True)
+    assert tools.keys() == (server_names - server_only) | {'run_browser_simulation', 'read_live_measurements', 'probe_voltage', 'inspect_waveform'}
+    live = tools['read_live_measurements']['parameters']
+    assert live['required'] == ['component_id'] and live['additionalProperties'] is False
+    assert live['properties']['component_id']['maxLength'] == 128
+    browser_sim = tools['run_browser_simulation']
+    assert browser_sim['parameters'] == {
+        'type': 'object', 'properties': {'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 10}},
+        'required': [], 'additionalProperties': False,
+    }
+    assert 'live browser' in browser_sim['description']
+    assert 'reconnect' in browser_sim['description']
+    assert 'serial observations only' in browser_sim['description']
+    assert 'proof' in browser_sim['description']
+
+
 def test_snapshot_audit_reports_dangling_duplicates_and_unwired_pins_without_editing():
     import copy
     import json

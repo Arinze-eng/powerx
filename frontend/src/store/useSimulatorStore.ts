@@ -3880,6 +3880,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     },
 
     loadProjectState: (payload) => {
+      // Reject malformed manifests before tearing down the current workspace:
+      // treating one as absent would silently broaden compilation to scan-all.
+      for (const b of payload.boards) {
+        if (
+          b.libraries !== undefined &&
+          (!Array.isArray(b.libraries) || !Array.from(b.libraries).every((lib) => typeof lib === 'string'))
+        ) {
+          throw new Error(`Invalid library manifest for board ${b.id}`);
+        }
+      }
       const {
         stopSimulation,
         removeBoard,
@@ -3906,7 +3916,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         addBoard(b.boardKind, b.x, b.y, b.id);
         // Apply the rest of the saved fields that addBoard doesn't set.
         const patch: Partial<BoardInstance> = {};
-        if (b.languageMode && b.languageMode !== 'arduino') patch.languageMode = b.languageMode;
+        // Some board kinds seed a non-Arduino mode; a saved Arduino mode is
+        // just as explicit as any other and must override that seed.
+        if (b.languageMode) patch.languageMode = b.languageMode;
         if (b.name && b.name.trim()) patch.name = b.name;
         if (b.rotation) patch.rotation = normalizeRotation(b.rotation);
         // Old saves may omit the group id; addBoard's group-${id} is their
@@ -3926,8 +3938,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         // P2.4 — restore per-board persisted fields that ride in boards_json.
         if (b.boardOptions) patch.boardOptions = b.boardOptions;
         if (b.spiffsFiles) patch.spiffsFiles = b.spiffsFiles;
-        if (b.sdFiles?.length) patch.sdFiles = b.sdFiles;
-        if (b.libraries && b.libraries.length) patch.libraries = b.libraries;
+        if (b.sdFiles) patch.sdFiles = b.sdFiles;
+        // addBoard may seed a vendor manifest for new boards, but a saved
+        // board's absent, empty and nonempty manifests have distinct scopes.
+        patch.libraries = b.libraries === undefined ? undefined : [...b.libraries];
         if (Object.keys(patch).length > 0) {
           set((s) => ({
             boards: s.boards.map((bb) => (bb.id === b.id ? { ...bb, ...patch } : bb)),

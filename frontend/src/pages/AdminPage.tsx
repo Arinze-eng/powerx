@@ -490,11 +490,13 @@ function SettingsCard({ config, busy, run }: { config: AdminConfig; busy: boolea
         >
           <option value="browser">Browser</option>
           <option value="server">Server</option>
+          <option value="intermediary">Intermediary (Server + Browser)</option>
         </select>
       </label>
       <p className="admin-muted">
-        Choose where PowerX tasks run. Changes apply to new tasks; tasks already running keep their
-        current mode. Model requests still go through the server in either mode.
+        Intermediary runs jobs on the server and uses the connected browser for live Arduino Uno, Nano, and Mega simulation. ESP simulation is not available in this mode.
+        Simulation requests can wait for the browser to reconnect. Changes apply to new jobs only;
+        existing jobs keep their original mode. Model requests go through the server in all modes.
       </p>
       <div className="admin-row">
         <button type="submit" className="admin-btn admin-btn--primary" disabled={busy}>

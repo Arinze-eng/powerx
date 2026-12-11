@@ -799,6 +799,12 @@ _MAX_ENTRIES = 5000
 class ToolError(Exception):
     pass
 
+class OfflineUnsupported(ToolError):
+    """A read-only operation was rejected before any effect."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
 def _need(args: dict, key: str) -> str:
     value = args.get(key)
     if not isinstance(value, str) or not value.strip() or len(value) > 1024:
@@ -1308,13 +1314,13 @@ def _execute(name: str, a: dict, ws: dict) -> dict:
             raise ToolError(f'Unknown part category "{category}".')
         # Never silently ignore rating constraints, which could mislead a power design.
         if re.search(r'(?<![\w.])\d+(?:\.\d+)?\s*(?:[km]?[vaw]|volts?|amps?|watts?)\b', query, re.I):
-            raise ToolError('Rating-filtered catalogue search is unavailable offline; inspect part ratings and verify datasheets.')
+            raise OfflineUnsupported('rating_filter_unavailable', 'Rating-filtered catalogue search is unavailable offline; inspect part ratings and verify datasheets.')
         words = query.lower().split()
         parts = [p for p in _PARTS.values() if (not category or p.get('category') == category.lower()) and all(word in ' '.join([p.get('id',''),p.get('name',''),p.get('description',''), *p.get('tags',[])]).lower() for word in words)]
         return {'query': query, 'total':len(parts), 'shown': min(limit,len(parts)), 'parts': [dict(id=p['id'],name=p['name'],category=p['category'],pins=p.get('pinCount') or None,**({'ratings':p['ratings']} if p.get('ratings') else {})) for p in parts[:limit]], 'note':'Offline catalogue search uses exact substring matching; editor-injected custom/pro parts and fuzzy matches are unavailable.'}
     if name == 'describe_part':
         kind = _need(a,'type'); p = _PARTS.get(kind)
-        if not p: raise ToolError(f'Unknown or unsupported part type "{kind}".')
+        if not p: raise OfflineUnsupported('part_unknown', f'Unknown or unsupported part type "{kind}".')
         props = []
         for entry in p.get('properties',[]):
             prop = {'name':entry['name'], 'type':_property_type(entry), 'default':entry.get('defaultValue')}
@@ -1506,5 +1512,7 @@ def execute_tool(name: str, arguments: str, workspace: dict) -> dict:
         if staged != workspace:
             workspace.clear(); workspace.update(staged)
         return {'ok':True,'data':data}
+    except OfflineUnsupported as exc:
+        return {'ok': False, 'data': {'error': str(exc)}, 'code': exc.code}
     except (ToolError, ValueError, TypeError, KeyError, OverflowError, RecursionError, OSError) as exc:
         return {'ok':False,'data':{'error':str(exc) or 'Invalid tool arguments or workspace.'}}

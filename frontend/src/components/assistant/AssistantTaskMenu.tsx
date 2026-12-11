@@ -8,6 +8,7 @@ function label(status: string | null, checking: boolean, error: boolean): string
   if (checking && !status) return 'Checking for tasks…';
   switch (status) {
     case 'queued': return 'Assistant task · Queued';
+    case 'waiting_browser': return 'Assistant task · Waiting for browser';
     case 'running': return 'Assistant task · Running';
     case 'completed': return 'Last assistant task · Completed';
     case 'failed': return 'Last assistant task · Failed';
@@ -20,7 +21,7 @@ export function AssistantTaskMenu({ onNewBlankProject, onUploadPicoUf2, onUpload
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const task = useSyncExternalStore(subscribeAssistantTask, getAssistantTaskSnapshot, getAssistantTaskSnapshot);
-  const active = task.status === 'queued' || task.status === 'running';
+  const active = task.status === 'queued' || task.status === 'running' || task.status === 'waiting_browser';
   useEffect(() => {
     if (!open) return;
     const outside = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };

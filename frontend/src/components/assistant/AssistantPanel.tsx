@@ -28,16 +28,20 @@ import {
   type AssistantMode,
   type ChatMessage,
   type ContentPart,
+  type ExecutionLocation,
 } from '../../lib/aiApi';
 import { copyText } from '../../lib/clipboard';
-import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace, type AssistantJobView } from '../../lib/assistantJobsApi';
+import { assistantJobsApi, isTerminalAssistantJob, validAssistantJobWorkspace, type AssistantJobView, type AssistantBrowserResult } from '../../lib/assistantJobsApi';
 import { getToken } from '../../lib/authApi';
 import { buildSavePayload } from '../../utils/projectPayload';
 import { readLiveDraft, writeLiveDraft, clearLiveDraft, type AssistantLiveDraft } from '../../lib/assistantLiveDraft';
 import { mayApplyLiveCheckpoint } from '../../lib/assistantLiveDecision';
 import { ASSISTANT_WORKSPACE_EPOCH_KEY, currentAssistantWorkspaceEpoch, isAssistantWorkspaceEpochCurrent } from '../../lib/assistantWorkspaceEpoch';
-import { beginBrowserAssistantTurn, endBrowserAssistantTurn } from '../../lib/browserAssistantTurn';
+import { beginBrowserAssistantTurn, endBrowserAssistantTurn, hasBrowserAssistantTurn } from '../../lib/browserAssistantTurn';
 import { observeWireGeometryNormalization, isGeometrySyncContextSafe, canRebaseGeometry, type GeometrySyncContext } from '../../lib/wireGeometryNormalization';
+import { browserSimulationBlock, runAssistantBrowserSimulation } from '../../lib/assistantBrowserSimulation';
+import { runAssistantBrowserReadOnly } from '../../lib/assistantBrowserReadOnly';
+import { validBrowserStep } from '../../lib/assistantJobsApi';
 import { applyFileOnlyCheckpoint } from '../../lib/assistantLiveFiles';
 import { AUTH_CHANGED, OPEN_ASSISTANT_TASK, clearAssistantTaskSnapshot, setAssistantTaskSnapshot } from './assistantTaskStatus';
 import { snapshotToWorkspacePayload } from '../../utils/simulationSnapshot';
@@ -103,6 +107,13 @@ const FILE_LINE = /^\s*`?File:\s*([^\s`]+)`?\s*$/i;
 // a wire coordinate or other field the latter omits must never be overwritten.
 function liveWorkspaceFingerprint(): string {
   return JSON.stringify({ ...buildSavePayload(), active_board_id: useSimulatorStore.getState().activeBoardId });
+}
+
+// The AVR's observed UART baud is runtime telemetry, not an edit to the checkpoint.
+function withoutRuntimeBaud(fingerprint: string): string {
+  const snapshot = JSON.parse(fingerprint) as { boards_json?: string };
+  const boards = JSON.parse(snapshot.boards_json ?? '[]') as Record<string, unknown>[];
+  return JSON.stringify({ ...snapshot, boards_json: JSON.stringify(boards.map(({ serialBaudRate: _baud, ...board }) => board)) });
 }
 
 function formatJobProgress(event: unknown): string {
@@ -303,7 +314,7 @@ export function AssistantPanel() {
   /** Images attached to the message being composed, as JPEG data URLs. */
   const [pending, setPending] = useState<string[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [executionLocation, setExecutionLocation] = useState<'browser' | 'server'>('browser');
+  const [executionLocation, setExecutionLocation] = useState<ExecutionLocation | null>(null);
   const [checkingJobs, setCheckingJobs] = useState(false);
   const [job, setJob] = useState<AssistantJobView | null>(null);
   const [jobError, setJobError] = useState<string | null>(null);
@@ -323,6 +334,12 @@ export function AssistantPanel() {
   const geometryLoad = useRef<{ draft: AssistantLiveDraft; version: number; exampleId: string | null } | null>(null);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [liveApplied, setLiveApplied] = useState(false);
+  const [browserNotice, setBrowserNotice] = useState<string | null>(null);
+  const browserController = useRef<AbortController | null>(null);
+  const browserCancelJob = useRef<string | null>(null);
+  // Keep local state through polling. Never retry an uncertain claim or result,
+  // and never repeat a claimed browser operation.
+  const browserAttempt = useRef<{ key: string; lease?: string; result?: AssistantBrowserResult; done?: boolean; resultDeadline?: number } | null>(null);
 
   const history = useRef<ChatMessage[]>([]);
   const sharedHistory = useAssistantHistoryStore((state) => state.history);
@@ -406,7 +423,7 @@ export function AssistantPanel() {
   // latest job, including after the user returns in another tab or device.
   useEffect(() => {
     const openTask = () => { setOpen(true); setReconnectVersion((n) => n + 1); };
-    const authChanged = () => { clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
+    const authChanged = () => { browserController.current?.abort(); clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
     const storageChanged = (event: StorageEvent) => {
       if (event.key === 'powerx.auth.token' || event.key === null) authChanged();
       const draft = liveDraft.current;
@@ -449,6 +466,9 @@ export function AssistantPanel() {
       }
       handledJob.current = null;
       liveDraft.current = null;
+      browserAttempt.current = null;
+      browserCancelJob.current = null;
+      setBrowserNotice(null);
       setJob(null);
     }
     setCheckingJobs(true);
@@ -464,7 +484,9 @@ export function AssistantPanel() {
           const capabilities = await assistantCapabilities(ctrl.signal);
           if (!alive || getToken() !== owner) return;
           setVision(capabilities.vision);
-          setExecutionLocation((capabilities as { execution_location?: string }).execution_location === 'server' ? 'server' : 'browser');
+          const location = capabilities.execution_location;
+          if (location !== 'browser' && location !== 'server' && location !== 'intermediary') throw new Error('Unknown assistant execution location.');
+          setExecutionLocation(location);
         }
         let latest: AssistantJobView | null = null;
         if (owner) {
@@ -532,120 +554,291 @@ export function AssistantPanel() {
     return () => { alive = false; ctrl.abort(); };
   }, [open, reconnectVersion, authVersion, setSharedHistory]);
 
+  const jobId = job?.job_id;
+  const jobStatus = job?.status;
+  const polledStatus = useRef(jobStatus);
+  useEffect(() => { polledStatus.current = jobStatus; }, [jobStatus]);
+
   // A timer and observation are local to this mount; stopping them does not
   // cancel the server job. Poll errors retain the job and offer retry.
   useEffect(() => {
-    if (!job || reconnectNeeded || (!liveDraft.current && isTerminalAssistantJob(job.status))) return;
+    if (!jobId || reconnectNeeded || (!liveDraft.current && isTerminalAssistantJob(polledStatus.current ?? ''))) return;
     let alive = true;
     let timer: number | undefined;
-    const id = job.job_id;
+    const id = jobId;
     const poll = async () => {
-      if (getToken() !== jobOwner.current) {
-        if (alive) {
-          setJob(null);
-          setJobError('Your account changed. Reconnect to check your assistant jobs.');
-          setReconnectNeeded(true);
-        }
-        return;
-      }
+      const owner = jobOwner.current;
+      const ownerMatches = () => alive && jobOwner.current === owner && getToken() === owner;
+      if (!ownerMatches()) return;
       try {
         let current = await assistantJobsApi.get(id);
-        if (!alive) return;
-        if (getToken() !== jobOwner.current) {
-          setJob(null);
-          setJobError('Your account changed. Reconnect to check your assistant jobs.');
-          setReconnectNeeded(true);
-          return;
-        }
+        if (!ownerMatches()) return;
         const draft = liveDraft.current;
-        if (draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) setLiveNotice(FENCE_MISMATCH_NOTICE);
-        let revision = current.workspace_revision;
-        if (draft && draft.jobId === id && revision && (liveRevision.current !== revision || isTerminalAssistantJob(current.status))) {
-          const beforeVersion = useProjectStore.getState().workspaceVersion;
-          // The polling response contains no full workspace while running. Fetch
-          // the committed checkpoint, not an in-progress tool mutation.
-          const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
-          // The worker can advance between requests; use the full checkpoint's
-          // revision and status, not those of the preceding lightweight poll.
-          if (checkpoint.workspace_revision) {
-            revision = checkpoint.workspace_revision;
-            current = checkpoint;
-          }
-          if (!alive || getToken() !== jobOwner.current) return;
-          if (liveDraft.current === draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
-            setLiveNotice(FENCE_MISMATCH_NOTICE);
-          }
-          if (liveDraft.current === draft && isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) {
+        const projectStart = useProjectStore.getState();
+        const beforeVersion = projectStart.workspaceVersion;
+        const linked = () => !!owner && !!draft && draft.jobId === id && liveDraft.current === draft &&
+          ownerMatches() && isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch);
+        const mayApply = () => {
+          if (!draft || !linked()) return false;
+          const project = useProjectStore.getState();
+          const sim = useSimulatorStore.getState();
+          const fingerprint = buildSavePayload();
+          const pristine = !window.location.search && !project.currentProject && !project.currentExampleId &&
+            sim.boards.length === 0 && sim.components.length === 0 && sim.wires.length === 0 &&
+            !fingerprint.code && !(fingerprint.files ?? []).length;
+          return mayApplyLiveCheckpoint({
+            originProjectId: draft.projectId,
+            currentProjectId: project.currentProject?.id ?? null,
+            expectedHash: draft.expectedHash,
+            submissionHash: draft.submissionHash,
+            currentHash: liveWorkspaceFingerprint(),
+            workspaceVersionMatches: beforeVersion === project.workspaceVersion && project.workspaceVersion === liveVersion.current &&
+              project.currentExampleId === projectStart.currentExampleId,
+            isReload: recoveringLive.current,
+            pristineEmptyEditor: pristine,
+            simulationRunning: sim.running || sim.boards.some((board) => board.running),
+          });
+        };
+        const applyCheckpoint = (checkpoint: AssistantJobView, revision: string) => {
+          if (!draft || !validAssistantJobWorkspace(checkpoint.workspace)) return false;
+          const payload = snapshotToWorkspacePayload(checkpoint.workspace);
+          if (!isSimulatorComponents(payload.components)) return false;
+          if (liveRevision.current !== revision) {
+            if (!applyFileOnlyCheckpoint(checkpoint.workspace)) {
+              useSimulatorStore.getState().loadProjectState({ ...payload, components: payload.components });
+            }
             const project = useProjectStore.getState();
-            const sim = useSimulatorStore.getState();
-            const pristine = !window.location.search && !project.currentProject && !project.currentExampleId &&
-              sim.boards.length === 0 && sim.components.length === 0 && sim.wires.length === 0;
-            const allowed = mayApplyLiveCheckpoint({
-              originProjectId: draft.projectId,
-              currentProjectId: project.currentProject?.id ?? null,
-              expectedHash: draft.expectedHash,
-              submissionHash: draft.submissionHash,
-              currentHash: liveWorkspaceFingerprint(),
-              workspaceVersionMatches: beforeVersion === project.workspaceVersion && project.workspaceVersion === liveVersion.current,
-              isReload: recoveringLive.current,
-              pristineEmptyEditor: pristine,
-              simulationRunning: sim.running || sim.boards.some((board) => board.running),
-            });
-            if (!allowed) {
+            geometryLoad.current = { draft, version: project.workspaceVersion, exampleId: project.currentExampleId };
+            liveVersion.current = project.workspaceVersion;
+          }
+          draft.expectedHash = liveWorkspaceFingerprint();
+          liveRevision.current = revision;
+          recoveringLive.current = false;
+          setLiveApplied(true);
+          setLiveNotice(null);
+          window.dispatchEvent(new Event('powerx-assistant-workspace-restored'));
+          if (liveHistory.current === JSON.stringify(history.current)) {
+            const restored = checkpoint.messages.map((message) => ({ ...message }));
+            if (isTerminalAssistantJob(checkpoint.status) && checkpoint.status !== 'completed') closeDanglingToolCalls(restored, 'Job did not finish; this tool call was not completed.');
+            history.current = restored;
+            liveHistory.current = JSON.stringify(restored);
+            setSharedHistory(restored);
+            setItems(itemsFromHistory(restored));
+            nextId.current = restored.length + 1;
+          }
+          if (owner) void writeLiveDraft(owner, { ...draft }).catch(() => {
+            if (linked()) setLiveNotice('Live edits are visible, but browser storage is unavailable for automatic reconnection.');
+          });
+          return true;
+        };
+        const browserStep = async () => {
+          if (browserCancelJob.current === id) return;
+          // Older handoff responses had no location. A waiting_browser view with
+          // a valid step is the legacy handoff signal; never override an explicit
+          // server location with deployment-wide capabilities.
+          const step = current.browser_step;
+          if (current.execution_location === 'server' ||
+              (current.execution_location === undefined && !step)) {
+            setBrowserNotice('Browser execution is not enabled for this job.'); return;
+          }
+          if (!owner || !draft || !linked()) {
+            setBrowserNotice('This browser is not linked to the job’s original workspace. Return to the linked editor, or cancel this job and submit again.');
+            return;
+          }
+          if (!step || !validBrowserStep(step) || step.revision !== current.workspace_revision) {
+            setBrowserNotice('Waiting for the matching browser checkpoint…');
+            return;
+          }
+          const key = JSON.stringify([id, step.id, step.revision]);
+          let attempt = browserAttempt.current;
+          if (attempt?.key !== key) attempt = null;
+          if (attempt?.done) return;
+          if (!attempt?.result) {
+            const blocked = browserSimulationBlock();
+            if (blocked) { setBrowserNotice(blocked); return; }
+            if (hasBrowserAssistantTurn() || browserController.current) {
+              setBrowserNotice('Waiting for the editor’s current operation to finish.');
+              return;
+            }
+            const explainBlocked = () => setBrowserNotice('The editor no longer matches the linked workspace. Save your work first, then return to the original workspace and revision; or cancel this job and submit again.');
+            if (!mayApply()) { explainBlocked(); return; }
+            const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
+            if (!ownerMatches()) return;
+            if (checkpoint.status !== 'waiting_browser' || checkpoint.workspace_revision !== step.revision ||
+                checkpoint.browser_step?.id !== step.id || checkpoint.browser_step.revision !== step.revision ||
+                JSON.stringify(checkpoint.browser_step) !== JSON.stringify(step)) {
+              setBrowserNotice('Waiting for the matching browser checkpoint…');
+              return;
+            }
+            const snapshot = validAssistantJobWorkspace(checkpoint.workspace) ? snapshotToWorkspacePayload(checkpoint.workspace) : null;
+            if (!snapshot || !isSimulatorComponents(snapshot.components)) {
+              setBrowserNotice('The browser checkpoint is invalid. No simulation was started.');
+              return;
+            }
+            if (!mayApply()) { explainBlocked(); return; }
+            if (browserCancelJob.current === id || browserController.current || hasBrowserAssistantTurn() || browserSimulationBlock()) return;
+            const beforeClaim = liveWorkspaceFingerprint();
+            // A durable marker prevents a reload/other tab from replaying an uncertain claim.
+            // The server lease remains the authoritative cross-tab exclusion (storage is not atomic).
+            const marker = `powerx.assistant.browser-attempt.${key}`;
+            const markerValue = `${Date.now()}-${Math.random()}`;
+            try {
+              if (localStorage.getItem(marker)) {
+                browserAttempt.current = { key, done: true };
+                setBrowserNotice('This browser step was already attempted. Waiting for the server.');
+                return;
+              }
+              localStorage.setItem(marker, markerValue);
+            } catch {
+              setBrowserNotice('Browser storage is unavailable; this step cannot be claimed safely.');
+              return;
+            }
+            const controller = new AbortController();
+            browserController.current = controller;
+            // The 60s lease starts no earlier than claim dispatch. Bound claim
+            // latency to 8s, operation to 50s, and result delivery to 56s from
+            // dispatch, leaving four seconds for network/server commit latency.
+            const started = Date.now();
+            const operationDeadline = started + 50_000;
+            const resultDeadline = started + 56_000;
+            let leaseTimer = window.setTimeout(() => controller.abort(), 8_000);
+            // A lost claim response is uncertain: never claim the same step again locally.
+            browserAttempt.current = { key, done: true };
+            try {
+              setBrowserNotice('Requesting the browser step…');
+              const lease = await assistantJobsApi.claimBrowserStep(id, step, owner, controller.signal);
+              window.clearTimeout(leaseTimer);
+              leaseTimer = window.setTimeout(() => controller.abort(), Math.max(0, operationDeadline - Date.now()));
+              if (!ownerMatches()) return;
+              attempt = { key, lease, resultDeadline };
+              browserAttempt.current = attempt;
+              try {
+                if (controller.signal.aborted || browserCancelJob.current === id || !mayApply() ||
+                    liveWorkspaceFingerprint() !== beforeClaim || hasBrowserAssistantTurn() || browserSimulationBlock()) {
+                  attempt.result = { ok: false, error: 'The linked editor changed or was busy before the simulation could start.' };
+                } else if (!applyCheckpoint(checkpoint, step.revision)) {
+                  attempt.result = { ok: false, error: 'The matching checkpoint could not be loaded.' };
+                } else {
+                  const version = liveVersion.current;
+                  const matches = () => linked() && liveRevision.current === step.revision &&
+                    useProjectStore.getState().workspaceVersion === version &&
+                    (useProjectStore.getState().currentProject?.id ?? null) === draft.projectId &&
+                    useProjectStore.getState().currentExampleId === projectStart.currentExampleId &&
+                    useSimulatorStore.getState().activeBoardId === checkpoint.workspace?.active_board_id &&
+                    (step.kind === 'readonly_v1' ? liveWorkspaceFingerprint() === draft.expectedHash :
+                      withoutRuntimeBaud(liveWorkspaceFingerprint()) === withoutRuntimeBaud(draft.expectedHash));
+                  if (step.kind === 'readonly_v1') {
+                    setBrowserNotice('Reading the linked workspace in this browser…');
+                    attempt.result = await runAssistantBrowserReadOnly(step, matches, controller.signal);
+                    if (!matches() || controller.signal.aborted) attempt.result = { ok: false, error: 'The read-only browser source changed or the operation was interrupted.' };
+                  } else {
+                    setBrowserNotice('Building and observing serial in this browser…');
+                    // The build can use 35s. Reserve 2s for setup/cleanup and
+                    // shorten observation rather than run beyond the lease.
+                    const seconds = Math.min(step.seconds, Math.max(0, (operationDeadline - Date.now() - 37_000) / 1000));
+                    attempt.result = seconds > 0
+                      ? await runAssistantBrowserSimulation(seconds, owner, snapshot, matches, controller.signal)
+                      : { ok: false, error: 'The browser step timed out before the simulation could start.' };
+                  }
+                  // Rebase only the observed runtime baud; do not accept user edits.
+                  if (step.kind !== 'readonly_v1' && matches()) {
+                    draft.expectedHash = liveWorkspaceFingerprint();
+                    void writeLiveDraft(owner, { ...draft }).catch(() => {});
+                  }
+                }
+              } catch {
+                attempt.result = { ok: false, error: 'The browser could not run the linked simulation.' };
+              }
+            } catch (err) {
+              if (!ownerMatches()) return;
+              if (err instanceof ApiError && err.status === 409) {
+                browserAttempt.current = { key, done: true };
+                setBrowserNotice('This browser step was already claimed or is no longer current. Waiting for the server…');
+              } else if (err instanceof ApiError && (err.status === 403 || err.status === 422)) {
+                // These responses are returned before a claim is committed.
+                // Don't erase a marker subsequently written by another tab.
+                try { if (localStorage.getItem(marker) === markerValue) localStorage.removeItem(marker); } catch { /* stay conservative */ }
+                setBrowserNotice('The server rejected the browser claim before it was made. No simulation was started.');
+              } else {
+                setBrowserNotice('Could not confirm the browser claim. No simulation was started; it will not be retried while the server resolves its status.');
+              }
+              return;
+            } finally {
+              window.clearTimeout(leaseTimer);
+              if (browserController.current === controller) browserController.current = null;
+            }
+          }
+          if (!attempt?.lease || !attempt.result || attempt.done || !ownerMatches()) return;
+          // Do not replay a result when delivery is uncertain.
+          attempt.done = true;
+          // A fresh controller permits an interrupted operation to report its
+          // failure even though the operation controller has been aborted.
+          // The marker remains durable even if this delivery is uncertain.
+          const delivery = new AbortController();
+          browserController.current = delivery;
+          const remaining = (attempt.resultDeadline ?? 0) - Date.now();
+          if (remaining <= 0) {
+            if (browserController.current === delivery) browserController.current = null;
+            setBrowserNotice('The browser result deadline passed. Waiting for server status without retrying.');
+            return;
+          }
+          const deliveryTimer = window.setTimeout(() => delivery.abort(), remaining);
+          try {
+            await assistantJobsApi.submitBrowserResult(id, step.id, attempt.lease, attempt.result, owner, delivery.signal);
+            attempt.done = true;
+            if (ownerMatches()) setBrowserNotice(attempt.result.ok ? 'Browser result sent. The server job is resuming.' :
+              `${attempt.result.error} The server job is resuming.`);
+          } catch (err) {
+            if (!ownerMatches()) return;
+            if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 429) {
+              attempt.done = true;
+              setBrowserNotice('The server did not accept this browser result. Waiting for current job status.');
+            } else {
+              setBrowserNotice('Could not confirm the browser result. Waiting for current job status without retrying.');
+            }
+          } finally {
+            window.clearTimeout(deliveryTimer);
+            if (browserController.current === delivery) browserController.current = null;
+          }
+        };
+        if (draft && !isAssistantWorkspaceEpochCurrent(draft.workspaceEpoch)) setLiveNotice(FENCE_MISMATCH_NOTICE);
+        if (current.status !== 'waiting_browser' && linked() && current.workspace_revision &&
+            (liveRevision.current !== current.workspace_revision || isTerminalAssistantJob(current.status))) {
+          const revision = current.workspace_revision;
+          const checkpoint = current.workspace ? current : await assistantJobsApi.checkpoint(id);
+          if (!ownerMatches()) return;
+          // Use the full checkpoint's status if the worker advanced between reads.
+          if (checkpoint.workspace_revision) current = checkpoint;
+          if (current.status !== 'waiting_browser' && linked()) {
+            if (!mayApply()) {
               setLiveNotice('Live updates paused to protect your current edits, project, or running simulation. Your server result is safe; load it manually when ready.');
               recoveringLive.current = false;
-            } else if (!validAssistantJobWorkspace(checkpoint.workspace)) {
+            } else if (!applyCheckpoint(checkpoint, checkpoint.workspace_revision ?? revision)) {
               setLiveNotice('The server checkpoint is invalid; your editor was not changed.');
-            } else {
-              const payload = snapshotToWorkspacePayload(checkpoint.workspace);
-              if (!isSimulatorComponents(payload.components)) throw new Error('Invalid checkpoint components.');
-              // The full loader is required for circuit edits. It is used only
-              // for changed checkpoints, never for every progress poll.
-              if (liveRevision.current !== revision) {
-                if (!applyFileOnlyCheckpoint(checkpoint.workspace)) {
-                  sim.loadProjectState({ ...payload, components: payload.components });
-                }
-                const loadedProject = useProjectStore.getState();
-                geometryLoad.current = { draft, version: loadedProject.workspaceVersion, exampleId: loadedProject.currentExampleId };
-                liveVersion.current = loadedProject.workspaceVersion;
-              }
-              draft.expectedHash = liveWorkspaceFingerprint();
-              liveRevision.current = revision;
-              recoveringLive.current = false;
-              setLiveApplied(true);
-              setLiveNotice(null);
-              window.dispatchEvent(new Event('powerx-assistant-workspace-restored'));
-              // Do not overwrite unrelated chat entered since the last sync.
-              if (liveHistory.current === JSON.stringify(history.current)) {
-                const restored = checkpoint.messages.map((message) => ({ ...message }));
-                if (isTerminalAssistantJob(current.status) && current.status !== 'completed') closeDanglingToolCalls(restored, 'Job did not finish; this tool call was not completed.');
-                history.current = restored;
-                liveHistory.current = JSON.stringify(restored);
-                setSharedHistory(restored);
-                setItems(itemsFromHistory(restored));
-                nextId.current = restored.length + 1;
-              }
-              // A failed local write disables automatic future restore, but does
-              // not affect the durable server job or the live editor.
-              try { await writeLiveDraft(jobOwner.current!, { ...draft }); }
-              catch { setLiveNotice('Live edits are visible, but browser storage is unavailable for automatic reconnection.'); }
             }
           }
         }
-        setJob((previous) => !previous || previous.job_id !== id ? previous : current);
+        if (!ownerMatches()) return;
+        setJob((previous) => !previous || previous.job_id !== id ||
+          (isTerminalAssistantJob(previous.status) && !isTerminalAssistantJob(current.status)) ? previous : current);
         setJobError(null);
-        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, open || liveDraft.current ? 1500 : 5000);
+        if (current.status === 'waiting_browser') await browserStep();
+        else if (ownerMatches()) { setBrowserNotice(null); browserAttempt.current = null; }
+        if (!ownerMatches()) return;
+        if (!isTerminalAssistantJob(current.status)) timer = window.setTimeout(poll, liveDraft.current ? 1500 : 5000);
         else window.dispatchEvent(new Event('credits-balance-update'));
       } catch (err) {
-        if (alive) {
+        if (ownerMatches()) {
           setJobError(`Could not check job status: ${errorMessage(err)}`);
           setReconnectNeeded(true);
         }
       }
     };
     void poll();
-    return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer); };
-  }, [open, job?.job_id, job?.status, reconnectNeeded, setSharedHistory]);
+    return () => { alive = false; browserController.current?.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+  // Keep the simulation alive when opening/closing the drawer or when polling
+  // updates the status for the same job. This panel stays mounted in EditorPage.
+  }, [jobId, authVersion, reconnectNeeded, setSharedHistory]);
 
   const loadJob = useCallback(() => {
     if (!job || !isTerminalAssistantJob(job.status) || checkingJobs || reconnectNeeded || getToken() !== jobOwner.current) return;
@@ -685,6 +878,8 @@ export function AssistantPanel() {
     if (!job || canceling || checkingJobs || reconnectNeeded || isTerminalAssistantJob(job.status) || getToken() !== jobOwner.current) return;
     const owner = jobOwner.current;
     const id = job.job_id;
+    browserCancelJob.current = id;
+    browserController.current?.abort();
     setCanceling(true);
     try {
       await assistantJobsApi.cancel(id);
@@ -693,6 +888,7 @@ export function AssistantPanel() {
         setJob((previous) => !previous || previous.job_id !== id || isTerminalAssistantJob(previous.status) ? previous : updated);
       }
     } catch (err) {
+      if (browserCancelJob.current === id) browserCancelJob.current = null;
       setJobError(`Could not cancel job: ${errorMessage(err)}`);
     } finally { setCanceling(false); }
   }, [job, canceling, checkingJobs, reconnectNeeded]);
@@ -734,7 +930,7 @@ export function AssistantPanel() {
       syncHistory();
       push({ kind: 'user', text, images });
       setBusy(true);
-      if (executionLocation === 'server') {
+      if (executionLocation !== 'browser') {
         // Use the owner verified by the latest-job check, not a newly read
         // token that may belong to an account switched during submission.
         const owner = jobOwner.current;
@@ -1019,8 +1215,8 @@ export function AssistantPanel() {
 
   const send = useCallback(() => {
     const text = input.trim();
-    if ((!text && pending.length === 0) || busy || checkingJobs || reconnectNeeded || job || submitLock.current) return;
-    if (executionLocation === 'server' && getToken() !== jobOwner.current) {
+    if (executionLocation === null || (!text && pending.length === 0) || busy || checkingJobs || reconnectNeeded || job || submitLock.current) return;
+    if (executionLocation !== 'browser' && getToken() !== jobOwner.current) {
       setJobError('Your account changed. Reconnect to check your assistant jobs.');
       setReconnectNeeded(true);
       return;
@@ -1121,7 +1317,7 @@ export function AssistantPanel() {
     window.setTimeout(() => setCopied((prev) => (prev?.key === key ? null : prev)), 1600);
   };
 
-  const blocked = busy || checkingJobs || reconnectNeeded || !!job;
+  const blocked = executionLocation === null || busy || checkingJobs || reconnectNeeded || !!job;
   const canAttach = vision === true && !blocked && pending.length < MAX_IMAGES_PER_REQUEST;
   const attachTitle =
     vision === null
@@ -1292,17 +1488,21 @@ export function AssistantPanel() {
                 {mode === 'act'
                   ? executionLocation === 'server'
                     ? 'Act mode: I can edit an offline workspace snapshot. I can check compilation for Arduino Uno, Nano, and Mega. Live simulation and some editor tools are unavailable.'
-                    : 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
+                    : executionLocation === 'intermediary'
+                      ? 'Act mode: I can edit a server snapshot and ask this browser to observe simulator serial output.'
+                      : 'Act mode: I can read and edit files, place parts and wires, compile and run the simulation.'
                   : 'Suggest mode: I answer in text. File suggestions get an Apply button.'}
               </div>
             )}
             {rendered}
+            {executionLocation === 'intermediary' && <div className="ai-note">The server runs the job and pauses for supported browser simulator checks (Arduino Uno, Nano, or Mega serial). Keep the linked editor tab visible; this drawer can be closed.</div>}
             {executionLocation === 'server' && <div className="ai-note">Server jobs keep working after you close the browser. Committed edits appear in this editor while it is safe to sync; your newer edits are never overwritten automatically.</div>}
             {liveNotice && <div className="ai-note ai-note--error" role="alert">{liveNotice}</div>}
             {checkingJobs && <div className="ai-note">Checking assistant jobs…</div>}
             {job && (
               <div className="ai-note" role="status">
-                Server job: {job.status}
+                Server job: {job.status === 'waiting_browser' ? 'Waiting for browser simulation or read-only step' : job.status}
+                {job.status === 'waiting_browser' && <div>{browserNotice ?? 'Checking the linked editor and checkpoint…'}</div>}
                 {Array.isArray(job.events) && job.events.length > 0 && (
                   <div>Latest progress: {typeof job.events[job.events.length - 1] === 'string'
                     ? job.events[job.events.length - 1] as string
@@ -1376,7 +1576,7 @@ export function AssistantPanel() {
                 maxLength={4000}
               />
               {busy ? (
-                executionLocation === 'server' ? (
+                executionLocation !== 'browser' ? (
                   <button type="button" className="ai-btn" disabled>Submitting…</button>
                 ) : (
                   <button type="button" className="ai-btn" onClick={() => abortRef.current?.abort()}>

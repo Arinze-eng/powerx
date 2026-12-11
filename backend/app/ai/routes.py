@@ -65,13 +65,13 @@ class SettingsBody(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     system_prompt: str | None = Field(default=None, max_length=8000)
     rate_limit_per_minute: int | None = Field(default=None, ge=1, le=10_000)
-    execution_location: Literal["browser", "server"] | None = None
+    execution_location: execution_settings.ExecutionLocation | None = None
 
     @field_validator("execution_location", mode="before")
     @classmethod
     def execution_location_must_not_be_null(cls, value: Any) -> Any:
         if value is None:
-            raise ValueError("execution_location must be browser or server")
+            raise ValueError("execution_location must be browser, server, or intermediary")
         return value
 
 
@@ -771,6 +771,14 @@ async def assistant_complete(
     request: Request,
     user: dict[str, Any] = Depends(require_user),
 ) -> JSONResponse:
+    # Older tabs can mistake Intermediary for Browser and call this endpoint.
+    # Check the durable setting on every request; jobs call service.complete directly.
+    if await execution_settings.get_execution_location() == "intermediary":
+        raise HTTPException(
+            status_code=409,
+            detail="Assistant execution mode changed to Intermediary. Reload the page to continue.",
+        )
+
     raw = await request.body()
     if len(raw) > limits.MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail="Request is too large.")

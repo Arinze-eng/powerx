@@ -9,45 +9,7 @@ import { interpolateAt, spanStats } from '../../simulation/spice/waveformStats';
 import { transientShortfall } from '../../simulation/spice/transientShortfall';
 import type { ToolOutcome } from './assistantTools';
 
-const endpoint = z.union([
-  z.object({ component_id: z.string().min(1).max(128), pin: z.string().min(1).max(128) }).strict(),
-  z.object({ ground: z.literal(true) }).strict(),
-]);
-const pair = { positive: endpoint, negative: endpoint };
-const timeWindow = z
-  .object({ start_s: z.number().finite().min(0), end_s: z.number().finite().positive().max(2) })
-  .strict()
-  .refine((w) => w.end_s > w.start_s, 'end_s must exceed start_s');
-const probe = z
-  .object({
-    ...pair,
-    measurement: z.enum(['dc', 'rms', 'min', 'max', 'peak_abs', 'peak_to_peak']),
-    window: timeWindow.optional(),
-    max_step_s: z.number().finite().positive().optional(),
-  })
-  .strict()
-  .refine(
-    (p) => (p.measurement === 'dc' ? !p.window && p.max_step_s === undefined : !!p.window),
-    'Provide a window for transient measurements only',
-  );
-const scope = z
-  .object({
-    signals: z
-      .array(
-        z.discriminatedUnion('kind', [
-          z.object({ kind: z.literal('voltage'), ...pair }).strict(),
-          z
-            .object({ kind: z.literal('branch_current'), branch_id: z.string().min(1).max(128) })
-            .strict(),
-        ]),
-      )
-      .min(1)
-      .max(4),
-    window: timeWindow,
-    max_step_s: z.number().finite().positive().optional(),
-    max_points_per_signal: z.number().int().min(0).max(256).default(0),
-  })
-  .strict();
+import { endpoint, timeWindow, probe, scope } from './analogMeasurementSchema';
 
 type Endpoint = z.infer<typeof endpoint>;
 type Signal = z.infer<typeof scope>['signals'][number];
@@ -194,7 +156,9 @@ export async function runAnalogMeasurement(
   name: 'probe_voltage' | 'inspect_waveform',
   args: unknown,
   getContext: () => MeasurementContext | ToolOutcome,
+  signal?: AbortSignal,
 ): Promise<ToolOutcome> {
+  if (signal?.aborted) return failure('cancelled', 'The analog measurement was cancelled; the result is unknown.');
   const requestedProbe = name === 'probe_voltage' ? probe.safeParse(args) : undefined;
   const requestedScope = name === 'inspect_waveform' ? scope.safeParse(args) : undefined;
   const invalid = [requestedProbe, requestedScope].find((r) => r && !r.success);
@@ -209,10 +173,22 @@ export async function runAnalogMeasurement(
   const context = getContext();
   if ('ok' in context) return context;
   const { canvas } = context;
+  if (signal) {
+    try {
+      if (new TextEncoder().encode(JSON.stringify({
+        components: canvas.components.map(({ id, metadataId, properties }) => ({ id, metadataId, properties })),
+        boards: canvas.boards.map(({ id, boardKind }) => ({ id, boardKind })),
+        wires: canvas.wires.map(({ id, start, end }) => ({ id, start: { componentId: start.componentId, pinName: start.pinName }, end: { componentId: end.componentId, pinName: end.pinName } })),
+      })).length > 512_000)
+        return failure('budget_exceeded', 'This circuit exceeds the assistant measurement data limit.');
+    } catch { return failure('invalid_input', 'The circuit snapshot could not be serialized.'); }
+  }
   if (canvas.components.length + canvas.boards.length > 300 || canvas.wires.length > 1200)
     return failure('budget_exceeded', 'This circuit exceeds the assistant measurement size limit.');
   let worker: SolverPort | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  let active = true;
   try {
     // Supply rails and analog parts only. Do not synthesize or pretend to sample firmware GPIO.
     const input = buildInputFromStore({
@@ -244,6 +220,9 @@ export async function runAnalogMeasurement(
         : { kind: 'op' };
     // Same topology for either analysis; the dedicated worker explicitly runs the requested analysis.
     const deck = buildNetlist({ ...input, analysis: { kind: 'op' } });
+    if (signal && new TextEncoder().encode(deck.netlist).length > 256_000)
+      return failure('budget_exceeded', 'The analog model exceeds the measurement size limit.');
+    if (signal?.aborted) return failure('cancelled', 'The analog measurement was cancelled; the result is unknown.');
     const resolved = signals.map((signal) => resolveMeasurement(deck, signal));
     const base = {
       ...(context.revision !== undefined ? { capture_revision: context.revision } : {}),
@@ -270,8 +249,14 @@ export async function runAnalogMeasurement(
     const result = await Promise.race([
       (async () => {
         await solver.loadCircuit(deck.netlist);
+        if (!active || signal?.aborted) throw new Error('The analog measurement was interrupted; the result is unknown.');
         return solver.solve(analysis, { vectorsOfInterest: requested });
       })(),
+      new Promise<never>((_, reject) => {
+        abort = () => reject(new Error('The analog measurement was cancelled; the result is unknown.'));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+      }),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error('Analog measurement timed out')), TIMEOUT_MS);
       }),
@@ -366,11 +351,13 @@ export async function runAnalogMeasurement(
     };
   } catch (error) {
     return failure(
-      context.isStale?.() ? 'stale' : 'solver_error',
+      signal?.aborted ? 'cancelled' : context.isStale?.() ? 'stale' : 'solver_error',
       error instanceof Error ? error.message : 'Analog measurement failed.',
     );
   } finally {
+    active = false;
     if (timeout !== undefined) clearTimeout(timeout);
+    if (abort) signal?.removeEventListener('abort', abort);
     worker?.dispose();
   }
 }

@@ -3,10 +3,31 @@ import { getApiBase } from './apiBase';
 import { getToken } from './authApi';
 import { ApiError, type AssistantMode, type ChatMessage } from './aiApi';
 import type { SimulationSnapshot } from './simulationHistoryApi';
+import { validReadOnlyStep, type AssistantReadOnlyStep } from './assistantBrowserReadOnly';
+
+const JOB_STATUSES = ['queued', 'running', 'waiting_browser', 'completed', 'failed', 'cancelled', 'canceled'];
+
+export interface AssistantAvrBrowserStep {
+  id: string;
+  seconds: number;
+  revision: string;
+  kind?: never;
+}
+export type AssistantBrowserStep = AssistantAvrBrowserStep | AssistantReadOnlyStep;
+
+export interface AssistantBrowserResult {
+  ok: boolean;
+  serial?: string;
+  serial_truncated?: boolean;
+  data_json?: string;
+  error?: string;
+}
 
 export interface AssistantJobView {
   job_id: string;
+  execution_location?: 'server' | 'intermediary';
   workspace_revision?: string;
+  browser_step?: AssistantBrowserStep | null;
   status: string;
   workspace: SimulationSnapshot | null;
   messages: ChatMessage[];
@@ -24,36 +45,61 @@ export interface AssistantJobInput {
   workspace: SimulationSnapshot;
 }
 
-async function request<T>(path: string, method = 'GET', body?: string, expectedOwner?: string | null): Promise<T> {
+// Race the entire request, including response body decoding: even a fetch shim
+// that ignores AbortSignal must not hold a claimed step indefinitely.
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    if (signal.aborted) { stop(); return; }
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
+async function request<T>(path: string, method = 'GET', body?: string, expectedOwner?: string | null, signal?: AbortSignal): Promise<T> {
   const token = getToken();
   // Check immediately before fetch so a retry cannot be sent as another owner.
   if (expectedOwner !== undefined && token !== expectedOwner) throw new Error('Account changed.');
-  const response = await fetch(`${getApiBase()}/assistant/jobs${path}`, {
+  signal?.throwIfAborted();
+  const response = await abortable(fetch(`${getApiBase()}/assistant/jobs${path}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     ...(body === undefined ? {} : { body }),
-  });
+    ...(signal ? { signal } : {}),
+  }), signal);
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
-      const data = await response.json();
+      const data = await abortable(response.json(), signal);
       if (typeof data?.detail === 'string') message = data.detail;
-    } catch { /* retain status */ }
+    } catch (err) { if (signal?.aborted) throw err; /* retain status */ }
     const retryAfter = Number(response.headers.get('Retry-After'));
     throw new ApiError(response.status, message, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
   }
-  return response.json() as Promise<T>;
+  return abortable(response.json() as Promise<T>, signal);
 }
 
 function validJob(value: unknown): value is AssistantJobView {
   if (!value || typeof value !== 'object') return false;
   const job = value as Record<string, unknown>;
   return typeof job.job_id === 'string' && job.job_id.length > 0 &&
-    typeof job.status === 'string' && ['queued', 'running', 'completed', 'failed', 'cancelled', 'canceled'].includes(job.status) &&
+    typeof job.status === 'string' && JOB_STATUSES.includes(job.status) &&
+    (job.execution_location === undefined || job.execution_location === 'server' || job.execution_location === 'intermediary') &&
+    (job.browser_step == null || validBrowserStep(job.browser_step)) &&
     Array.isArray(job.messages) && Array.isArray(job.events) && 'workspace' in job;
+}
+
+export function validBrowserStep(value: unknown): value is AssistantBrowserStep {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const step = value as Record<string, unknown>;
+  if ('kind' in step) return validReadOnlyStep(value);
+  return Object.keys(step).every(key => ['id', 'revision', 'seconds'].includes(key)) &&
+    typeof step.id === 'string' && !!step.id && typeof step.revision === 'string' && !!step.revision &&
+    typeof step.seconds === 'number' && Number.isFinite(step.seconds) && step.seconds > 0;
 }
 
 export const assistantJobsApi = {
@@ -65,7 +111,7 @@ export const assistantJobsApi = {
       if (getToken() !== owner) throw new Error('Account changed.');
       try {
         const result = await request<{ job_id: string; status: string }>('', 'POST', body, owner);
-        if (!result || typeof result.job_id !== 'string' || !result.job_id || typeof result.status !== 'string' || !['queued', 'running', 'completed', 'failed', 'cancelled', 'canceled'].includes(result.status)) {
+        if (!result || typeof result.job_id !== 'string' || !result.job_id || typeof result.status !== 'string' || !JOB_STATUSES.includes(result.status)) {
           throw new Error('Invalid job submission response.');
         }
         if (getToken() !== owner) throw new Error('Account changed.');
@@ -100,6 +146,25 @@ export const assistantJobsApi = {
     const result = await request<AssistantJobView>(`/${encodeURIComponent(id)}?checkpoint=true`);
     if (!validJob(result) || result.job_id !== id || !result.workspace) throw new Error('Invalid job checkpoint.');
     return result;
+  },
+  claimBrowserStep: async (id: string, step: AssistantBrowserStep, owner: string, signal?: AbortSignal) => {
+    if (!validBrowserStep(step)) throw new Error('Invalid browser step.');
+    const result = await request<{ lease_token: string }>(`/${encodeURIComponent(id)}/browser-step/claim`, 'POST',
+      JSON.stringify({ step_id: step.id, revision: step.revision }), owner, signal);
+    if (getToken() !== owner) throw new Error('Account changed.');
+    if (!result || typeof result.lease_token !== 'string' || !result.lease_token) throw new Error('Invalid browser step lease.');
+    return result.lease_token;
+  },
+  submitBrowserResult: async (id: string, stepId: string, leaseToken: string, result: AssistantBrowserResult, owner: string, signal?: AbortSignal) => {
+    if (result.data_json !== undefined) {
+      try {
+        const parsed: unknown = JSON.parse(result.data_json);
+        if (typeof result.data_json !== 'string' || new TextEncoder().encode(result.data_json).length > 12000 ||
+            !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid');
+      } catch { throw new Error('Invalid browser read-only result.'); }
+    }
+    await request<unknown>(`/${encodeURIComponent(id)}/browser-step/result`, 'POST',
+      JSON.stringify({ step_id: stepId, lease_token: leaseToken, result }), owner, signal);
   },
   cancel: (id: string) => request<unknown>(`/${encodeURIComponent(id)}/cancel`, 'POST'),
 };
