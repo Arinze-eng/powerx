@@ -59,3 +59,13 @@ def test_ai_uses_powerx_sketch_entrypoint_for_esp32():
         assert 'powerx-sketch.ino' in text
     assert 'never sketch.ino' in routes
     assert "else 'powerx-sketch.ino' if kind.startswith('esp32')" in snapshot
+
+
+def test_ai_does_not_dismiss_esp32_boot_loops():
+    root = WORKFLOW.parents[2]
+    store = (root / 'backend/app/ai/store.py').read_text()
+    routes = (root / 'backend/app/ai/routes.py').read_text()
+    for prompt in (store, routes):
+        assert 'do not call it pre-existing without evidence' in prompt
+        assert 'do not replace the requested firmware simulation' in prompt
+        assert 'report exactly what was' in prompt

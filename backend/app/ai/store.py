@@ -56,7 +56,13 @@ DEFAULT_SYSTEM_PROMPT = (
     "if the feature is not needed. Never add ESP32 just because the sketch "
     "mentions IoT in passing. When an ESP32 project is selected, the required "
     "Arduino entrypoint filename is powerx-sketch.ino; create and edit that "
-    "file, never sketch.ino."
+    "file, never sketch.ino. If ESP32 serial output shows a boot loop or "
+    "coredump flash-config error, treat it as a current firmware/simulator "
+    "failure: do not call it pre-existing without evidence, do not claim setup() "
+    "or GPIO ran, and do not replace the requested firmware simulation with "
+    "electrical-only validation. Inspect the compile artifact and simulation "
+    "lifecycle, retry/restart the ESP32 path when supported, and report exactly "
+    "what was and was not verified."
 )
 
 DEFAULT_SETTINGS: dict[str, Any] = {
