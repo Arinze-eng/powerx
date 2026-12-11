@@ -112,6 +112,8 @@ export interface VerificationResult {
 // ── Rule thresholds (overridable per call) ────────────────────────────────
 
 export interface VerifierConfig {
+  /** Optional isolated solver binding (offline snapshot worker). */
+  runNetlist?: typeof runSpice;
   /** Include the moving-source capture in the result for measurement tools. */
   captureWaveforms?: boolean;
   /** Source current above this is flagged as a probable short circuit (A). */
@@ -318,6 +320,7 @@ export async function verifyCircuit(
   partialConfig: Partial<VerifierConfig> = {},
 ): Promise<VerificationResult> {
   const config = { ...DEFAULT_CONFIG, ...partialConfig };
+  const run = config.runNetlist ?? runSpice;
   const errors: CircuitWarning[] = [];
   const warnings: CircuitWarning[] = [];
 
@@ -1050,7 +1053,7 @@ export async function verifyCircuit(
 
   let solve: ElectricalSolveResult | undefined;
   try {
-    const cooked = await runSpice(netlist);
+    const cooked = await run(netlist);
     // ngspice does not throw on a rejected deck: `source` returns 0, the
     // analysis runs on nothing and the plot is empty. A circuit with nets but
     // not one v(...) vector is that case — say so instead of waving it through
@@ -1111,6 +1114,7 @@ export async function verifyCircuit(
   // source, resistor and capacitor checks take what it does there.
   const moving = await transientReadings(
     input,
+    run,
     // Rule 7 reads the whole window when the circuit has a rated part.
     config.captureWaveforms ||
       (!!config.ratingsOf &&
@@ -1477,7 +1481,7 @@ export async function verifyCircuit(
   // over-voltage warnings; a failure there never takes the check down.
   try {
     const overs = await gpioOverVoltages(input, sourceOf, async (deck) => {
-      const cooked = await runSpice(deck);
+      const cooked = await run(deck);
       const voltagesOf: Record<string, number> = {};
       for (const name of cooked.variableNames) {
         if (!name.startsWith('v(')) continue;
@@ -1626,6 +1630,7 @@ interface TransientReadings {
  */
 async function transientReadings(
   input: BuildNetlistInput,
+  run: typeof runSpice,
   withCapture = false,
 ): Promise<TransientReadings | null> {
   const analysis = input.analysis;
@@ -1634,7 +1639,7 @@ async function transientReadings(
   let cooked: Awaited<ReturnType<typeof runSpice>>;
   try {
     built = buildNetlist(input);
-    cooked = await runSpice(built.netlist);
+    cooked = await run(built.netlist);
   } catch {
     return null;
   }

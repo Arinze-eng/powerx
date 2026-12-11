@@ -17,3 +17,29 @@ def external_tools_enabled() -> bool:
 
 def esp32_uart_enabled() -> bool:
     return external_tools_enabled() and os.environ.get('POWERX_AI_ESP32_UART', '').strip() == '1'
+
+
+def external_assistant_enabled() -> bool:
+    """Deployment choice, not the admin's Browser/Server execution setting."""
+    mode = os.environ.get('POWERX_AI_JOB_RUNNER', '').strip().lower() or 'embedded'
+    if mode not in {'embedded', 'external'}:
+        raise RuntimeError('POWERX_AI_JOB_RUNNER must be external or embedded')
+    if mode == 'external' and not external_tools_enabled():
+        raise RuntimeError('POWERX_AI_JOB_RUNNER=external requires POWERX_AI_BOARD_TOOLS=external')
+    return mode == 'external'
+
+
+def offline_library_install_enabled() -> bool:
+    return external_tools_enabled() and bool(os.environ.get('POWERX_AI_ARDUINO_LIBRARY_CATALOGUE', '').strip())
+
+
+def avr_session_enabled() -> bool:
+    return external_tools_enabled() and os.environ.get('POWERX_AI_AVR_SESSION', '').strip() == '1'
+
+
+ANALOG_SPEC_KEY = '_assistant_analog_spec'
+ANALOG_SNAPSHOT_OPERATIONS = frozenset({'electrical_check', 'probe_voltage', 'inspect_waveform', 'set_spec'})
+
+
+def analog_snapshot_enabled() -> bool:
+    return external_tools_enabled() and os.environ.get('POWERX_AI_ANALOG_SNAPSHOT', '').strip() == '1'

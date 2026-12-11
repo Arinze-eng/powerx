@@ -1,6 +1,6 @@
 /**
  * loadNgSpiceForNode — runtime loader for the vendored ngspice
- * emscripten module in a Node (Vitest) process.
+ * emscripten module in a Node test or dedicated snapshot process.
  *
  * The vendored `ngspice-lib.js` is an emscripten singleton build
  * (not MODULARIZE), so the obvious `require('./ngspice-lib.js')`
@@ -16,7 +16,7 @@
  * evaluate via `new Function`.  Result: our `config` survives and
  * `locateFile` + callbacks work as expected.
  *
- * Only used in Node test contexts.  The browser path
+ * Only used in Node contexts.  The browser path
  * (`NgSpiceWorkerAdapter`) goes through the Web Worker which evaluates
  * the lib in its own scope.
  */
@@ -35,11 +35,8 @@ import path from 'node:path';
  * build adds plenty more, but we only depend on these.
  */
 export interface NgSpiceEmscriptenModule {
-  cwrap: (
-    name: string,
-    returnType: string | null,
-    argTypes: readonly string[],
-  ) => (...args: unknown[]) => unknown;
+  cwrap(name: string, returnType: 'number', argTypes: readonly string[]): (...args: unknown[]) => number;
+  cwrap(name: string, returnType: 'string', argTypes: readonly string[]): (...args: unknown[]) => string;
   addFunction: (fn: (...args: unknown[]) => unknown, signature: string) => number;
   removeFunction: (ptr: number) => void;
   UTF8ToString: (ptr: number) => string;
@@ -164,12 +161,15 @@ export function loadNgSpiceForNode(
       cachedModule = moduleConfig as NgSpiceEmscriptenModule;
       resolve(cachedModule);
     };
+    const timer = setTimeout(() => reject(new Error('ngspice WASM init timeout (30s)')), 30_000);
+    const onInit = moduleConfig.onRuntimeInitialized;
+    moduleConfig.onRuntimeInitialized = () => { clearTimeout(timer); onInit?.(); };
     try {
       factory(moduleConfig, req, wasmDir, libPath);
     } catch (err) {
+      clearTimeout(timer);
       reject(err instanceof Error ? err : new Error(String(err)));
     }
-    setTimeout(() => reject(new Error('ngspice WASM init timeout (30s)')), 30_000);
   });
 
   return cachedInit;

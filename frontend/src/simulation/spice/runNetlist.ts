@@ -44,7 +44,7 @@ async function getAdapter(): Promise<SolverPort> {
     // into the Node-only adapter chain (fs / url) during the browser
     // build.  Node test runs still resolve and load it.
     const specifier = './adapters/NgSpiceNodeAdapter';
-    const mod = await import(/* @vite-ignore */ specifier);
+    const mod = await import(/* @vite-ignore */ specifier) as typeof import('./adapters/NgSpiceNodeAdapter');
     singleton = new mod.NgSpiceNodeAdapter();
   }
   return singleton;
@@ -114,7 +114,10 @@ interface AdapterWithRead {
  * is asynchronous; subsequent calls reuse the same worker (warm boot).
  */
 export async function runNetlist(netlist: string): Promise<SpiceResult> {
-  const adapter = await getAdapter();
+  return runNetlistWithAdapter(netlist, await getAdapter());
+}
+
+export async function runNetlistWithAdapter(netlist: string, adapter: SolverPort): Promise<SpiceResult> {
   await adapter.init();
   await adapter.loadCircuit(netlist);
   const analysis = detectAnalysis(netlist);
@@ -171,7 +174,6 @@ export async function runNetlist(netlist: string): Promise<SpiceResult> {
     solveMs: 0,
     warnings: [...((solved.warnings ?? []) as string[]), ...(shortfall ? [shortfall] : [])],
   };
-  const rawVecs = all.rawNames;
 
   const variableNames = Array.from(result.vectors.keys()).map(legacyNameFor);
   const getVec = (name: string): VectorValue[] => {
