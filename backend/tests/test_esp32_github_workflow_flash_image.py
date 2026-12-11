@@ -68,4 +68,5 @@ def test_ai_does_not_dismiss_esp32_boot_loops():
     for prompt in (store, routes):
         assert 'do not call it pre-existing without evidence' in prompt
         assert 'do not replace the requested firmware simulation' in prompt
-        assert 'report exactly what was' in prompt
+        assert 'report exactly' in prompt
+        assert 'what was and was not verified' in prompt
