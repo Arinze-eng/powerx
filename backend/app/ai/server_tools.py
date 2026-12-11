@@ -52,19 +52,17 @@ def server_tools_for_mode(mode: str, skill_read: bool) -> list[dict[str, Any]] |
                     if external else ' ESP32 requires a separately configured external worker.'))
         elif tool['function']['name'] == 'install_library':
             tool['function']['description'] = (
-                'Activate an already provisioned, vetted Arduino library for the active saved board. '
-                'Supports Uno, Nano, Mega, ATtiny85, Pico and Pico W only; no downloads, ESP32, or MicroPython. '
-                'Design lock applies. Compile to check compatibility.')
+                'Activate vetted offline libraries for the active board. Arduino supports AVR/Pico and ESP32 via verified local compiler and entitlement; GitHub Actions ESP32 and ESP-IDF are unsupported. MicroPython source installation supports Pico/Pico W with a separately provisioned cache. No downloads or MicroPython runtime checks; compile or test for compatibility.')
             tool['function']['parameters']['additionalProperties'] = False
         elif tool['function']['name'] == 'search_libraries':
             tool['function']['description'] = (
                 'Search the prebuilt Arduino library catalogue on the dedicated worker. This does not install libraries '
                 'or guarantee board compatibility. No live network search or MicroPython index is used.' + (
-                    ' Only vetted cached entries are returned when offline activation is configured.' if library_activation else '')
+                    ' Only vetted catalogue entries are returned when offline activation is configured; cache availability is checked separately.' if library_activation else '')
             )
         elif tool['function']['name'] == 'list_libraries':
             tool['function']['description'] = (
-                'List the library declarations for the active saved board. The shared compiler resolves that manifest; this tool does not install libraries.'
+                'List Arduino declarations or Python files on the active board; this does not verify compatibility.'
             )
         elif tool['function']['name'] == 'audit_wiring':
             tool['function']['parameters'] = {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}

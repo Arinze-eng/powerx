@@ -446,7 +446,7 @@ async def _save(pool, job: dict, *, library_commit=False, spec_commit=False, **f
     if library_commit or spec_commit:
         args.append(job['tool_index'])
         extra_fence = (f" AND tool_index=${len(args)} AND phase='tool_running' "
-                       "AND NOT cancel_requested" + (" AND NOT design_locked" if library_commit else ""))
+                       "AND NOT cancel_requested")
     update = f'''UPDATE powerx_ai_jobs SET {','.join(assignments)}, updated_at=now()
         WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>clock_timestamp(){extra_fence}
         RETURNING id, owner_id, cancel_requested, status'''
@@ -813,7 +813,7 @@ async def _execute(pool, job):
                 if job['mode'] != 'act' or not _skill_loaded(job['messages']):
                     result = {"ok": False, "error": "Board operations require Act mode and the component skill."}
                 elif name == "install_library" and not offline_library_install_enabled():
-                    result = {"ok": False, "error": "Offline Arduino library activation is not enabled."}
+                    result = {"ok": False, "error": "Offline library installation is not enabled."}
                 elif analog_operation and not analog_snapshot_enabled():
                     result = {"ok": False, "error": "Offline analog snapshots are not enabled."}
                 elif name == "avr_session" and not avr_session_enabled():
@@ -841,7 +841,7 @@ async def _execute(pool, job):
                     "Offline wiring supports exact pin names on selected boards and components. "
                     "Known obstacles are routed around; unknown obstacle geometry, rotated or "
                     "labelled LEDs, and unsupported pins may require the live editor. "
-                    "Use audit_wiring for structural checks. " +
+                    "Use audit_wiring for structural checks. Library search and installation are restricted to provisioned offline caches; MicroPython supports Pico/Pico W only, with no version argument, runtime check or downloads. " +
                     ("Analog snapshots are model-dependent and do not observe firmware GPIO." if analog_snapshot_enabled()
                      else "Background tools do not validate the electrical behavior of the connected circuit."))} if text else {"ok": False, "error": "Component skill is unavailable."}
             else:
@@ -852,8 +852,14 @@ async def _execute(pool, job):
                 raise ValueError("Invalid tool result")
             if name == "install_library" and result["ok"]:
                 await _check_job_access(pool, job)
+                from app.ai.server_compile import recheck_esp32_library_commit
                 from app.ai.server_libraries import apply_snapshot_library_install
-                result = apply_snapshot_library_install(workspace, arguments, result)
+                result = await recheck_esp32_library_commit(workspace, result, str(job["owner_id"]))
+                if result.get('data', {}).get('kind') == 'micropython':
+                    from app.ai.server_micropython import apply as apply_micropython
+                    result = apply_micropython(workspace, arguments, result)
+                else:
+                    result = apply_snapshot_library_install(workspace, arguments, result)
             if name == "set_spec" and result["ok"]:
                 workspace = {**workspace, ANALOG_SPEC_KEY: result["data"]["spec"]}
             result_json = _encode(result)
