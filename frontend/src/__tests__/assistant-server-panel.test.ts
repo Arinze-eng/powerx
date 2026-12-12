@@ -676,6 +676,24 @@ describe('intermediary browser handoff', () => {
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 
+  it('refreshes a mode changed while the assistant panel was already open', async () => {
+    // The initial panel load saw Server. The admin changes the durable mode
+    // before the user sends this turn; submission must use Intermediary rather
+    // than the stale browser/server branch.
+    mocks.capabilities.mockResolvedValueOnce({ execution_location: 'server', vision: false })
+      .mockResolvedValueOnce({ execution_location: 'intermediary', vision: false });
+    mocks.start.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    await click('Open assistant');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Build it');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Send');
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
   it.each(['unlinked', 'different-project', 'dirty', 'running', 'stale-checkpoint', 'claimed-elsewhere'])('does not load or run for %s', async (reason) => {
     mocks.checkpoint.mockResolvedValue(reason === 'stale-checkpoint' ? { ...checkpoint, workspace_revision: 'rev-2' } : checkpoint);
     if (reason === 'claimed-elsewhere') {

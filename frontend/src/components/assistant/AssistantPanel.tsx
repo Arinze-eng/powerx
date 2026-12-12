@@ -1013,6 +1013,23 @@ export function AssistantPanel() {
   const runTurn = useCallback(
     async (text: string, images: string[]) => {
       const turnMode = mode;
+      let turnExecutionLocation: ExecutionLocation;
+      try {
+        // The admin can change deployment mode in another tab while this panel
+        // remains open. Re-read the durable setting before choosing the
+        // browser-only completion endpoint; otherwise the backend correctly
+        // rejects the stale tab and the user sees a task-start failure.
+        const capabilities = await assistantCapabilities();
+        if (capabilities.execution_location !== 'browser' && capabilities.execution_location !== 'server' && capabilities.execution_location !== 'intermediary') {
+          throw new Error('Unknown assistant execution location.');
+        }
+        turnExecutionLocation = capabilities.execution_location;
+        if (turnExecutionLocation !== executionLocation) setExecutionLocation(turnExecutionLocation);
+      } catch (err) {
+        setJobError(`Could not verify assistant execution mode: ${errorMessage(err)}`);
+        setReconnectNeeded(true);
+        return;
+      }
       const snapshot = history.current.length;
       const initialPartIds = new Set(
         useSimulatorStore.getState().components.map((part) => part.id),
@@ -1047,7 +1064,7 @@ export function AssistantPanel() {
       syncHistory();
       push({ kind: 'user', text, images });
       setBusy(true);
-      if (executionLocation !== 'browser') {
+      if (turnExecutionLocation !== 'browser') {
         // Use the owner verified by the latest-job check, not a newly read
         // token that may belong to an account switched during submission.
         const owner = jobOwner.current;
