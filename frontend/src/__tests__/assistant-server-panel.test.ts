@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  claim: vi.fn(), result: vi.fn(), runBrowser: vi.fn(), runReadOnly: vi.fn(), canRun: vi.fn(), account: { token: 'owner-token' },
+  claim: vi.fn(), presence: vi.fn(), result: vi.fn(), runBrowser: vi.fn(), runReadOnly: vi.fn(), canRun: vi.fn(), account: { token: 'owner-token' },
   latest: vi.fn(), get: vi.fn(), byRequest: vi.fn(), checkpoint: vi.fn(), start: vi.fn(), cancel: vi.fn(),
   readDraft: vi.fn(), writeDraft: vi.fn(), clearDraft: vi.fn(), applyFiles: vi.fn(),
   hash: vi.fn(), project: { currentProject: null as { id: string } | null, currentExampleId: null as string | null, workspaceVersion: 1 },
@@ -24,7 +24,7 @@ vi.mock('../lib/aiApi', () => ({
 vi.mock('../lib/assistantJobsApi', async (importOriginal) => ({
   validBrowserStep: (await importOriginal<typeof import('../lib/assistantJobsApi')>()).validBrowserStep,
   assistantBrowserStepKind: (await importOriginal<typeof import('../lib/assistantJobsApi')>()).assistantBrowserStepKind,
-  assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel, claimBrowserStep: mocks.claim, submitBrowserResult: mocks.result },
+  assistantJobsApi: { latest: mocks.latest, get: mocks.get, byRequest: mocks.byRequest, checkpoint: mocks.checkpoint, start: mocks.start, cancel: mocks.cancel, claimBrowserStep: mocks.claim, presenceBrowserStep: mocks.presence, submitBrowserResult: mocks.result },
   isTerminalAssistantJob: (s: string) => ['completed', 'failed', 'cancelled', 'canceled'].includes(s),
   validAssistantJobWorkspace: (v: unknown) => !!v,
 }));
@@ -82,6 +82,7 @@ beforeEach(async () => {
   mocks.confirm.mockReturnValue(false);
   mocks.account.token = 'owner-token';
   mocks.claim.mockReset().mockResolvedValue({ lease_token: 'lease', lease_seconds: 60 });
+  mocks.presence.mockReset().mockResolvedValue({ ok: true, expires_in: 60 });
   mocks.result.mockReset().mockResolvedValue(undefined);
   mocks.runBrowser.mockReset().mockResolvedValue({ ok: true, serial: 'boot\n' });
   mocks.runReadOnly.mockReset().mockResolvedValue({ ok: true, data_json: '{\"boards\":[]}' });
@@ -881,6 +882,28 @@ describe('intermediary browser handoff', () => {
     expect(mocks.result).not.toHaveBeenCalled();
     expect(mocks.claim).toHaveBeenCalledOnce();
     expect(mocks.runBrowser).toHaveBeenCalledOnce();
+  });
+
+  it('renews presence for a parked step at most every 10 seconds and retries after a failed renewal', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    mocks.checkpoint.mockResolvedValue(checkpoint);
+    mocks.canRun.mockReturnValue('Another operation is running.');
+    mocks.presence.mockRejectedValueOnce(new Error('offline'));
+    await returnToEditor();
+    expect(mocks.presence).toHaveBeenCalledOnce();
+    expect(mocks.presence).toHaveBeenCalledWith('job-1', pending.browser_step, 'owner-token');
+    expect(mocks.claim).not.toHaveBeenCalled();
+    // The failed renewal cleared the throttle, so the next poll (+5s) renews at once.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(mocks.presence).toHaveBeenCalledTimes(2);
+    // The +10s poll is inside the 10-second throttle window.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(mocks.presence).toHaveBeenCalledTimes(2);
+    // The +15s poll is outside it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(mocks.presence).toHaveBeenCalledTimes(3);
+    expect(mocks.presence.mock.calls.every(([, step]) => step.id === 'step-1')).toBe(true);
+    expect(mocks.claim).not.toHaveBeenCalled();
   });
 
   it('passes a monotonic deadline unaffected by wall-clock changes', async () => {

@@ -172,6 +172,12 @@ export const assistantJobsApi = {
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) throw new Error('Invalid browser step lease duration.');
     return { lease_token: result.lease_token, lease_seconds: Math.min(seconds, 1800) };
   },
+  /** Tells the server a linked browser is still here for a parked, unclaimed step. */
+  presenceBrowserStep: async (id: string, step: AssistantBrowserStep, owner: string, signal?: AbortSignal) => {
+    if (!validBrowserStep(step)) throw new Error('Invalid browser step.');
+    await request<unknown>(`/${encodeURIComponent(id)}/browser-step/presence`, 'POST',
+      JSON.stringify({ step_id: step.id, revision: step.revision }), owner, signal);
+  },
   submitBrowserResult: async (id: string, stepId: string, leaseToken: string, result: AssistantBrowserResult, owner: string, signal?: AbortSignal) => {
     if (result.data_json !== undefined) {
       try {

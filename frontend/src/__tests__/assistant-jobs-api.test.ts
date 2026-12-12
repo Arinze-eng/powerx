@@ -154,6 +154,19 @@ describe('assistant job API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('renews presence for a parked step on the owner-scoped endpoint', async () => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"ok":true,"expires_in":60}'));
+    vi.stubGlobal('fetch', fetchMock);
+    await assistantJobsApi.presenceBrowserStep('a/b', { id: 'step-1', revision: 'rev', seconds: 3 }, 'owner');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/assistant/jobs/a%2Fb/browser-step/presence');
+    expect(init.headers.Authorization).toBe('Bearer owner');
+    expect(JSON.parse(init.body)).toEqual({ step_id: 'step-1', revision: 'rev' });
+    await expect(assistantJobsApi.presenceBrowserStep('a/b', { id: 'x' } as never, 'owner')).rejects.toThrow('Invalid browser step');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('validates the exact ESP step shape and accepts a 30-minute lease', async () => {
     const step = { id: 's', revision: 'r', seconds: 3, kind: 'esp_compile_v1' as const };
     expect(validBrowserStep(step)).toBe(true);
