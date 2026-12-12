@@ -834,8 +834,8 @@ def test_intermediary_job_browser_handoff(monkeypatch):
                     async def browser_complete(messages, tools):
                         return {"choices": [{"message": {"role": "assistant", "content": "Browser works"},
                                              "finish_reason": "stop"}]}
-                    async def browser_charge(owner_id):
-                        return "charge", 1
+                    async def browser_charge(owner_id, reference=None):
+                        return reference, 1
                     monkeypatch.setattr(service, "complete", browser_complete, raising=False)
                     monkeypatch.setattr(routes.billing_service, "charge_ai_call", browser_charge)
                     location = "browser"

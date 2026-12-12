@@ -454,3 +454,25 @@ def test_bulk_esp32_grant_matches_individual_compile_access_and_admin_list(monke
         assert await service.grant_esp32_access(bulk, admin)
         assert await service.has_entitlement(bulk)
     _run(scenario, monkeypatch)
+
+@pytest.mark.asyncio
+async def test_charge_reference_optional_for_existing_callers(monkeypatch):
+    class Context:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def transaction(self): return Context()
+    class Pool:
+        def acquire(self): return Context()
+    charge = []
+    async def debit(conn, user, reference):
+        charge.append((user, reference))
+        return reference, 7
+    async def pool(): return Pool()
+    async def schema(): pass
+    monkeypatch.setattr(service, 'ensure_schema', schema)
+    monkeypatch.setattr(service.db, 'get_pool', pool)
+    monkeypatch.setattr(service, '_charge_ai_call_in_transaction', debit)
+    assert await service.charge_ai_call('owner', reference='ai:known') == ('ai:known', 7)
+    generated, remaining = await service.charge_ai_call('owner')
+    assert generated.startswith('ai:') and generated != 'ai:known'
+    assert remaining == 7 and charge == [('owner', 'ai:known'), ('owner', generated)]

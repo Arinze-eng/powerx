@@ -260,8 +260,8 @@ def app_env(tmp_path, monkeypatch):
     app.dependency_overrides[ai_routes.require_auth_enabled] = lambda: None
     app.dependency_overrides[ai_routes.require_user] = lambda: {"id": "u-test", "role": "user"}
 
-    async def charge(user_id):
-        return ("ref-test", 1)
+    async def charge(user_id, reference=None):
+        return (reference, 1)
 
     async def refund(user_id, reference):
         return None

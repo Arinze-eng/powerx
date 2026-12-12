@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
+import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -797,11 +799,123 @@ async def assistant_complete(
             headers={"Retry-After": str(int(wait) + 1)},
         )
 
+    return await _complete_body(body, user, service)
+
+
+def _validated_messages(body: AssistantBody) -> list[dict[str, Any]]:
     messages = _sanitise_messages(body.messages)
     if not messages:
         raise HTTPException(status_code=422, detail="No user messages.")
     if messages[-1]["role"] == "assistant":
         raise HTTPException(status_code=422, detail="Last message must be from the user or a tool.")
+    return messages
+
+
+# A slot is reserved *before* charging and held until any detached billing
+# work ends. Even cancellation-resistant database operations cannot create an
+# unbounded number of retained tasks. Exhaustion fails closed before charging.
+_billing_slots: set[object] = set()
+_billing_slots_lock = threading.Lock()
+_refund_tasks: set[asyncio.Task] = set()
+MAX_BILLING_TASKS = 64
+CHARGE_WAIT_SECONDS = 30
+REFUND_WAIT_SECONDS = 5
+REFUND_OPERATION_SECONDS = 5
+REFUND_RETRY_DELAY = 1
+REFUND_ATTEMPTS = 3
+
+
+def _reserve_billing_slot() -> object | None:
+    with _billing_slots_lock:
+        if len(_billing_slots) >= MAX_BILLING_TASKS:
+            return None
+        slot = object()
+        _billing_slots.add(slot)
+        return slot
+
+
+def _release_billing_slot(slot):
+    with _billing_slots_lock:
+        _billing_slots.discard(slot)
+
+
+def _retain_billing(coro, slot):
+    task = asyncio.create_task(coro)
+    _refund_tasks.add(task)
+    def finished(done):
+        _refund_tasks.discard(done)
+        _release_billing_slot(slot)
+        if not done.cancelled():
+            done.exception()
+    task.add_done_callback(finished)
+    return task
+
+
+async def _reconcile_refund(user_id: str, reference: str) -> None:
+    # A timeout cancels each database operation itself, not merely its caller.
+    # Never overlap retries: an earlier transaction may still be committing.
+    # If a dependency suppresses cancellation, keep the slot until it settles;
+    # admission control bounds even these exceptional retained operations.
+    for attempt in range(REFUND_ATTEMPTS):
+        operation = asyncio.create_task(billing_service.refund_ai_call(user_id, reference))
+        try:
+            done, _ = await asyncio.wait({operation}, timeout=REFUND_OPERATION_SECONDS)
+            if not done:
+                operation.cancel()
+                logger.warning("AI refund operation timed out for user %s charge %s", user_id, reference)
+                try:
+                    await operation
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
+                raise TimeoutError("refund operation timed out")
+            operation.result()
+            return
+        except Exception:
+            if attempt + 1 == REFUND_ATTEMPTS:
+                logger.error("AI credit refund reconciliation failed for user %s charge %s; manual review may be needed", user_id, reference)
+                return
+            await asyncio.sleep(REFUND_RETRY_DELAY)
+
+
+async def _refund_failed_call(user_id: str, reference: str, slot=None) -> None:
+    if slot is None:
+        slot = _reserve_billing_slot()
+        if slot is None:
+            logger.error("AI refund capacity exhausted for user %s charge %s; manual review needed", user_id, reference)
+            return
+    task = _retain_billing(_reconcile_refund(user_id, reference), slot)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=REFUND_WAIT_SECONDS)
+        if not done:
+            logger.warning("AI credit refund remains pending for user %s charge %s", user_id, reference)
+    except asyncio.CancelledError:
+        logger.warning("AI credit refund continues after cancellation for user %s charge %s", user_id, reference)
+        raise
+
+
+async def _reconcile_charge(user_id: str, reference: str, charge: asyncio.Task) -> None:
+    # Do not ask whether the charge exists until the charge task has stopped:
+    # its transaction could still be committing. Bound the grace period, cancel
+    # the underlying operation, and retain the slot if it resists cancellation.
+    done, _ = await asyncio.wait({charge}, timeout=CHARGE_WAIT_SECONDS)
+    if not done:
+        charge.cancel()
+        logger.warning("AI charge operation timed out for user %s charge %s", user_id, reference)
+    try:
+        await charge
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        pass  # even an exception can mean a committed transaction with lost ack
+    await _reconcile_refund(user_id, reference)
+
+
+async def _complete_body(body: AssistantBody, user: dict[str, Any], service) -> JSONResponse:
+    # Shared with recoverable browser completions: exactly the same accounting,
+    # route checks, sanitisation, tool gating, provider call and output cleaning.
+    messages = _validated_messages(body)
 
     # Refuse before any credit is charged: no model, no key, or images without a vision model.
     needs_vision = has_images(messages)
@@ -815,29 +929,51 @@ async def assistant_complete(
     settings = service.store.get_settings()
     system = {"role": "system", "content": _build_system(settings, body.mode, body.context)}
 
-    try:
-        charge_reference, _balance_after_charge = await billing_service.charge_ai_call(user["id"])
-    except ValueError as exc:
-        return JSONResponse(status_code=402, content={"detail": str(exc)})
-    except RuntimeError:
+    slot = _reserve_billing_slot()
+    if slot is None:
         return JSONResponse(status_code=503, content={"detail": "Credits are not available."})
+    charge_reference = "ai:" + uuid.uuid4().hex
+    charge = asyncio.create_task(billing_service.charge_ai_call(user["id"], reference=charge_reference))
+    try:
+        done, _ = await asyncio.wait({charge}, timeout=CHARGE_WAIT_SECONDS)
+        if not done:
+            _retain_billing(_reconcile_charge(user["id"], charge_reference, charge), slot)
+            return JSONResponse(status_code=503, content={"detail": "Credits are not available."})
+        charge_reference, _balance_after_charge = charge.result()
+    except asyncio.CancelledError:
+        _retain_billing(_reconcile_charge(user["id"], charge_reference, charge), slot)
+        raise
+    except ValueError as exc:
+        # A normal credit rejection is rolled back, but still reconcile by the
+        # pre-known reference in case an acknowledgement failed ambiguously.
+        _retain_billing(_reconcile_charge(user["id"], charge_reference, charge), slot)
+        return JSONResponse(status_code=402, content={"detail": str(exc)})
+    except Exception as exc:
+        _retain_billing(_reconcile_charge(user["id"], charge_reference, charge), slot)
+        if isinstance(exc, RuntimeError):
+            return JSONResponse(status_code=503, content={"detail": "Credits are not available."})
+        raise
 
     try:
         data = await service.complete([system, *messages], tools)
+    except asyncio.CancelledError:
+        await _refund_failed_call(user["id"], charge_reference, slot)
+        raise
     except AIUnavailable as exc:
-        await billing_service.refund_ai_call(user["id"], charge_reference)
+        await _refund_failed_call(user["id"], charge_reference, slot)
         headers = {"Retry-After": str(int(exc.retry_after) + 1)} if exc.retry_after else None
         return JSONResponse(status_code=exc.status, content={"detail": exc.message}, headers=headers)
     except AIUpstreamRejected as exc:
-        await billing_service.refund_ai_call(user["id"], charge_reference)
+        await _refund_failed_call(user["id"], charge_reference, slot)
         return JSONResponse(
             status_code=502,
             content={"detail": f"The model rejected the request ({exc.status}): {exc.detail}"},
         )
     except Exception:
-        await billing_service.refund_ai_call(user["id"], charge_reference)
+        await _refund_failed_call(user["id"], charge_reference, slot)
         raise
 
+    _release_billing_slot(slot)
     choice = data["choices"][0]
     message = _clean_message(choice.get("message") or {}, _allowed_tool_names(body.mode, gate_open))
     finish_reason = choice.get("finish_reason")

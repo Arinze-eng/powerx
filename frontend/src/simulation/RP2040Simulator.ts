@@ -1,3 +1,4 @@
+import { startBoardFrameScheduler } from './boardFrameScheduler';
 import { RP2040, GPIOPinState, ConsoleLogger, LogLevel, USBCDC } from 'rp2040js';
 import type { RPI2C } from 'rp2040js';
 import { PinManager } from './PinManager';
@@ -480,7 +481,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   readonly spiceDrivenInputs = true;
   private rp2040: RP2040 | null = null;
   private running = false;
-  private animationFrame: number | null = null;
+  private stopFrameScheduler: (() => void) | null = null;
   public pinManager: PinManager;
   private speed = 1.0;
   private gpioUnsubscribers: Array<() => void> = [];
@@ -1663,7 +1664,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     console.log('[RP2040] Starting simulation at 125 MHz...');
 
     const execute = (timestamp: number) => {
-      if (!this.running || !this.rp2040) return;
+      if (!this.running) return false;
+      if (!this.rp2040) {
+        this.stop();
+        return false;
+      }
 
       // Derive this frame's cycle budget from the MEASURED wall-clock delta
       // (mirrors AVRSimulator) so the sim cannot silently run in slow motion
@@ -1679,11 +1684,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         this.stop();
         return;
       }
-
-      this.animationFrame = requestAnimationFrame(execute);
     };
 
-    this.animationFrame = requestAnimationFrame(execute);
+    this.stopFrameScheduler = startBoardFrameScheduler(execute, () => this.stop());
   }
 
   /**
@@ -1850,10 +1853,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   stop(): void {
     if (!this.running) return;
     this.running = false;
-    if (this.animationFrame !== null) {
-      cancelAnimationFrame(this.animationFrame);
-      this.animationFrame = null;
-    }
+    this.stopFrameScheduler?.();
+    this.stopFrameScheduler = null;
     // Force a new idle-HIGH seed on the next byte: the scope buffer is
     // typically cleared on stop/start, so the previous run's "seeded"
     // flag would suppress the baseline sample for the next session.

@@ -284,3 +284,151 @@ export async function assistantComplete(
   window.dispatchEvent(new Event('credits-balance-update'));
   return result;
 }
+
+/** The server may have accepted this request; starting a new one can charge again. */
+export class BrowserCompletionUncertainError extends Error {
+  readonly requestId: string;
+  constructor(requestId: string, detail?: string) {
+    super(`${detail ? `${detail} ` : ''}The model result could not be confirmed. It may still complete and be billed; sending again starts a new request.`);
+    this.name = 'BrowserCompletionUncertainError';
+    this.requestId = requestId;
+  }
+}
+
+class BrowserCompletionKnownError extends Error {}
+
+const NO_CREDITS = 'No credits remaining. Your free daily credits reset at midnight UTC, or buy a credit pack.';
+
+function validAssistantReply(value: unknown): value is AssistantReply {
+  if (!value || typeof value !== 'object') return false;
+  const reply = value as Record<string, unknown>;
+  if (!reply.message || typeof reply.message !== 'object' || Array.isArray(reply.message)) return false;
+  const msg = reply.message as Record<string, unknown>;
+  if (msg.role !== 'assistant' || !(msg.content === null || typeof msg.content === 'string') ||
+      !(msg.reasoning === undefined || typeof msg.reasoning === 'string') ||
+      !(reply.finish_reason === null || typeof reply.finish_reason === 'string') ||
+      (reply.mode !== 'act' && reply.mode !== 'suggest')) return false;
+  if (msg.tool_calls === undefined) return true;
+  if (!Array.isArray(msg.tool_calls)) return false;
+  return msg.tool_calls.every((call: unknown) => {
+    if (!call || typeof call !== 'object' || Array.isArray(call)) return false;
+    const c = call as Record<string, unknown>;
+    if (typeof c.id !== 'string' || !c.id || c.type !== 'function' ||
+        !c.function || typeof c.function !== 'object' || Array.isArray(c.function)) return false;
+    const fn = c.function as Record<string, unknown>;
+    return typeof fn.name === 'string' && !!fn.name && typeof fn.arguments === 'string';
+  });
+}
+
+// Backend marks interrupted work unknown after 30 minutes. Allow time to observe it.
+const BROWSER_COMPLETION_LIMIT_MS = 31 * 60_000;
+const BROWSER_REQUEST_LIMIT_MS = 20_000;
+
+/** One id per model round, retained for every start retry and status poll. */
+export async function assistantBrowserComplete(
+  mode: AssistantMode,
+  messages: ChatMessage[],
+  context: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<AssistantReply> {
+  const owner = getToken();
+  const id = crypto.randomUUID();
+  // Serialize once: even if the editor changes, the id always names the same body.
+  const body = JSON.stringify({ request_id: id, mode, messages, context });
+  const deadline = Date.now() + BROWSER_COMPLETION_LIMIT_MS;
+  let starting = true;
+  let failures = 0;
+  let mayHaveStarted = false;
+  let finalCheck = false;
+  const uncertain = () => new BrowserCompletionUncertainError(id);
+  const check = () => {
+    signal?.throwIfAborted();
+    if (getToken() !== owner) throw new Error('Account changed; the model result was not applied.');
+  };
+  const wait = async (ms: number) => {
+    check();
+    await new Promise<void>((resolve, reject) => {
+      const stop = () => { clearTimeout(timer); reject(signal?.reason ?? new DOMException('Stopped', 'AbortError')); };
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, Math.min(ms, Math.max(0, deadline - Date.now())));
+      signal?.addEventListener('abort', stop, { once: true });
+      if (signal?.aborted) stop();
+    });
+    check();
+  };
+  while (true) {
+    check();
+    if (Date.now() >= deadline) {
+      if (finalCheck) throw uncertain();
+      // A suspended tab may wake after the deadline. Query once before giving
+      // up, even if the original start response was never received. Never
+      // issue a new POST after the deadline.
+      finalCheck = true;
+      starting = false;
+    }
+    const controller = new AbortController();
+    const stop = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', stop, { once: true });
+    const timeout = setTimeout(() => controller.abort(), finalCheck ? BROWSER_REQUEST_LIMIT_MS : Math.min(BROWSER_REQUEST_LIMIT_MS, Math.max(0, deadline - Date.now())));
+    try {
+      // Race even the JSON decode, including implementations that ignore abort.
+      const operation = (async () => {
+        const response = await fetch(`${getApiBase()}/assistant/browser-completions${starting ? '' : `/${encodeURIComponent(id)}`}`, {
+          method: starting ? 'POST' : 'GET',
+          headers: { ...(starting ? { 'Content-Type': 'application/json' } : {}), ...(owner ? { Authorization: `Bearer ${owner}` } : {}) },
+          ...(starting ? { body } : {}),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw await readError(response);
+        try { return await response.json() as unknown; }
+        catch (err) { if (err instanceof TypeError || controller.signal.aborted) throw err; throw uncertain(); }
+      })();
+      const result = await Promise.race([operation, new Promise<never>((_, reject) => {
+        if (controller.signal.aborted) reject(controller.signal.reason);
+        else controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+      })]);
+      check();
+      if (!result || typeof result !== 'object') throw uncertain();
+      const record = result as { request_id?: unknown; status?: unknown; reply?: AssistantReply; detail?: unknown };
+      if (record.request_id !== id) throw uncertain();
+      if (record.status === 'done') {
+        if (!validAssistantReply(record.reply)) throw uncertain();
+        window.dispatchEvent(new Event('credits-balance-update'));
+        return record.reply;
+      }
+      if (record.status === 'error') {
+        if (record.detail === NO_CREDITS) throw new BrowserCompletionKnownError(NO_CREDITS);
+        throw new BrowserCompletionUncertainError(id, typeof record.detail === 'string' ? record.detail : 'The model completion failed.');
+      }
+      if (record.status !== 'pending') throw uncertain();
+      if (finalCheck) throw uncertain();
+      starting = false;
+      mayHaveStarted = true;
+      failures = 0;
+    } catch (err) {
+      check();
+      if (finalCheck) {
+        if (err instanceof BrowserCompletionUncertainError || err instanceof BrowserCompletionKnownError) throw err;
+        throw uncertain();
+      }
+      // A suspended tab can receive a failed/stale request only after the
+      // deadline; still make the one final status query before giving up.
+      if (Date.now() >= deadline) continue;
+      if (err instanceof BrowserCompletionUncertainError || err instanceof BrowserCompletionKnownError) throw err;
+      // A bare 404 could come from a proxy or rolling deploy; it is not proof
+      // that a POST did not start work. Never fall back to /complete here.
+      if (err instanceof ApiError && err.status === 404) throw new BrowserCompletionUncertainError(id, 'Browser completion endpoint or status not found; the backend may be in a rolling deployment.');
+      if (err instanceof ApiError && ![500, 502, 503, 504].includes(err.status)) {
+        if (mayHaveStarted) throw uncertain();
+        throw err;
+      }
+      // Only transport failures and selected transient server responses are retried.
+      if (!(err instanceof TypeError) && !(err instanceof ApiError) && !controller.signal.aborted) throw err;
+      mayHaveStarted = true;
+      failures++;
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', stop);
+    }
+    await wait(failures ? Math.min(10_000, 500 * 2 ** Math.min(failures - 1, 5)) : 1000);
+  }
+}

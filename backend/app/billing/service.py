@@ -45,6 +45,7 @@ DEFAULT_DAILY_FREE_CREDITS = 300
 MAX_DAILY_FREE_CREDITS = 1_000_000
 SOURCE_DAILY = "daily"
 SOURCE_PAID = "paid"
+REFUND_DB_SECONDS = 4
 
 _schema_ready = False
 _schema_lock = asyncio.Lock()
@@ -522,55 +523,62 @@ async def _charge_ai_call_in_transaction(conn: Any, user_id: str, reference: str
     return reference, remaining
 
 
-async def charge_ai_call(user_id: str) -> tuple[str, int]:
+async def charge_ai_call(user_id: str, reference: str | None = None) -> tuple[str, int]:
     """Reserve one credit in its own transaction, preserving the public API."""
+    reference = reference if reference is not None else "ai:" + uuid.uuid4().hex
     await ensure_schema()
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
-            return await _charge_ai_call_in_transaction(conn, user_id, "ai:" + uuid.uuid4().hex)
+            return await _charge_ai_call_in_transaction(conn, user_id, reference)
 
 
 async def refund_ai_call(user_id: str, reference: str) -> None:
     """Give back the credit a failed AI request reserved, to the pool it came from."""
     await ensure_schema()
     pool = await db.get_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.fetchrow("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", user_id)
-            existing = await conn.fetchval(
-                "SELECT 1 FROM credit_ledger WHERE reference = $1 AND kind = 'refund'", "refund:" + reference
-            )
-            if existing:
-                return
-            original = await conn.fetchrow(
-                "SELECT source, created_at FROM credit_ledger WHERE reference = $1 AND kind = 'ai_use' AND user_id = $2::uuid",
-                reference,
-                user_id,
-            )
-            if not original:
-                raise ValueError("Original AI charge not found for this account.")
-            if original["source"] == SOURCE_DAILY:
-                charged_day = original["created_at"].astimezone(timezone.utc).date()
-                # Only give the free credit back if the counter is still on the day it was spent.
-                await conn.execute(
-                    "UPDATE users SET powerx_daily_used = GREATEST(powerx_daily_used - 1, 0) WHERE id = $1::uuid AND powerx_daily_day = $2",
-                    user_id,
-                    charged_day,
+    # Bound pool wait and force-close the connection if transaction/COMMIT
+    # acknowledgement stalls. This also makes pool release reclaim the slot.
+    async with pool.acquire(timeout=REFUND_DB_SECONDS) as conn:
+        timer = asyncio.get_running_loop().call_later(REFUND_DB_SECONDS, conn.terminate)
+        try:
+            async with conn.transaction():
+                await conn.fetchrow("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", user_id)
+                existing = await conn.fetchval(
+                    "SELECT 1 FROM credit_ledger WHERE reference = $1 AND kind = 'refund'", "refund:" + reference
                 )
-                source = SOURCE_DAILY
-                note = "Refund for failed AI request (daily free credit)"
-            else:
-                await conn.execute("UPDATE users SET credits = credits + 1 WHERE id = $1::uuid", user_id)
-                source = SOURCE_PAID
-                note = "Refund for failed AI request"
-            await conn.execute(
-                "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, 1, 'refund', $2, $3, $4)",
-                user_id,
-                "refund:" + reference,
-                note,
-                source,
-            )
+                if existing:
+                    return
+                original = await conn.fetchrow(
+                    "SELECT source, created_at FROM credit_ledger WHERE reference = $1 AND kind = 'ai_use' AND user_id = $2::uuid",
+                    reference,
+                    user_id,
+                )
+                if not original:
+                    raise ValueError("Original AI charge not found for this account.")
+                if original["source"] == SOURCE_DAILY:
+                    charged_day = original["created_at"].astimezone(timezone.utc).date()
+                    # Only give the free credit back if the counter is still on the day it was spent.
+                    await conn.execute(
+                        "UPDATE users SET powerx_daily_used = GREATEST(powerx_daily_used - 1, 0) WHERE id = $1::uuid AND powerx_daily_day = $2",
+                        user_id,
+                        charged_day,
+                    )
+                    source = SOURCE_DAILY
+                    note = "Refund for failed AI request (daily free credit)"
+                else:
+                    await conn.execute("UPDATE users SET credits = credits + 1 WHERE id = $1::uuid", user_id)
+                    source = SOURCE_PAID
+                    note = "Refund for failed AI request"
+                await conn.execute(
+                    "INSERT INTO credit_ledger(user_id, delta, kind, reference, note, source) VALUES($1::uuid, 1, 'refund', $2, $3, $4)",
+                    user_id,
+                    "refund:" + reference,
+                    note,
+                    source,
+                )
+        finally:
+            timer.cancel()
 
 
 async def grant(user_id: str, credits: int, note: str, admin_id: str) -> int:

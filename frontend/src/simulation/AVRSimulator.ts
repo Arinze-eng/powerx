@@ -1,3 +1,4 @@
+import { startBoardFrameScheduler } from './boardFrameScheduler';
 import {
   CPU,
   AVRTimer,
@@ -1649,7 +1650,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   public i2cBus!: I2CBusManager;
   private program: Uint16Array | null = null;
   private running = false;
-  private animationFrame: number | null = null;
+  private stopFrameScheduler: (() => void) | null = null;
   public pinManager: PinManager;
   private speed = 1.0;
   /** 'uno' for ATmega328P boards (Uno, Nano); 'mega' for ATmega2560; 'tiny85' for ATtiny85 */
@@ -2428,7 +2429,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     let cycleCarry = 0;
 
     const execute = (timestamp: number) => {
-      if (!this.running || !this.cpu) return;
+      if (!this.running) return false;
+      if (!this.cpu) {
+        this.stop();
+        return false;
+      }
 
       // Clamp delta so we never overshoot after a paused/backgrounded tab.
       // MAX_DELTA_MS already handles large initial deltas (e.g. first frame),
@@ -2498,11 +2503,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
         this.stop();
         return;
       }
-
-      this.animationFrame = requestAnimationFrame(execute);
     };
 
-    this.animationFrame = requestAnimationFrame(execute);
+    this.stopFrameScheduler = startBoardFrameScheduler(execute, () => this.stop());
   }
 
   /**
@@ -2512,10 +2515,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     if (!this.running) return;
 
     this.running = false;
-    if (this.animationFrame !== null) {
-      cancelAnimationFrame(this.animationFrame);
-      this.animationFrame = null;
-    }
+    this.stopFrameScheduler?.();
+    this.stopFrameScheduler = null;
     this.scheduledPinChanges = [];
     this.lines?.reset();
     this.externalScope.reset();

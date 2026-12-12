@@ -24,7 +24,8 @@ import {
 import {
   ApiError,
   assistantCapabilities,
-  assistantComplete,
+  assistantBrowserComplete,
+  BrowserCompletionUncertainError,
   type AssistantMode,
   type ChatMessage,
   type ContentPart,
@@ -461,7 +462,7 @@ export function AssistantPanel() {
   // latest job, including after the user returns in another tab or device.
   useEffect(() => {
     const openTask = () => { setOpen(true); setReconnectVersion((n) => n + 1); };
-    const authChanged = () => { browserController.current?.abort(); clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
+    const authChanged = () => { abortRef.current?.abort(); browserController.current?.abort(); clearAssistantTaskSnapshot(); setAuthVersion((n) => n + 1); };
     const storageChanged = (event: StorageEvent) => {
       if (event.key === 'powerx.auth.token' || event.key === null) authChanged();
       const draft = liveDraft.current;
@@ -1038,21 +1039,58 @@ export function AssistantPanel() {
   const runTurn = useCallback(
     async (text: string, images: string[]) => {
       const turnMode = mode;
+      const ownerAtSend = getToken();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      const ensureCurrent = () => {
+        ctrl.signal.throwIfAborted();
+        if (getToken() !== ownerAtSend) throw new Error('Account changed.');
+      };
+      try {
       let turnExecutionLocation: ExecutionLocation;
       try {
         // The admin can change deployment mode in another tab while this panel
         // remains open. Re-read the durable setting before choosing the
         // browser-only completion endpoint; otherwise the backend correctly
         // rejects the stale tab and the user sees a task-start failure.
-        const capabilities = await assistantCapabilities();
+        const capabilityController = new AbortController();
+        const stopCapability = () => capabilityController.abort(ctrl.signal.reason);
+        ctrl.signal.addEventListener('abort', stopCapability, { once: true });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let capabilities;
+        try {
+          capabilities = await Promise.race([
+            assistantCapabilities(capabilityController.signal),
+            new Promise<never>((_, reject) => {
+              const stop = () => reject(ctrl.signal.reason ?? new DOMException('Stopped', 'AbortError'));
+              if (ctrl.signal.aborted) stop();
+              else ctrl.signal.addEventListener('abort', stop, { once: true, signal: capabilityController.signal });
+              timer = setTimeout(() => { reject(new Error('Capability request timed out.')); capabilityController.abort(); }, 20_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+          ctrl.signal.removeEventListener('abort', stopCapability);
+          capabilityController.abort();
+        }
+        ensureCurrent();
         if (capabilities.execution_location !== 'browser' && capabilities.execution_location !== 'server' && capabilities.execution_location !== 'intermediary') {
           throw new Error('Unknown assistant execution location.');
         }
         turnExecutionLocation = capabilities.execution_location;
         if (turnExecutionLocation !== executionLocation) setExecutionLocation(turnExecutionLocation);
       } catch (err) {
-        setJobError(`Could not verify assistant execution mode: ${errorMessage(err)}`);
-        setReconnectNeeded(true);
+        if (getToken() === ownerAtSend) {
+          setInput((cur) => cur ? `${text}${text ? '\n' : ''}${cur}` : text);
+          setPending((cur) => [...images, ...cur]);
+        }
+        if (!ctrl.signal.aborted && getToken() === ownerAtSend) {
+          setJobError(`Could not verify assistant execution mode: ${errorMessage(err)}`);
+          setReconnectNeeded(true);
+        }
+        abortRef.current = null;
+        submitLock.current = false;
+        setBusy(false);
         return;
       }
       const snapshot = history.current.length;
@@ -1125,19 +1163,23 @@ export function AssistantPanel() {
           setLiveApplied(false);
           if (owner && hasEpoch) {
             try { await writeLiveDraft(owner, draft); }
-            catch { setLiveNotice('Browser storage is unavailable; the job can still run, but may need manual reconnection.'); }
+            catch { ensureCurrent(); setLiveNotice('Browser storage is unavailable; the job can still run, but may need manual reconnection.'); }
           }
+          ensureCurrent();
           const result = await assistantJobsApi.start(request, owner);
+          ensureCurrent();
           if (!result.job_id || getToken() !== owner) throw new Error('Job submission could not be verified.');
           draft.jobId = result.job_id;
           if (owner && hasEpoch) {
             try { await writeLiveDraft(owner, { ...draft }); }
-            catch { setLiveNotice('Live sync works now, but browser storage is unavailable for automatic reconnection.'); }
+            catch { ensureCurrent(); setLiveNotice('Live sync works now, but browser storage is unavailable for automatic reconnection.'); }
           }
+          ensureCurrent();
           setJob({ job_id: result.job_id, status: result.status, workspace: null, messages: [], events: [], error: null });
           // Even a terminal start response needs the full view before loading.
           if (isTerminalAssistantJob(result.status)) {
             const full = await assistantJobsApi.get(result.job_id);
+            ensureCurrent();
             if (getToken() !== owner) throw new Error('Account changed.');
             setJob(full);
           }
@@ -1145,26 +1187,30 @@ export function AssistantPanel() {
         } catch (err) {
           // The POST may have reached the server even if its response was lost.
           // Require a fresh latest check before any further submission.
-          setJobError(`Could not confirm job submission: ${errorMessage(err)}. Reconnect before sending again.`);
-          setReconnectNeeded(true);
+          if (getToken() === ownerAtSend && !ctrl.signal.aborted) {
+            setJobError(`Could not confirm job submission: ${errorMessage(err)}. Reconnect before sending again.`);
+            setReconnectNeeded(true);
+          }
         } finally {
+          abortRef.current = null;
           submitLock.current = false;
           setBusy(false);
         }
         return;
       }
-      const ctrl = new AbortController();
       beginBrowserAssistantTurn();
       abortRef.current = ctrl;
 
       try {
         for (let round = 0; round < MAX_ROUNDS; round++) {
-          const reply = await assistantComplete(
+          ensureCurrent();
+          const reply = await assistantBrowserComplete(
             turnMode,
             payloadFor(turnMode, trimHistory(history.current)),
             buildProjectContext() as unknown as Record<string, unknown>,
             ctrl.signal,
           );
+          ensureCurrent();
           const msg = reply.message;
           const reasoning = msg.reasoning ?? '';
           const calls = turnMode === 'suggest' ? [] : (msg.tool_calls ?? []);
@@ -1212,7 +1258,9 @@ export function AssistantPanel() {
               });
             }
 
+            ensureCurrent();
             const wiringAudit = await executeAssistantTool('audit_wiring', '{}');
+            ensureCurrent();
             const blockers = Array.isArray(wiringAudit.data.blockers)
               ? wiringAudit.data.blockers
               : [];
@@ -1253,7 +1301,9 @@ export function AssistantPanel() {
           }
 
           if (!calls.length && turnMode === 'act' && (changed || getSpec().length > 0)) {
+            ensureCurrent();
             const report = await runElectricalCheck();
+            ensureCurrent();
             const wasChanged = changed;
             changed = false;
             const feedback = designFeedback(report, fixRounds, MAX_FIX_ROUNDS);
@@ -1307,8 +1357,11 @@ export function AssistantPanel() {
           if (!calls.length) break;
 
           for (const call of calls) {
-            if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+            ensureCurrent();
             const outcome = await executeAssistantTool(call.function.name, call.function.arguments);
+            // An in-flight tool may already have changed the workspace; cancellation
+            // only prevents subsequent work, it cannot undo that change.
+            ensureCurrent();
             if (outcome.ok && isMutatingTool(call.function.name)) changed = true;
             if (
               outcome.ok &&
@@ -1339,14 +1392,15 @@ export function AssistantPanel() {
           }
         }
       } catch (err) {
-        const stopped = err instanceof DOMException && err.name === 'AbortError';
+        if (getToken() !== ownerAtSend) return;
+        const stopped = ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError');
         closeDanglingToolCalls(history.current, stopped ? 'Stopped by the user.' : 'Interrupted.');
         syncHistory();
         if (stopped) {
-          push({ kind: 'notice', text: 'Stopped.' });
+          push({ kind: 'notice', text: 'Stopped. An in-flight model request may still complete and be billed, and an in-flight tool may already have changed the project. Sending again starts a new request.' });
         } else {
           // If nothing changed, restore the input; otherwise keep the transcript because earlier tool actions already happened.
-          if (!taskEffectsOccurred && history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
+          if (!(err instanceof BrowserCompletionUncertainError) && !taskEffectsOccurred && history.current.length > snapshot && history.current[snapshot]?.role === 'user') {
             history.current.length = snapshot;
             syncHistory();
             setInput((cur) => (cur ? cur : text));
@@ -1368,6 +1422,15 @@ export function AssistantPanel() {
         submitLock.current = false;
         setBusy(false);
       }
+      } catch (err) {
+        if (getToken() === ownerAtSend && !ctrl.signal.aborted) {
+          setJobError(`Could not start assistant turn: ${errorMessage(err)}`);
+        }
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+        submitLock.current = false;
+        setBusy(false);
+      }
     },
     [mode, push, syncHistory, executionLocation],
   );
@@ -1381,6 +1444,7 @@ export function AssistantPanel() {
       return;
     }
     submitLock.current = true;
+    setBusy(true);
     const images = pending;
     setInput('');
     setPending([]);
