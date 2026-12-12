@@ -29,10 +29,13 @@ def test_intermediary_only_offers_bounded_browser_simulation_after_skill(monkeyp
         'electrical_check', 'probe_voltage', 'inspect_waveform', 'set_spec',
     }
     assert server_only <= server_names
+    assert not server_allowed_tool_names('act', True, intermediary=True).intersection(SESSION_TOOL_NAMES)
     assert {'compile', 'install_library', 'search_libraries', 'audit_wiring'} <= server_names
     assert 'run_browser_simulation' not in server_names
-    tools = {t['function']['name']: t['function'] for t in server_tools_for_mode('act', True, intermediary=True)}
-    assert tools.keys() == server_allowed_tool_names('act', True, intermediary=True)
+    tools = {t['function']['name']: t['function'] for t in server_tools_for_mode(
+        'act', True, intermediary=True, browser_session_tools=True)}
+    assert tools.keys() == server_allowed_tool_names(
+        'act', True, intermediary=True, browser_session_tools=True)
     assert tools.keys() == (server_names - server_only) | {'run_browser_simulation', 'read_live_measurements', 'probe_voltage', 'inspect_waveform'} | SESSION_TOOL_NAMES
     assert all(tools[name]['parameters']['additionalProperties'] is False for name in SESSION_TOOL_NAMES)
     live = tools['read_live_measurements']['parameters']

@@ -24,7 +24,8 @@ SERVER_TOOL_NAMES = frozenset({
 BROWSER_SIMULATION_TOOL_NAME = 'run_browser_simulation'
 
 
-def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = False) -> list[dict[str, Any]] | None:
+def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = False,
+                          browser_session_tools: bool = False) -> list[dict[str, Any]] | None:
     tools = tools_for_mode(mode, skill_read)
     if tools is None:
         return None
@@ -120,7 +121,8 @@ def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = Fals
     if intermediary:
         if mode == 'act' and skill_read:
             # Session reads and confirmed writes run in the linked browser. Not the saved-Uno set.
-            available.extend(session_tool_definitions())
+            if browser_session_tools:
+                available.extend(session_tool_definitions())
             available.append({'type': 'function', 'function': {
                 'name': BROWSER_SIMULATION_TOOL_NAME,
                 'description': ('Request a basic, bounded run and serial observation in the live browser for the active Arduino Uno, Nano, or Mega. Other boards, including ESP32, are not supported. '
@@ -175,5 +177,7 @@ def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = Fals
     return available
 
 
-def server_allowed_tool_names(mode: str, skill_read: bool, intermediary: bool = False) -> frozenset[str]:
-    return frozenset(tool['function']['name'] for tool in (server_tools_for_mode(mode, skill_read, intermediary) or []))
+def server_allowed_tool_names(mode: str, skill_read: bool, intermediary: bool = False,
+                              browser_session_tools: bool = False) -> frozenset[str]:
+    return frozenset(tool['function']['name'] for tool in (
+        server_tools_for_mode(mode, skill_read, intermediary, browser_session_tools) or []))

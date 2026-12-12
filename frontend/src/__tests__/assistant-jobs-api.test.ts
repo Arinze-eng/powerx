@@ -172,6 +172,27 @@ describe('assistant job API', () => {
     expect(await assistantJobsApi.claimBrowserStep('id', step, 'owner')).toEqual({ lease_token: 'lease', lease_seconds: 1800 });
   });
 
+  it('claims session writes with their argument digest and declines only validated writes', async () => {
+    localStorage.setItem('powerx.auth.token', 'owner');
+    const write = { id: 'a'.repeat(32), revision: 'b'.repeat(32), seconds: 3, kind: 'session_v1', name: 'write_serial',
+      arguments: { text: 'hello', newline: true }, class: 'write', args_digest: 'a'.repeat(64) } as const;
+    const read = { id: 'c'.repeat(32), revision: 'd'.repeat(32), seconds: 3, kind: 'session_v1', name: 'read_serial',
+      arguments: { max_chars: 20 }, class: 'read' } as const;
+    expect(validBrowserStep(write)).toBe(true);
+    expect(validBrowserStep(read)).toBe(true);
+    expect(validBrowserStep({ ...write, args_digest: undefined })).toBe(false);
+    expect(assistantBrowserStepKind(read, workspace)).toBe('readonly');
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('{"lease_token":"lease"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    await assistantJobsApi.claimBrowserStep('job', write, 'owner');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ step_id: 'a'.repeat(32), revision: 'b'.repeat(32), args_digest: 'a'.repeat(64) });
+    await assistantJobsApi.declineBrowserStep('job', write, 'owner');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/assistant/jobs/job/browser-step/decline');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ step_id: 'a'.repeat(32), revision: 'b'.repeat(32) });
+    await expect(assistantJobsApi.declineBrowserStep('job', read as never, 'owner')).rejects.toThrow('Only a validated browser session write');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('classifies kindless steps only from the unique active board of a validated checkpoint', () => {
     const step = { id: 's', seconds: 2.5, revision: 'r' };
     const boards = [{ id: 'a', boardKind: 'arduino-uno' }, { id: 'b', boardKind: 'esp32-c3' }];

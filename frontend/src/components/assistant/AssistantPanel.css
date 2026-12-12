@@ -218,6 +218,37 @@
   padding: 6px 8px;
 }
 
+.ai-browser-confirm {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #3a3d44;
+  border-radius: 8px;
+  background: #25282e;
+}
+
+.ai-browser-confirm p {
+  margin: 0;
+}
+
+.ai-browser-confirm pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 5px;
+  background: #15171a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ai-browser-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .ai-compose-wrap {
   border-top: 1px solid #2c2f35;
 }

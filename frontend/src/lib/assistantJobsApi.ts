@@ -4,6 +4,7 @@ import { getToken } from './authApi';
 import { ApiError, type AssistantMode, type ChatMessage } from './aiApi';
 import type { SimulationSnapshot } from './simulationHistoryApi';
 import { validReadOnlyStep, type AssistantReadOnlyStep } from './assistantBrowserReadOnly';
+import { validSessionStep, type AssistantBrowserSessionStep } from './assistantBrowserSession';
 import { BOARD_SUPPORTS_ESPIDF, type BoardKind } from '../types/board';
 
 const JOB_STATUSES = ['queued', 'running', 'waiting_browser', 'completed', 'failed', 'cancelled', 'canceled'];
@@ -21,7 +22,7 @@ export interface AssistantEspCompileStep {
   revision: string;
   kind: 'esp_compile_v1';
 }
-export type AssistantBrowserStep = AssistantAvrBrowserStep | AssistantReadOnlyStep | AssistantEspCompileStep;
+export type AssistantBrowserStep = AssistantAvrBrowserStep | AssistantReadOnlyStep | AssistantEspCompileStep | AssistantBrowserSessionStep;
 
 export interface AssistantBrowserResult {
   ok: boolean;
@@ -104,6 +105,7 @@ function validJob(value: unknown): value is AssistantJobView {
 export function validBrowserStep(value: unknown): value is AssistantBrowserStep {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const step = value as Record<string, unknown>;
+  if (step.kind === 'session_v1') return validSessionStep(value);
   if (step.kind === 'esp_compile_v1') {
     return Object.keys(step).length === 4 && Object.keys(step).every(key => ['id', 'revision', 'seconds', 'kind'].includes(key)) &&
       typeof step.id === 'string' && !!step.id && typeof step.revision === 'string' && !!step.revision &&
@@ -162,8 +164,10 @@ export const assistantJobsApi = {
   },
   claimBrowserStep: async (id: string, step: AssistantBrowserStep, owner: string, signal?: AbortSignal) => {
     if (!validBrowserStep(step)) throw new Error('Invalid browser step.');
+    const body: { step_id: string; revision: string; args_digest?: string } = { step_id: step.id, revision: step.revision };
+    if (step.kind === 'session_v1' && step.class === 'write') body.args_digest = step.args_digest;
     const result = await request<{ lease_token: string; lease_seconds?: unknown }>(`/${encodeURIComponent(id)}/browser-step/claim`, 'POST',
-      JSON.stringify({ step_id: step.id, revision: step.revision }), owner, signal);
+      JSON.stringify(body), owner, signal);
     if (getToken() !== owner) throw new Error('Account changed.');
     if (!result || typeof result.lease_token !== 'string' || !result.lease_token) throw new Error('Invalid browser step lease.');
     // A missing duration is the legacy 60-second protocol. Never extend a
@@ -182,6 +186,11 @@ export const assistantJobsApi = {
     }
     await request<unknown>(`/${encodeURIComponent(id)}/browser-step/result`, 'POST',
       JSON.stringify({ step_id: stepId, lease_token: leaseToken, result }), owner, signal);
+  },
+  declineBrowserStep: async (id: string, step: AssistantBrowserSessionStep, owner: string) => {
+    if (!validSessionStep(step) || step.class !== 'write') throw new Error('Only a validated browser session write can be declined.');
+    await request<unknown>(`/${encodeURIComponent(id)}/browser-step/decline`, 'POST',
+      JSON.stringify({ step_id: step.id, revision: step.revision }), owner);
   },
   cancel: (id: string) => request<unknown>(`/${encodeURIComponent(id)}/cancel`, 'POST'),
 };
@@ -230,7 +239,7 @@ export function validAssistantJobWorkspace(value: unknown): value is SimulationS
  */
 export function assistantBrowserStepKind(step: AssistantBrowserStep, workspace: unknown): 'readonly' | 'esp' | 'simulation' | 'mismatch' | 'invalid' {
   if (!validBrowserStep(step) || !validAssistantJobWorkspace(workspace)) return 'invalid';
-  if (step.kind === 'readonly_v1') return 'readonly';
+  if (step.kind === 'readonly_v1' || step.kind === 'session_v1') return 'readonly';
   const activeId = workspace.active_board_id;
   if (typeof activeId !== 'string' || !activeId || typeof workspace.boards_json !== 'string') return 'invalid';
   const boards = JSON.parse(workspace.boards_json) as Array<{ id: string; boardKind: string }>;

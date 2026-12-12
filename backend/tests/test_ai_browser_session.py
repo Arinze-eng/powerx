@@ -263,7 +263,9 @@ def test_refused_calls_still_count_conservatively():
 # ---------- server surface ----------
 
 def test_session_tools_offered_only_to_intermediary_act():
-    assert SESSION_TOOL_NAMES <= server_tools.server_allowed_tool_names("act", True, intermediary=True)
+    assert not SESSION_TOOL_NAMES & server_tools.server_allowed_tool_names("act", True, intermediary=True)
+    assert SESSION_TOOL_NAMES <= server_tools.server_allowed_tool_names(
+        "act", True, intermediary=True, browser_session_tools=True)
     assert not SESSION_TOOL_NAMES & server_tools.server_allowed_tool_names("suggest", True, intermediary=True)
     assert not SESSION_TOOL_NAMES & server_tools.server_allowed_tool_names("act", True, intermediary=False)
 
@@ -274,14 +276,14 @@ class _Stop(Exception):
     pass
 
 
-def _dispatch(monkeypatch, name, arguments, mode="act", skill_loaded=True):
+def _dispatch(monkeypatch, name, arguments, mode="act", skill_loaded=True, browser_session_tools=True):
     """Run one tool call through _execute with _save stubbed. Returns (saves, job)."""
     saves = []
     job = {
         "id": uuid.uuid4().hex, "owner_id": str(uuid.uuid4()), "lease_token": None, "mode": mode,
         "intermediary": True, "phase": "tools", "status": "intermediary_running", "tool_index": 0,
         "cancel_requested": False, "turns": 1, "error": None, "charge_reference": None,
-        "workspace": {}, "context": {}, "events": [], "browser_step": None,
+        "workspace": {}, "context": {"browser_session_tools_v1": browser_session_tools}, "events": [], "browser_step": None,
         "messages": [{"role": "user", "content": "go"},
                      {"role": "assistant", "tool_calls": [
                          {"id": "call1", "type": "function", "function": {"name": name, "arguments": arguments}}]}],
@@ -358,6 +360,12 @@ def test_dispatch_refuses_session_tool_until_skill_is_loaded(monkeypatch):
 
 def test_dispatch_refuses_session_tool_outside_intermediary_act(monkeypatch):
     saves, job = _dispatch(monkeypatch, "start_simulation", '{}', mode="suggest")
+    assert not any(s.get("status") == "waiting_browser" for s in saves)
+    assert _tool_content(job)["error"] == jobs._INVALID_BROWSER_OP
+
+
+def test_dispatch_refuses_session_tool_without_client_capability(monkeypatch):
+    saves, job = _dispatch(monkeypatch, "read_serial", '{}', browser_session_tools=False)
     assert not any(s.get("status") == "waiting_browser" for s in saves)
     assert _tool_content(job)["error"] == jobs._INVALID_BROWSER_OP
 

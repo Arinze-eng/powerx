@@ -41,6 +41,7 @@ import { beginBrowserAssistantTurn, endBrowserAssistantTurn, hasBrowserAssistant
 import { observeWireGeometryNormalization, isGeometrySyncContextSafe, canRebaseGeometry, type GeometrySyncContext } from '../../lib/wireGeometryNormalization';
 import { browserSimulationBlock, runAssistantBrowserSimulation } from '../../lib/assistantBrowserSimulation';
 import { runAssistantBrowserReadOnly } from '../../lib/assistantBrowserReadOnly';
+import { BROWSER_SESSION_TOOLS, runAssistantBrowserSession, validSessionStep, type AssistantBrowserSessionStep } from '../../lib/assistantBrowserSession';
 import { validBrowserStep } from '../../lib/assistantJobsApi';
 import { applyFileOnlyCheckpoint } from '../../lib/assistantLiveFiles';
 import { AUTH_CHANGED, OPEN_ASSISTANT_TASK, clearAssistantTaskSnapshot, setAssistantTaskSnapshot } from './assistantTaskStatus';
@@ -127,6 +128,39 @@ function formatJobProgress(event: unknown): string {
     if (type === 'assistant') return 'Assistant response received.';
   }
   return JSON.stringify(event) ?? 'Working…';
+}
+
+function browserSessionStepKey(step: AssistantBrowserSessionStep): string {
+  return JSON.stringify([step.id, step.revision, step.name, step.args_digest ?? null, step.arguments]);
+}
+
+function SessionWriteConfirmCard({
+  jobId,
+  step,
+  confirmed,
+  declining,
+  disabled,
+  onConfirm,
+  onDecline,
+}: {
+  jobId: string;
+  step: AssistantBrowserSessionStep;
+  confirmed: boolean;
+  declining: boolean;
+  disabled: boolean;
+  onConfirm: (key: string) => void;
+  onDecline: (jobId: string, step: AssistantBrowserSessionStep, key: string) => void;
+}) {
+  const key = browserSessionStepKey(step);
+  return <div className="ai-browser-confirm" role="group" aria-label="Confirm browser session action">
+    <strong>{step.name.replaceAll('_', ' ')}</strong>
+    <p>{BROWSER_SESSION_TOOLS[step.name].effect}</p>
+    <pre>{JSON.stringify(step.arguments, null, 2)}</pre>
+    {confirmed ? <div>Confirmed for this step only. Waiting for the linked browser…</div> : declining ? <div>Declining this action…</div> : <div className="ai-browser-confirm__actions">
+      <button type="button" className="ai-btn" disabled={disabled} onClick={() => onConfirm(key)}>Run this action</button>
+      <button type="button" className="ai-btn" disabled={disabled} onClick={() => onDecline(jobId, step, key)}>Decline</button>
+    </div>}
+  </div>;
 }
 
 function parseSegments(text: string): Segment[] {
@@ -335,6 +369,10 @@ export function AssistantPanel() {
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [liveApplied, setLiveApplied] = useState(false);
   const [browserNotice, setBrowserNotice] = useState<string | null>(null);
+  const [confirmedSessionStep, setConfirmedSessionStep] = useState<string | null>(null);
+  const [decliningSessionStep, setDecliningSessionStep] = useState<string | null>(null);
+  const confirmedSessionStepRef = useRef<string | null>(null);
+  const decliningSessionStepRef = useRef<string | null>(null);
   const browserController = useRef<AbortController | null>(null);
   const browserCancelJob = useRef<string | null>(null);
   // Keep local state through polling. Never retry an uncertain claim or result,
@@ -664,6 +702,13 @@ export function AssistantPanel() {
             setBrowserNotice('Waiting for the matching browser checkpoint…');
             return;
           }
+          const sessionStep = step.kind === 'session_v1' && validSessionStep(step) ? step : null;
+          const sessionKey = sessionStep ? browserSessionStepKey(sessionStep) : null;
+          if (sessionStep?.class === 'write' && sessionKey !== confirmedSessionStepRef.current) {
+            setBrowserNotice('Confirm or decline this browser session action.');
+            return;
+          }
+          if (sessionKey && sessionKey === decliningSessionStepRef.current) return;
           const key = JSON.stringify([id, step.id, step.revision]);
           const stepCurrent = () => ownerMatches() && activeBrowserKey === JSON.stringify([id, step]) && browserCancelJob.current !== id && linked();
           let attempt = browserAttempt.current;
@@ -748,13 +793,20 @@ export function AssistantPanel() {
                     (useProjectStore.getState().currentProject?.id ?? null) === draft.projectId &&
                     useProjectStore.getState().currentExampleId === projectStart.currentExampleId &&
                     useSimulatorStore.getState().activeBoardId === checkpoint.workspace?.active_board_id &&
-                    (step.kind === 'readonly_v1' ? liveWorkspaceFingerprint() === draft.expectedHash :
+                    (step.kind === 'readonly_v1' || step.kind === 'session_v1' ? liveWorkspaceFingerprint() === draft.expectedHash :
                       withoutRuntimeBaud(liveWorkspaceFingerprint()) === withoutRuntimeBaud(draft.expectedHash));
                   activeWorkspaceMatches = matches;
                   if (step.kind === 'readonly_v1') {
                     setBrowserNotice('Reading the linked workspace in this browser…');
                     attempt.result = await runAssistantBrowserReadOnly(step, matches, controller.signal);
                     if (!matches() || controller.signal.aborted) attempt.result = { ok: false, error: 'The read-only browser source changed or the operation was interrupted.' };
+                  } else if (step.kind === 'session_v1') {
+                    setBrowserNotice(sessionStep?.class === 'write'
+                      ? `Running confirmed ${sessionStep.name.replaceAll('_', ' ')} action…`
+                      : 'Reading the linked browser session…');
+                    attempt.result = await runAssistantBrowserSession(step, matches, controller.signal,
+                      sessionStep?.class !== 'write' || sessionKey === confirmedSessionStepRef.current);
+                    if (!matches() || controller.signal.aborted) attempt.result = { ok: false, error: 'The linked browser source changed or the operation was interrupted.' };
                   } else if (espStep) {
                     setBrowserNotice('Running ESP GitHub Actions compile only…');
                     // This executor also supports AVR/Pico simulation. A mismatched
@@ -777,7 +829,7 @@ export function AssistantPanel() {
                     attempt.result = { ok: false, error: 'The linked browser operation changed or was interrupted.' };
                   }
                   // Rebase only the observed runtime baud; do not accept user edits.
-                  if (step.kind !== 'readonly_v1' && matches() && !controller.signal.aborted) {
+                  if (step.kind !== 'readonly_v1' && step.kind !== 'session_v1' && matches() && !controller.signal.aborted) {
                     draft.expectedHash = liveWorkspaceFingerprint();
                     void writeLiveDraft(owner, { ...draft }).catch(() => {});
                   }
@@ -937,6 +989,27 @@ export function AssistantPanel() {
     } finally { setCanceling(false); }
   }, [job, canceling, checkingJobs, reconnectNeeded]);
 
+  const confirmSessionStep = useCallback((key: string) => {
+    confirmedSessionStepRef.current = key;
+    setConfirmedSessionStep(key);
+    setBrowserNotice('Action confirmed for this step. The linked browser will claim and run it.');
+  }, []);
+
+  const declineSessionStep = useCallback(async (jobId: string, step: AssistantBrowserSessionStep, key: string) => {
+    const owner = jobOwner.current;
+    if (!owner || decliningSessionStepRef.current) return;
+    decliningSessionStepRef.current = key;
+    setDecliningSessionStep(key);
+    try {
+      await assistantJobsApi.declineBrowserStep(jobId, step, owner);
+      setBrowserNotice('Action declined. The server job is resuming.');
+    } catch (err) {
+      decliningSessionStepRef.current = null;
+      setDecliningSessionStep(null);
+      setJobError(`Could not decline browser action: ${errorMessage(err)}`);
+    }
+  }, []);
+
   const runTurn = useCallback(
     async (text: string, images: string[]) => {
       const turnMode = mode;
@@ -987,7 +1060,7 @@ export function AssistantPanel() {
             mode: turnMode,
             design_locked: isDesignLocked(),
             messages: payloadFor(turnMode, trimHistory(history.current)),
-            context: buildProjectContext() as unknown as Record<string, unknown>,
+            context: { ...buildProjectContext(), browser_session_tools_v1: true } as unknown as Record<string, unknown>,
             workspace,
           });
           const baseline = liveWorkspaceFingerprint();
@@ -1547,6 +1620,15 @@ export function AssistantPanel() {
               <div className="ai-note" role="status">
                 Server job: {job.status === 'waiting_browser' ? (job.browser_step?.kind === 'esp_compile_v1' ? 'Waiting for ESP GitHub Actions compile-only step' : 'Waiting for browser step') : job.status}
                 {job.status === 'waiting_browser' && <div>{browserNotice ?? 'Checking the linked editor and checkpoint…'}</div>}
+                {job.status === 'waiting_browser' && job.browser_step?.kind === 'session_v1' && validSessionStep(job.browser_step) && job.browser_step.class === 'write' && <SessionWriteConfirmCard
+                  jobId={job.job_id}
+                  step={job.browser_step}
+                  confirmed={confirmedSessionStep === browserSessionStepKey(job.browser_step)}
+                  declining={decliningSessionStep === browserSessionStepKey(job.browser_step)}
+                  disabled={canceling || checkingJobs || reconnectNeeded}
+                  onConfirm={confirmSessionStep}
+                  onDecline={declineSessionStep}
+                />}
                 {Array.isArray(job.events) && job.events.length > 0 && (
                   <div>Latest progress: {typeof job.events[job.events.length - 1] === 'string'
                     ? job.events[job.events.length - 1] as string

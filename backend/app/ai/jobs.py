@@ -1343,8 +1343,21 @@ def _pico_retry_blocked(messages):
     return False
 
 
-def _job_tools_for_mode(mode, skill_read, intermediary):
-    tools = server_tools_for_mode(mode, skill_read, intermediary=intermediary)
+def _job_browser_session_tools(job):
+    context = job.get("context")
+    return bool(job.get("intermediary") and isinstance(context, dict) and
+                context.get("browser_session_tools_v1") is True)
+
+
+def _job_allowed_tool_names(job, skill_read, intermediary):
+    return server_allowed_tool_names(
+        job["mode"], skill_read, intermediary=intermediary,
+        browser_session_tools=_job_browser_session_tools(job))
+
+
+def _job_tools_for_mode(mode, skill_read, intermediary, browser_session_tools=False):
+    tools = server_tools_for_mode(mode, skill_read, intermediary=intermediary,
+                                  browser_session_tools=browser_session_tools)
     for tool in tools or []:
         if tool.get("function", {}).get("name") == BROWSER_SIM_TOOL:
             tool["function"]["description"] = (
@@ -1511,7 +1524,7 @@ async def _execute(pool, job):
             if name == "read_live_measurements" or (intermediary and name in _BROWSER_ANALOG_OPS):
                 args = _readonly_arguments(name, arguments)
                 offered = (intermediary and args is not None
-                           and name in server_allowed_tool_names(job["mode"], _skill_loaded(job["messages"]), intermediary=True))
+                           and name in _job_allowed_tool_names(job, _skill_loaded(job["messages"]), intermediary=True))
                 if offered and _browser_wait_count(job) >= _BROWSER_STEP_CAP:
                     error = _BROWSER_CAP_REACHED
                 elif offered:
@@ -1527,7 +1540,7 @@ async def _execute(pool, job):
             if (intermediary and name == "compile" and _browser_board_kind(job["workspace"]) in _ESP_BOARD_KINDS):
                 # ESP compile in Intermediary is only a linked-browser GitHub Actions handoff.
                 if (job["mode"] != "act" or not _skill_loaded(job["messages"])
-                        or name not in server_allowed_tool_names(job["mode"], True, intermediary=True)):
+                        or name not in _job_allowed_tool_names(job, True, intermediary=True)):
                     result = {"ok": False, "error": "Board operations require Act mode and the component skill."}
                 elif _esp_retry_blocked(job["messages"]):
                     result = {"ok": False, "error": _ESP_RETRY_BLOCKED}
@@ -1541,7 +1554,7 @@ async def _execute(pool, job):
                 continue
             if name == BROWSER_SIM_TOOL:
                 seconds = _browser_seconds(arguments)
-                if not intermediary or name not in server_allowed_tool_names(job["mode"], _skill_loaded(job["messages"]), intermediary=True):
+                if not intermediary or name not in _job_allowed_tool_names(job, _skill_loaded(job["messages"]), intermediary=True):
                     result = {"ok": False, "error": "Browser simulation is not available for this job."}
                 elif seconds is None:
                     result = {"ok": False, "error": "Provide only an optional integer seconds from 1 to 10."}
@@ -1572,7 +1585,7 @@ async def _execute(pool, job):
                 # Session tools run only in the linked browser. Writes also need the
                 # user's confirm there, bound to the digest of these exact arguments.
                 args = parse_session_arguments(name, arguments)
-                if args is None or name not in server_allowed_tool_names(job["mode"], _skill_loaded(job["messages"]), intermediary=True):
+                if args is None or name not in _job_allowed_tool_names(job, _skill_loaded(job["messages"]), intermediary=True):
                     result = {"ok": False, "error": _INVALID_BROWSER_OP}
                 elif _browser_wait_count(job) >= _BROWSER_STEP_CAP:
                     result = {"ok": False, "error": _BROWSER_CAP_REACHED}
@@ -1648,7 +1661,7 @@ async def _execute(pool, job):
                 result = await asyncio.to_thread(execute_tool, name, arguments, workspace)
             if (intermediary and isinstance(result, dict) and result.get("ok") is False
                     and (name, result.get("code")) in {("list_parts", "rating_filter_unavailable"), ("describe_part", "part_unknown")}
-                    and name in server_allowed_tool_names(job["mode"], _skill_loaded(job["messages"]), intermediary=True)
+                    and name in _job_allowed_tool_names(job, _skill_loaded(job["messages"]), intermediary=True)
                     and _browser_wait_count(job) < _BROWSER_STEP_CAP):
                 args = _readonly_arguments(name, arguments)
                 if args is not None:
@@ -1764,13 +1777,16 @@ async def _execute(pool, job):
         try:
             # Reasoning is display-only, not part of the OpenAI chat message schema.
             wire_messages = [{k: v for k, v in m.items() if k != "reasoning"} for m in wire_messages]
-            data = await _complete_cancellable(pool, job, service, [system, *wire_messages], _job_tools_for_mode(job["mode"], gate, intermediary))
+            data = await _complete_cancellable(pool, job, service, [system, *wire_messages],
+                                               _job_tools_for_mode(job["mode"], gate, intermediary,
+                                                                   _job_browser_session_tools(job)))
             if data is not None:
                 # A provider response is not usable until it has been parsed and
                 # fits the durable state limit. These local failures are refundable
                 # just like a failed request; no result has been published yet.
                 choice = data["choices"][0]
-                message = _clean_message(choice.get("message") or {}, server_allowed_tool_names(job["mode"], gate, intermediary=intermediary))
+                message = _clean_message(choice.get("message") or {},
+                                         _job_allowed_tool_names(job, gate, intermediary=intermediary))
                 messages = [*job["messages"], message]
                 if len(_encode(messages).encode("utf-8")) + len(_encode(job["workspace"]).encode("utf-8")) > MAX_STATE:
                     raise ValueError("Job state exceeds the size limit")
