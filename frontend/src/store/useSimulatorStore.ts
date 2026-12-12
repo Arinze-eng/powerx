@@ -2341,12 +2341,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // A Raspberry Pi still runs here: the GitHub Actions builder that
       // compiles the Pi family executes on a Linux host, so the refusal only
       // means "no QEMU guest in this image", not "your program cannot run".
+      //
+      // The refusal message itself is NOT written to a Pi's serial monitor.
+      // It is the Pro upsell ("STM32 and QEMU-emulated Linux boards ... are
+      // Velxio Pro features"), and the Pi's terminal is supposed to show what
+      // the program printed. Leaving it in made a working run look like a
+      // Pro paywall had replaced the output. It is already logged above (and
+      // reported to the gate below) for diagnostics; on a Pi the monitor goes
+      // straight to the program's own output.
       const piFallback = isPiBoardKind(boardKind);
-      serialCallback(
-        piFallback
-          ? `\r\n[Velxio] ${message}\r\n[Velxio] Running your program on the Raspberry Pi build host instead…\r\n`
-          : `\r\n[Velxio] ${message}\r\n`,
-      );
+      if (piFallback) {
+        serialCallback(`\r\n[Velxio] Running your program on the build host…\r\n`);
+      } else {
+        serialCallback(`\r\n[Velxio] ${message}\r\n`);
+      }
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
         const isActive = s.activeBoardId === id;
