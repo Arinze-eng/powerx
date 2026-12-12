@@ -303,7 +303,12 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
   if (signal.aborted || !Number.isFinite(seconds) || seconds <= 0) return failure('Browser simulation was interrupted or requested for an invalid duration.');
   const deadline = Date.now() + 48_000; // reserve time for lease result delivery
   const sim = useSimulatorStore.getState();
-  const board = sim.boards.find(b => b.id === sim.activeBoardId);
+  // Resolve the board from the checkpoint first: it is the server-authoritative
+  // copy the assistant handed off. The live store is only a fallback, because a
+  // tab that has not instantiated the board yet still has a valid checkpoint.
+  const checkpointBoard = checkpoint.boards.find(b => b.id === checkpoint.activeBoardId);
+  const liveBoard = sim.boards.find(b => b.id === sim.activeBoardId);
+  const board = checkpointBoard ?? liveBoard;
   const avrKind = AVR_KINDS.find(k => k === board?.boardKind);
   const picoKind = PICO_KINDS.find(k => k === board?.boardKind);
   const espKind = board && BOARD_SUPPORTS_ESPIDF.has(board.boardKind) ? board.boardKind : undefined;

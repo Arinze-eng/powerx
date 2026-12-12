@@ -744,7 +744,10 @@ async def _claim(pool):
         UPDATE powerx_ai_jobs j SET status=CASE WHEN j.status IN ('intermediary_queued','intermediary_running','waiting_browser')
              THEN 'intermediary_running' ELSE 'running' END, lease_token=$1,
         phase=CASE WHEN j.status='waiting_browser' AND j.lease_token IS NULL
-                   THEN 'browser_offer_expired' ELSE j.phase END,
+                   THEN 'browser_offer_expired'
+                   WHEN j.status='waiting_browser' AND j.lease_token IS NOT NULL
+                   THEN 'browser_step_abandoned'
+                   ELSE j.phase END,
         lease_until=now()+($2 * interval '1 second'), updated_at=now()
         FROM candidate c WHERE j.id=c.id RETURNING j.*''', token, LEASE_SECONDS, _BROWSER_WAIT_SECONDS)
     return dict(row) if row else None
@@ -1506,6 +1509,12 @@ async def _execute(pool, job):
             # The worker claim durably records this in phase, surviving a crash.
             await _save(pool, job, status="failed", phase="done", browser_step=None, error=_BROWSER_TIMEOUT)
             return
+        if job["phase"] == "browser_step_abandoned":
+            # A browser claimed the step but never reported a result. The lease
+            # expired, so the outcome is unknown and must not be retried.
+            fields = _browser_tool_checkpoint(job, {"ok": False, "error": _BROWSER_INTERRUPTED})
+            await _save(pool, job, phase="tools", browser_step=None, **fields)
+            continue
         if job["phase"] == "waiting_browser":
             # A claimed browser may have run; its outcome is unknown, so it is not retried.
             fields = _browser_tool_checkpoint(job, {"ok": False, "error": _BROWSER_INTERRUPTED})

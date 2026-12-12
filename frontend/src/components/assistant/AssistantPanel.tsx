@@ -749,11 +749,23 @@ export function AssistantPanel() {
             // The server lease remains the authoritative cross-tab exclusion (storage is not atomic).
             const marker = `powerx.assistant.browser-attempt.${key}`;
             const markerValue = `${Date.now()}-${Math.random()}`;
+            // A marker left by a claim that never confirmed (network error, tab
+            // closed, reload) must not block the step forever. The server lease
+            // is the real exclusion; the marker only protects the immediate
+            // retry window.
+            const MARKER_TTL_MS = 90_000;
             try {
-              if (localStorage.getItem(marker)) {
-                browserAttempt.current = { key, done: true };
-                setBrowserNotice('This browser step was already attempted. Waiting for the server.');
-                return;
+              const existing = localStorage.getItem(marker);
+              if (existing) {
+                const stamped = Number(existing.split('-')[0]);
+                const fresh = Number.isFinite(stamped) && Date.now() - stamped < MARKER_TTL_MS;
+                if (fresh) {
+                  browserAttempt.current = { key, done: true };
+                  setBrowserNotice('This browser step was already attempted. Waiting for the server.');
+                  return;
+                }
+                // Stale marker: the earlier attempt is over. Fall through and retry.
+                localStorage.removeItem(marker);
               }
               localStorage.setItem(marker, markerValue);
             } catch {
@@ -867,8 +879,21 @@ export function AssistantPanel() {
           browserController.current = delivery;
           const remaining = (attempt.resultDeadline ?? 0) - performance.now();
           if (remaining <= 0) {
-            if (browserController.current === delivery) browserController.current = null;
-            setBrowserNotice('The browser result deadline passed. Waiting for server status without retrying.');
+            // The lease may still be live even though the local delivery budget
+            // ran out. A dropped result leaves the server waiting for the full
+            // lease, so make one short best-effort attempt instead of giving up.
+            const graceTimer = window.setTimeout(() => delivery.abort(), 5_000);
+            try {
+              await assistantJobsApi.submitBrowserResult(id, step.id, attempt.lease, attempt.result, owner, delivery.signal);
+              attempt.done = true;
+              if (ownerMatches()) setBrowserNotice(attempt.result.ok ? 'Browser result sent. The server job is resuming.' :
+                `${attempt.result.error} The server job is resuming.`);
+            } catch {
+              setBrowserNotice('Could not report the browser result. Waiting for the server to release the step.');
+            } finally {
+              window.clearTimeout(graceTimer);
+              if (browserController.current === delivery) browserController.current = null;
+            }
             return;
           }
           const deliveryTimer = window.setTimeout(() => delivery.abort(), remaining);
