@@ -33,3 +33,8 @@ export { BreadboardMiniElement } from './breadboard-mini-element';
 export { JunctionElement } from './junction-element';
 export { DcFanElement } from './fan-element';
 export { PowerPartElement } from './power-part-element';
+
+import './actuator-elements';
+
+import './reed-switch-element';
+export { ReedSwitchElement } from './reed-switch-element';

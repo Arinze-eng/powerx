@@ -36,6 +36,11 @@ describe('ComponentRegistry.search over the real catalogue', () => {
     expect(ids('weight')).toContain('hx711');
   });
 
+  it('finds the distinct addressable LED strip', () => {
+    expect(ids('ws2812b strip')).toContain('neopixel-strip');
+    expect(ids('neopixel strip')).toContain('neopixel-strip');
+  });
+
   it('finds displays by kind', () => {
     expect(ids('oled')[0]).toMatch(/^ssd1306/);
     expect(ids('screen')).toContain('ili9341');

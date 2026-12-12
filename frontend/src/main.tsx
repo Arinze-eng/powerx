@@ -30,8 +30,11 @@ import './components/velxio-components/MotorDriverElements';
 import './components/velxio-components/FlipFlopElements';
 import './components/velxio-components/RaspberryPi3Element';
 import './components/velxio-components/Bmp280Element';
+import './components/velxio-components/NeoPixelStripElement';
+import './components/velxio-components/Bh1750Element';
 import './components/velxio-components/Ds3231Element';
 import './components/velxio-components/GpsNeo6mElement';
+import './components/velxio-components/Sim800lElement';
 import './components/velxio-components/EPaperElement';
 import App from './App.tsx';
 

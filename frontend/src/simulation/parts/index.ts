@@ -10,6 +10,7 @@ import './ComplexParts';
 import './ChipParts';
 import './SensorParts';
 import './GpsParts';
+import './Sim800lPart';
 import './MotorDriverParts';
 import './LogicGateParts';
 import './ProtocolParts';
@@ -18,3 +19,5 @@ import './EPaperPart';
 import './FanPart';
 // Side-effect: installs the runtime burnout monitor (P4) on the live solver.
 import './runtimeBurnout';
+
+import './SolenoidValvePart';

@@ -231,6 +231,11 @@ Format: id | name | category, then the description, pins and properties. Use the
     - pressed (string, default false)
     - label (string, default )
     - xray (string, default false)
+- reed-switch | Reed Switch (Magnetic Door Contact) | input
+  Normally-open passive, non-polar contact: magnet near closes it. Wire pins 1 and 2 in a real circuit; use a pull-up or pull-down for a defined GPIO reading. Click the part to toggle the magnet. No proximity physics, contact bounce, or ratings are simulated. GPIO requires a SPICE-driven digital input; Linux Raspberry Pi guest GPIO is not supported.
+  pins: 1, 2
+  properties:
+    - closed (boolean, default false)
 - slide-switch | Slide Switch | input
   pins: 1, 2, 3
   properties:
@@ -255,6 +260,10 @@ Format: id | name | category, then the description, pins and properties. Use the
     - color (string, default red)
     - offColor (string, default #444)
     - values (number, default list of 10)
+- neopixel-strip | WS2812B NeoPixel LED Strip (8 pixels) | output
+  pins: VCC, DIN, GND
+  properties: none
+  Eight independently addressed WS2812B pixels, GRB data on DIN. VCC/GND are not power-simulated; DOUT chaining is not modeled.
 - neopixel | Neopixel | output
   pins: VDD, DOUT, VSS, DIN
   properties:
@@ -352,6 +361,10 @@ Format: id | name | category, then the description, pins and properties. Use the
 - dht22 | DHT22 | sensors
   pins: VCC, SDA, NC, GND
   properties: none
+- sim800l | SIM800L (virtual local SMS) | communication
+  pins: VCC, GND, TX, RX
+  properties: none
+  Virtual 9600 baud 8N1 UART AT model: cross board TX to RX and board RX to TX, with common GND. SMS text mode loops back only to +15550000001 in the same instance; no inter-device messages, real GSM, calls, GPRS/IP/HTTP or network traffic. Status is simulated; no PDU mode; power, logic levels, current and antenna are not modeled. Eight messages maximum, up to 160 ASCII characters each; reset, stop or removal clears the inbox. The bounded UART response queue may drop responses on overrun. See docs/simulation/sim800l.md for the exact command subset and limits.
 - gps-neo6m | GPS NEO-6M | sensors
   pins: VCC, RX, TX, GND
   properties:
@@ -394,6 +407,7 @@ Format: id | name | category, then the description, pins and properties. Use the
 - pir-motion-sensor | PIR Motion Sensor | sensors
   pins: VCC, OUT, GND
   properties: none
+- bh1750 | BH1750 (Digital Light Sensor) | sensor | I2C SDA/SCL, 0x23 or 0x5c; illumination in lux via Sensors panel; stop and restart simulation after address change; STM32 emulation disabled
 - bmp280 | BMP280 (Pressure + Temp) | sensor
   pins: SDA, SCL, GND, VCC
   properties:
@@ -1145,3 +1159,8 @@ Format: id | name | category, then the description, pins and properties. Use the
 - tilt-switch | Tilt Switch | other
   pins: GND, VCC, OUT
   properties: none
+
+- solenoid-valve-5v | 5V Solenoid Valve | electromech
+  Pads + and -; 5 V, 50 ohm/50 mH coil, 100 mA nominal. Normally closed; use a driver and external flyback diode, not GPIO directly.
+- mosfet-driver-2n7000 | 2N7000 Low-Side Driver | electromech
+  Pads SIG, GND, OUT. Connect load between supply+ and OUT, source and controller grounds together, GPIO to SIG. 5 V GPIO preferred; 3.3 V only partly turns on; max 200 mA device rating. External flyback diode required across inductive load (cathode to supply+).

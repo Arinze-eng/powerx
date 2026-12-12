@@ -169,6 +169,7 @@ interface I2cSensorDef {
 }
 
 const I2C_SENSOR_MAP: Record<string, I2cSensorDef> = {
+  bh1750: { sensorType: 'bh1750', defaultAddr: 0x23, addrProp: 'i2cAddress', addrs: [0x23, 0x5c], propertyKeys: ['illumination'] },
   mpu6050: {
     sensorType: 'mpu6050',
     defaultAddr: 0x68,

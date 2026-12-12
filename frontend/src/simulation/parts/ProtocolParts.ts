@@ -43,6 +43,7 @@ import type { I2CDevice, RtcDateTime } from '../I2CBusManager';
 import type { GuestClock } from '../buses/types';
 import { buildTimesOfPrograms } from '../firmwareBuildTime';
 import { attachI2cPart, hostClockRecord, parseI2cAddress } from './i2cPart';
+import { VirtualBH1750 } from './bh1750';
 import {
   WasmBMP280,
   WasmDS1307,
@@ -2694,6 +2695,24 @@ PartSimulationRegistry.register('microsd-card', {
       unpublish();
       card.setCs(false);
     };
+  },
+});
+
+// BH1750: command-based I2C light sensor.
+PartSimulationRegistry.register('bh1750', {
+  attachEvents: (element, simulator, _getPin, componentId) => {
+    const el = element as HTMLElement & { i2cAddress?: string; illumination?: number };
+    const addr = parseI2cAddress(el.i2cAddress, 0x23) === 0x5c ? 0x5c : 0x23;
+    const dev = new VirtualBH1750(addr);
+    const lux = Number(el.illumination ?? sensorControlDefault('bh1750', 'illumination', 100));
+    dev.illumination = Number.isFinite(lux) ? lux : 100;
+    const part = attachI2cPart({ simulator, componentId, device: dev,
+      worker: { type: 'bh1750', props: { illumination: dev.illumination } } });
+    registerSensorUpdate(componentId, values => {
+      if ('illumination' in values) dev.illumination = Number(values.illumination);
+      part.updateWorker(values);
+    });
+    return () => { part.dispose(); unregisterSensorUpdate(componentId); };
   },
 });
 

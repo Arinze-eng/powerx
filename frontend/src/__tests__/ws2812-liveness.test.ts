@@ -212,6 +212,23 @@ describe('WS2812 on Stop', () => {
     for (const px of painted) expect(px).toEqual({ r: 0, g: 0, b: 0 });
   });
 
+  it('routes hardware frames only from DIN and blanks the strip on Stop', async () => {
+    const painted: Array<{r: number; g: number; b: number}> = [];
+    const el = { setPixel: (i: number, px: {r: number; g: number; b: number}) => { painted[i] = px; } };
+    const { sim, detach } = await attachPart('neopixel-strip', el, { DIN: 6 });
+    pressRun(1);
+    sim.emitFrame(7, [{r: 100, g: 0, b: 0}]);
+    expect(painted).toHaveLength(0);
+    const frame = Array.from({length: 9}, (_, i) => ({r: i + 1, g: 2, b: 3}));
+    sim.emitFrame(6, frame);
+    expect(painted).toEqual(frame.slice(0, 8));
+    pressStop();
+    expect(painted).toEqual(Array.from({length: 8}, () => ({r: 0, g: 0, b: 0})));
+    detach();
+    sim.emitFrame(6, [{r: 9, g: 9, b: 9}]);
+    expect(painted[0]).toEqual({r: 0, g: 0, b: 0});
+  });
+
   it('leaves a detached part alone — no writes after unmount', async () => {
     const el = makeElement();
     const { sim, detach } = await attachPart('neopixel', el, { DIN: 6 });

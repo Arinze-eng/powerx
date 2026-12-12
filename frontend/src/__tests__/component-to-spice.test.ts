@@ -38,6 +38,7 @@ interface Fixture {
 }
 
 const MINIMAL_FIXTURES: Record<string, Fixture> = {
+  'reed-switch': { pins: ['1', '2'], properties: { closed: false } },
   // DC fan: the winding is driven from VCC to GND.
   'dc-fan': { pins: ['VCC', 'GND'] },
   // Power parts (see power-parts.test.ts for their behaviour).

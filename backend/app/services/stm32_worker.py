@@ -194,6 +194,11 @@ def main() -> None:
             # (buses/models/mpu6050.c), the twin otherwise, on the guest's
             # clock and already at the panel's values.
             _i2c_slaves[addr] = _mpu6050_slave(s, now_ns=_guest_clock_ns)
+        elif stype == 'bh1750':
+            # This worker has only an address-global table, not the fabric's
+            # owner/bus/wire map. Never attach an unwired phantom sensor.
+            _log('BH1750 disabled on STM32: I2C wire/bus mapping unavailable')
+            return False
         elif stype == 'bmp280':
             # The part's compiled model when the record carries it
             # (buses/models/bmp280.c), the twin otherwise, at the panel's values.
@@ -300,8 +305,8 @@ def main() -> None:
     # the device and merge new values in.
     for s in initial_sensors:
         try:
-            _register_sensor(s)
-            _sensors[int(s.get('pin', 0))] = dict(s)
+            if _register_sensor(s) is not False:
+                _sensors[int(s.get('pin', 0))] = dict(s)
         except Exception as e:
             _log(f'sensor init failed: {e!r}')
     _log(f'i2c slaves: {list(_i2c_slaves.keys())}')
@@ -369,11 +374,11 @@ def main() -> None:
         elif c == 'sensor_attach':
             with _sensors_lock:
                 try:
-                    _register_sensor(cmd)
-                    _sensors[int(cmd.get('pin', 0))] = dict(cmd)
+                    if _register_sensor(cmd) is not False:
+                        _sensors[int(cmd.get('pin', 0))] = dict(cmd)
+                        _log(f'sensor attached: {cmd.get("sensor_type")} i2c={list(_i2c_slaves.keys())}')
                 except Exception as e:
                     _log(f'sensor_attach failed: {e!r}')
-            _log(f'sensor attached: {cmd.get("sensor_type")} i2c={list(_i2c_slaves.keys())}')
         elif c == 'sensor_update':
             # The SensorControlPanel sends {pin, <one-or-more changed values>}.
             # Look up the device by pin, merge the new values into its stored

@@ -1035,6 +1035,17 @@ function attachWs2812Part(
   };
 }
 
+// Eight-pixel linear strip: use the same bit timing and hardware frame feed as the ring.
+PartSimulationRegistry.register('neopixel-strip', {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
+    const pinDIN = getArduinoPinHelper('DIN');
+    if (pinDIN === null) return () => {};
+    return attachWs2812Part(simulator, pinDIN, (index, r, g, b) => {
+      if (index < 8) (element as HTMLElement & { setPixel: (i: number, c: { r: number; g: number; b: number }) => void }).setPixel(index, { r, g, b });
+    }, componentId);
+  },
+});
+
 // ─── LED Ring (WS2812B NeoPixel ring) ────────────────────────────────────────
 
 PartSimulationRegistry.register('led-ring', {

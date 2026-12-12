@@ -116,6 +116,7 @@ try:
     from app.services.esp32_i2c_slaves import (
         MPU6050Slave as _MPU6050Slave,
         BMP280Slave  as _BMP280Slave,
+        BH1750Slave as _BH1750Slave,
         DS1307Slave  as _DS1307Slave,
         DS3231Slave  as _DS3231Slave,
         I2CWriteSink as _I2CWriteSink,
@@ -135,6 +136,7 @@ except ImportError:
     _sys.modules['esp32_i2c_slaves'] = _mod
     _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
     _MPU6050Slave = _mod.MPU6050Slave  # type: ignore[assignment]
+    _BH1750Slave = _mod.BH1750Slave
     _BMP280Slave  = _mod.BMP280Slave   # type: ignore[assignment]
     _DS1307Slave  = _mod.DS1307Slave   # type: ignore[assignment]
     _DS3231Slave  = _mod.DS3231Slave   # type: ignore[assignment]
@@ -3224,6 +3226,12 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                 _mpu_int_attach(sensor_data, slave, s)
                 sensor_data['i2c_addr'] = i2c_addr
                 sensor_data['slave'] = slave
+            elif sensor_type == 'bh1750':
+                i2c_addr = int(s.get('addr', 0x23))
+                slave = _BH1750Slave(s)
+                _i2c_add(gpio, s, slave, i2c_addr)
+                sensor_data['i2c_addr'] = i2c_addr
+                sensor_data['slave'] = slave
             elif sensor_type == 'bmp280':
                 i2c_addr = int(s.get('addr', 0x76))
                 # The part's compiled model when the record carries it
@@ -3586,6 +3594,12 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                     _mpu_int_attach(sensor_data, slave, cmd)
                     sensor_data['i2c_addr'] = i2c_addr
                     sensor_data['slave'] = slave
+                elif sensor_type == 'bh1750':
+                    i2c_addr = int(cmd.get('addr', 0x23))
+                    slave = _BH1750Slave(cmd)
+                    _i2c_add(gpio, cmd, slave, i2c_addr)
+                    sensor_data['i2c_addr'] = i2c_addr
+                    sensor_data['slave'] = slave
                 elif sensor_type == 'bmp280':
                     i2c_addr = int(cmd.get('addr', 0x76))
                     # A part attached while the board runs starts from its
@@ -3663,6 +3677,8 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                     elif stype == 'mpu6050' and slave is not None:
                         # Only what this update names: a value it leaves out
                         # stays where the record or an earlier update put it.
+                        slave.update(**cmd)
+                    elif stype == 'bh1750' and slave is not None:
                         slave.update(**cmd)
                     elif stype == 'bmp280' and slave is not None:
                         # Only what this update names, as above.

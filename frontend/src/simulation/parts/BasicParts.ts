@@ -118,6 +118,16 @@ PartSimulationRegistry.register('slide-switch', {
   },
 });
 
+/** The contact changes the circuit only. Never claim or inject a GPIO. */
+PartSimulationRegistry.register('reed-switch', {
+  attachEvents: (element, _simulator, _getPin, componentId) => {
+    const onChange = () =>
+      emitPropertyChange(componentId, 'closed', (element as HTMLElement & { closed: boolean }).closed);
+    element.addEventListener('change', onChange);
+    return () => element.removeEventListener('change', onChange);
+  },
+});
+
 /**
  * DIP Switch 8 — 8 independent toggle switches
  * Pin layout: 1A-8A on one side, 1B-8B on the other

@@ -2,6 +2,78 @@
   "$comment": "Custom property overrides applied AFTER auto-generation from wokwi-elements. Add entries here to customize controls, add new properties, or change defaults. These survive metadata regeneration. Use `_customComponents` to inject Velxio-only parts not defined in wokwi-elements.",
   "_customComponents": [
     {
+      "id": "neopixel-strip",
+      "tagName": "velxio-neopixel-strip",
+      "name": "WS2812B NeoPixel LED Strip (8 pixels)",
+      "category": "output",
+      "description": "Eight individually addressable WS2812B RGB LEDs in a linear strip. Connect VCC, GND and DIN; send GRB data at 800 kHz. Firmware controls each pixel. Power and data-out propagation are not electrically modeled.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "tags": [
+        "neopixel",
+        "strip",
+        "led strip",
+        "ws2812b",
+        "ws2812",
+        "addressable",
+        "rgb",
+        "8 pixels"
+      ]
+    },
+    {
+      "id": "reed-switch",
+      "tagName": "velxio-reed-switch",
+      "name": "Reed Switch (Magnetic Door Contact)",
+      "category": "input",
+      "description": "Normally-open two-terminal magnetic contact. Click the magnet to close the contact; click again to open it. The contact is passive and non-polar; wire an appropriate pull-up or pull-down. The model does not simulate magnet distance, bounce, hysteresis or contact ratings. GPIO input requires a board using SPICE-driven digital inputs; Linux Raspberry Pi guest GPIO is not supported by this contact model.",
+      "properties": [
+        {
+          "name": "closed",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Magnet near: contact closed"
+        }
+      ],
+      "defaultValues": {
+        "closed": false
+      },
+      "pinCount": 2,
+      "tags": [
+        "reed",
+        "switch",
+        "magnetic",
+        "door",
+        "contact",
+        "sensor",
+        "magnet",
+        "normally open"
+      ],
+      "thumbnail": ""
+    },
+    {
+      "id": "sim800l",
+      "tagName": "velxio-sim800l",
+      "name": "SIM800L (virtual local SMS)",
+      "category": "communication",
+      "description": "Virtual 9600 baud UART AT modem. Text SMS loops back only to +15550000001; no real GSM, calls or network traffic. See SIM800L simulation documentation for supported commands.",
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect x=\"4\" y=\"8\" width=\"56\" height=\"48\" rx=\"4\" fill=\"#9b2028\"/><rect x=\"21\" y=\"17\" width=\"32\" height=\"23\" rx=\"2\" fill=\"#c6c8c4\"/><text x=\"37\" y=\"31\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"7\" fill=\"#333\">SIM800L</text><text x=\"32\" y=\"50\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\" fill=\"white\">LOCAL SMS</text></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "sim800l",
+        "gsm",
+        "uart",
+        "serial",
+        "at",
+        "sms",
+        "virtual",
+        "local"
+      ]
+    },
+    {
       "id": "incandescent-lamp-230v",
       "tagName": "velxio-incandescent-lamp",
       "name": "Incandescent Lamp (220–240 V AC)",
@@ -3027,6 +3099,44 @@
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><path d=\"M8 32 H56 M32 32 V56\" stroke=\"#4caf50\" stroke-width=\"3\" fill=\"none\"/><circle cx=\"32\" cy=\"32\" r=\"7\" fill=\"#4caf50\" stroke=\"#0b3d2e\" stroke-width=\"1.5\"/></svg>"
     },
     {
+      "id": "solenoid-valve-5v",
+      "tagName": "velxio-solenoid-valve-5v",
+      "name": "5V Solenoid Valve",
+      "category": "electromech",
+      "description": "Generic normally-closed 5 V DC solenoid valve, 50 Ω and 50 mH (100 mA nominal). Animated from solved coil current, not flow or pressure. Requires a transistor driver and an external flyback diode across the coil; do not drive directly from a GPIO.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#1a2332\"/><path d=\"M3 31h10m38 0h10\" stroke=\"#cbd5e1\" stroke-width=\"2\"/><rect x=\"13\" y=\"13\" width=\"38\" height=\"35\" rx=\"3\" fill=\"#a16207\"/><path d=\"M20 15v31m8-31v31m8-31v31m8-31v31\" stroke=\"#fbbf24\"/><rect x=\"19\" y=\"49\" width=\"26\" height=\"8\" fill=\"#94a3b8\"/></svg>",
+      "tags": [
+        "solenoid",
+        "valve",
+        "coil",
+        "5v",
+        "electromechanical",
+        "water valve"
+      ]
+    },
+    {
+      "id": "mosfet-driver-2n7000",
+      "tagName": "velxio-mosfet-driver-2n7000",
+      "name": "2N7000 Low-Side Driver",
+      "category": "electromech",
+      "description": "Small low-side 2N7000 driver: SIG through 100 Ω to gate, 100 kΩ gate pull-down, OUT is drain, GND is source. For 5 V GPIO and small loads up to 200 mA; 3.3 V drive is only partly on. Wire load between supply+ and OUT, common grounds, and add a flyback diode across inductive loads. No built-in flyback, current or thermal protection.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 3,
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#1a2332\"/><rect x=\"10\" y=\"8\" width=\"44\" height=\"48\" rx=\"4\" fill=\"#166534\"/><rect x=\"23\" y=\"20\" width=\"18\" height=\"23\" fill=\"#111827\"/><text x=\"32\" y=\"34\" text-anchor=\"middle\" fill=\"white\" font-size=\"6\">2N7000</text><path d=\"M0 20h10M0 44h10m44-12h10\" stroke=\"#cbd5e1\" stroke-width=\"2\"/></svg>",
+      "tags": [
+        "mosfet",
+        "driver",
+        "low side",
+        "2n7000",
+        "switch",
+        "solenoid"
+      ]
+    },
+    {
       "id": "dc-fan",
       "tagName": "velxio-dc-fan",
       "name": "5V DC Fan",
@@ -4318,6 +4428,40 @@
         "negative rail",
         "switched capacitor",
         "voltage inverter"
+      ]
+    },
+    {
+      "id": "bh1750",
+      "tagName": "velxio-bh1750",
+      "name": "BH1750 (Digital Light Sensor)",
+      "category": "sensors",
+      "thumbnail": "",
+      "properties": [
+        {
+          "name": "i2cAddress",
+          "type": "string",
+          "defaultValue": "0x23",
+          "control": "select",
+          "options": [
+            "0x23",
+            "0x5c"
+          ],
+          "label": "I2C address (restart simulation to apply)",
+          "description": "Address strap: 0x23 low, 0x5c high. Stop and restart the simulation after changing it."
+        }
+      ],
+      "defaultValues": {
+        "i2cAddress": "0x23"
+      },
+      "pinCount": 4,
+      "tags": [
+        "sensor",
+        "i2c",
+        "light",
+        "ambient",
+        "illuminance",
+        "lux",
+        "bh1750"
       ]
     }
 ],

@@ -873,6 +873,37 @@ const MAPPERS: Record<string, Mapper> = {
       modelsUsed: new Set(),
     };
   },
+  // Generic 5 V, 100 mA solenoid. DC winding resistance and series
+  // inductance preserve flyback and transient coil current (no hydraulic model).
+  'solenoid-valve-5v': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '+', '-');
+    if (!pins) return null;
+    const mid = `${comp.id}_sense_mid`;
+    const coil = `${comp.id}_coil_mid`;
+    return {
+      cards: [
+        `V_${comp.id}_sense ${pins[0]} ${mid} DC 0`,
+        `R_${comp.id}_coil ${mid} ${coil} 50`,
+        `L_${comp.id}_coil ${coil} ${pins[1]} 50m`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+  // Real 2N7000 model from the existing discrete part, with a series gate
+  // resistor and pull-down. No flyback diode is included in this module.
+  'mosfet-driver-2n7000': (comp, netLookup) => {
+    const input = netLookup('SIG'), out = netLookup('OUT'), gnd = netLookup('GND');
+    if (!input || !out || !gnd) return null;
+    const gate = `${comp.id}_gate`;
+    return {
+      cards: [
+        `R_${comp.id}_gate ${input} ${gate} 100`,
+        `R_${comp.id}_pull ${gate} ${gnd} 100k`,
+        `M_${comp.id} ${out} ${gate} ${gnd} M2N7000`,
+      ],
+      modelsUsed: new Set(['.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p BV=60 Vds=60 Ron=2 Qg=1.5n)']),
+    };
+  },
   'resistor-us': (comp, netLookup) => {
     const pins = twoPin(comp, netLookup, '1', '2');
     if (!pins) return null;
@@ -1972,6 +2003,14 @@ const MAPPERS: Record<string, Mapper> = {
     }
     return cards.length ? { cards, modelsUsed: new Set() } : null;
   },
+  // Normally-open magnetic contact: a passive, non-polar two-terminal switch.
+  'reed-switch': (comp, netLookup) => {
+    const a = netLookup('1');
+    const b = netLookup('2');
+    if (!a || !b) return null;
+    const resistance = flagProperty(comp.properties.closed) ? 0.01 : OPEN_CONTACT_OHMS;
+    return { cards: [`R_${comp.id}_contact ${a} ${b} ${resistance}`], modelsUsed: new Set() };
+  },
   // Slide switch — a 3-terminal SPDT (matching the wokwi-slide-switch element,
   // pins '1','2','3' with '2' the middle/common wiper). The handle sits left at
   // value 0 and right at value 1, so the wiper (pin '2') connects to pin '1' at
@@ -2902,6 +2941,8 @@ export function periodicSourceHz(comp: ComponentForSpice): number | null {
  * registerSpiceMapper.
  */
 const SETTLING_PARTS: Record<string, (comp: ComponentForSpice) => number> = {
+  // 50 mH / 50 ohm = 1 ms; allow five winding time constants.
+  'solenoid-valve-5v': () => 0.005,
   // Nominal MCP100 reset timer: allow time past its 350 ms release point.
   'ic-mcp100-300': () => 0.5,
 };
@@ -2954,6 +2995,7 @@ const HAND_SWITCHES: ReadonlySet<string> = new Set([
   'pushbutton',
   'pushbutton-6mm',
   'slide-switch',
+  'reed-switch',
 ]);
 
 // Overlay seam: a private build registers a part it ships outside the OSS tree

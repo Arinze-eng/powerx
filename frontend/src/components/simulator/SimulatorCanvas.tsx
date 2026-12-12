@@ -127,7 +127,7 @@ const ALIGN_SNAP_PX = 6;
  * `velxio-` element-name variants. Thin two-pin parts are deliberately absent.
  */
 const DISPLAY_BODY_METADATA_RE =
-  /(7segment|led-matrix|max7219|neopixel-matrix|ssd1306|oled|ili9341|lcd1602|lcd2004|led-ring)/i;
+  /(7segment|led-matrix|max7219|neopixel-matrix|neopixel-strip|ssd1306|oled|ili9341|lcd1602|lcd2004|led-ring)/i;
 
 /** Long-press duration for touch context menu (ms). */
 const LONG_PRESS_MS = 500;

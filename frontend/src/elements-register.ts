@@ -14,6 +14,8 @@ import './velxio-elements';
 // double-registration and non-DOM environments).
 import './components/velxio-components/Attiny85Element';
 import './components/velxio-components/Bmp280Element';
+import './components/velxio-components/NeoPixelStripElement';
+import './components/velxio-components/Bh1750Element';
 import './components/velxio-components/DiodeElements';
 import './components/velxio-components/Ds3231Element';
 import './components/velxio-components/EPaperElement';
@@ -34,3 +36,5 @@ import './components/velxio-components/RelayElements';
 import './components/velxio-components/Ssd1306I2cElement';
 import './components/velxio-components/Stm32BluePillElement';
 import './components/velxio-components/TransistorElements';
+
+import './components/velxio-components/Sim800lElement';

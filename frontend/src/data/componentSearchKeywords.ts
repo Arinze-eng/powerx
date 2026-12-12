@@ -23,6 +23,7 @@ const KEYWORDS: Record<string, string> = {
 
   // ── Sensors ─────────────────────────────────────────────────────────────
   dht22: 'temperature humidity sensor dht11 dht weather climate am2302',
+  bh1750: 'ambient light illuminance lux digital sensor i2c photometer',
   bmp280: 'pressure temperature barometer altitude weather sensor i2c bosch',
   'hc-sr04': 'ultrasonic distance sensor sonar ranging proximity obstacle echo trigger',
   'pir-motion-sensor': 'pir motion sensor presence movement infrared hc-sr501',
@@ -60,12 +61,14 @@ const KEYWORDS: Record<string, string> = {
   '7segment': 'seven segment display digit number counter',
   'led-bar-graph': 'led bar graph level meter vu indicator',
   'neopixel-matrix': 'neopixel matrix ws2812 rgb led addressable pixels 8x8',
+  'neopixel-strip': 'neopixel strip ws2812b ws2812 rgb addressable led tape 8 pixels',
   'led-ring': 'led ring neopixel ws2812 rgb addressable circle',
 
   // ── Input ───────────────────────────────────────────────────────────────
   pushbutton: 'push button switch tactile momentary input',
   'pushbutton-6mm': 'push button switch tactile momentary small input',
   'slide-switch': 'slide switch toggle spdt on off',
+  'reed-switch': 'reed switch magnetic door contact sensor normally open magnet',
   'dip-switch-8': 'dip switch toggle settings 8 way',
   potentiometer: 'potentiometer pot knob dial variable resistor analog input trimmer volume',
   'slide-potentiometer': 'slider fader potentiometer analog input linear',

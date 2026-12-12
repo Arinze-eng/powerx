@@ -875,3 +875,80 @@ def test_canonical_ground_alias_rejects_self_and_reversed_duplicate_without_muta
     # GND.2 is still a different physical pad, even though it is also ground.
     good(ws, 'add_wire', from_component_id='uno', from_pin='GND.2',
          to_component_id=led, to_pin='C')
+
+
+def test_actuator_catalogue_and_exact_pad_geometry():
+    import pytest
+    from app.ai.snapshot_tools import _PARTS
+    assert _PARTS['solenoid-valve-5v']['pinCount'] == 2
+    assert _PARTS['mosfet-driver-2n7000']['pinCount'] == 3
+    for kind, pins in [('solenoid-valve-5v', {'+': (0,42), '-': (112,42)}),
+                       ('mosfet-driver-2n7000', {'SIG': (0,20), 'GND': (0,50), 'OUT': (100,35)})]:
+        for pin, (x,y) in pins.items():
+            ws = workspace()
+            cid = good(ws, 'add_component', type=kind, x=400, y=200)['id']
+            good(ws, 'add_wire', from_component_id=cid, from_pin=pin, to_component_id='uno', to_pin='13')
+            ep = json.loads(ws['wires_json'])[-1]['start']
+            assert (ep['x'], ep['y']) == pytest.approx((406+x, 206+y))
+        ws = workspace()
+        cid = good(ws, 'add_component', type=kind, x=400, y=200)['id']
+        assert not call(ws, 'add_wire', from_component_id=cid, from_pin='invalid', to_component_id='uno', to_pin='13')['ok']
+
+
+def test_neopixel_strip_catalog_and_offline_pins():
+    ws = workspace()
+    result = good(ws, 'list_parts', query='ws2812b strip', category='output')
+    assert any(p['id'] == 'neopixel-strip' for p in result['parts'])
+    desc = good(ws, 'describe_part', type='neopixel-strip')
+    assert desc['pins'] == 3
+    strip = good(ws, 'add_component', type='neopixel-strip', x=400, y=200)['id']
+    good(ws, 'add_wire', from_component_id='uno', from_pin='6', to_component_id=strip, to_pin='DIN')
+    end = json.loads(ws['wires_json'])[0]['end']
+    assert (end['x'], end['y']) == (416, 236)
+    before = copy.deepcopy(ws)
+    assert not call(ws, 'add_wire', from_component_id='uno', from_pin='5V', to_component_id=strip, to_pin='DOUT')['ok']
+    assert ws == before
+
+
+def test_reed_catalogue_add_and_wire_real_pins():
+    ws = workspace()
+    assert any(p['id'] == 'reed-switch' for p in good(ws, 'list_parts', query='magnetic door')['parts'])
+    part = good(ws, 'describe_part', type='reed-switch')
+    assert part['pins'] == 2
+    assert 'not supported' in part['description']
+    reed = good(ws, 'add_component', type='reed-switch', x=400, y=250)['id']
+    good(ws, 'add_wire', from_component_id='uno', from_pin='2', to_component_id=reed, to_pin='1')
+    good(ws, 'add_wire', from_component_id=reed, from_pin='2', to_component_id='uno', to_pin='GND.1')
+    wires = json.loads(ws['wires_json'])
+    assert (wires[0]['end']['x'], wires[0]['end']['y']) == (406, 296)
+    assert (wires[1]['start']['x'], wires[1]['start']['y']) == (546, 296)
+    good(ws, 'set_property', component_id=reed, key='closed', value=True)
+    assert json.loads(ws['components_json'])[0]['properties']['closed'] is True
+    before = copy.deepcopy(ws)
+    assert not call(ws, 'add_wire', from_component_id=reed, from_pin='3', to_component_id='uno', to_pin='3')['ok']
+    assert ws == before
+
+
+def test_sim800l_catalogue_and_offline_geometry():
+    from app.ai.snapshot_tools import _pin, ToolError
+    import pytest
+    ws = workspace()
+    assert any(p['id'] == 'sim800l' and p['pins'] == 4
+               for p in good(ws, 'list_parts', query='sim800l', category='communication')['parts'])
+    desc = good(ws, 'describe_part', type='sim800l')
+    assert desc['pins'] == 4 and '+15550000001' in desc['description']
+    for limit in ('same instance', 'real phone', 'GPRS/IP/HTTP', 'power', 'reset', 'overrun'):
+        assert limit in desc['simulation_limits']
+    skill = good(ws, 'read_component_skill')['content']
+    assert 'sim800l | SIM800L' in skill and 'same instance' in skill
+    modem = good(ws, 'add_component', type='sim800l', x=400, y=200)['id']
+    comp = json.loads(ws['components_json'])[0]
+    for name, y in [('VCC', 228), ('GND', 248), ('TX', 268), ('RX', 288)]:
+        pin, reused = _pin(ws, modem, name, [comp], [], [])
+        assert (pin['x'], pin['y'], reused) == (416, y, False)
+    good(ws, 'add_wire', from_component_id='uno', from_pin='1', to_component_id=modem, to_pin='RX')
+    assert json.loads(ws['wires_json'])[0]['end']['y'] == 288
+    for props, pin in [({}, 'rx'), ({'rotation': 90}, 'RX'), ({'pinInfo': []}, 'RX')]:
+        bad = dict(comp, properties=props)
+        with pytest.raises(ToolError):
+            _pin(ws, modem, pin, [bad], [], [])

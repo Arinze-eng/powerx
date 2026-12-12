@@ -20,6 +20,7 @@
 export const WORKER_I2C_MODELS: ReadonlySet<string> = new Set([
   'mpu6050',
   'bmp280',
+  'bh1750',
   'ds1307',
   'ds3231',
   'ssd1306',

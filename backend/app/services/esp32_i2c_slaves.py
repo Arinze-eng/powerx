@@ -2244,3 +2244,52 @@ class I2CWriteSink:
                 self._emit(msg)
                 self._buf = []
             return 0
+
+class BH1750Slave:
+    """Instantaneous BH1750 command model; mirrors the browser bus target."""
+    def __init__(self, record):
+        self.addr = int(record.get('addr', 0x23))
+        self.illumination = float(record.get('illumination', 100))
+        self.powered = False
+        self.mode = 0
+        self.mtreg = 69
+        self.sample = 0
+        self.read_index = 0
+
+    def update(self, /, **inputs):
+        if 'illumination' in inputs:
+            self.illumination = float(inputs['illumination'])
+
+    def measure(self):
+        lux = max(0, self.illumination) if _math.isfinite(self.illumination) else 0
+        factor = 2 if self.mode in (0x11, 0x21) else 1
+        self.sample = min(65535, int(lux * 1.2 * self.mtreg / 69 * factor))
+
+    def handle_event(self, event):
+        if event == I2C_START_RECV:
+            if self.powered and self.mode in (0x10, 0x11, 0x13):
+                self.measure()
+            self.read_index = 0
+        elif (event & 0xff) == I2C_WRITE:
+            cmd = (event >> 8) & 0xff
+            if cmd == 0:
+                self.powered, self.mode = False, 0
+            elif cmd == 1:
+                self.powered = True
+            elif cmd == 7:
+                if self.powered:
+                    self.sample = 0
+            elif cmd & 0xf8 == 0x40:
+                self.mtreg = (self.mtreg & 0x1f) | ((cmd & 7) << 5)
+            elif cmd & 0xe0 == 0x60:
+                self.mtreg = (self.mtreg & 0xe0) | (cmd & 0x1f)
+            elif cmd in (0x10, 0x11, 0x13, 0x20, 0x21, 0x23):
+                self.powered, self.mode = True, cmd
+                self.measure()
+                if cmd >= 0x20:
+                    self.powered = False
+        elif event == I2C_READ:
+            result = (self.sample >> 8) if self.read_index % 2 == 0 else self.sample
+            self.read_index += 1
+            return result & 0xff
+        return 0

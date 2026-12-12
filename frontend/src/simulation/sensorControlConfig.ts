@@ -266,6 +266,13 @@ export const SENSOR_CONTROLS: Record<string, SensorControlDef> = {
     defaultValues: { temperature: 25, humidity: 50 },
   },
 
+  bh1750: {
+    title: 'BH1750 Ambient Light',
+    controls: [{ type: 'slider', key: 'illumination', label: 'Illumination', min: 0,
+      max: 54612, step: 1, unit: 'lx', defaultValue: 100, formatValue: oneDecimal }],
+    defaultValues: { illumination: 100 },
+  },
+
   // ── BMP280 Barometric Pressure + Temperature ───────────────────────────────
   bmp280: {
     title: 'BMP280 Barometric Pressure Sensor',
