@@ -55,7 +55,7 @@ operations with no server implementation:
 Consequence: the "write" class in this design is mostly device or session
 effects, not project edits. A browser write that changes the project would make
 the editor diverge from the server snapshot. That needs its own reconciliation
-design (section 8, question 1). It is out of scope here.
+design (section 12, question 1). It is out of scope here.
 
 ## 3. Classes
 
@@ -85,7 +85,7 @@ Reads, built now (this is the current behavior, expressed as registry entries):
 | `inspect_waveform` | read | `_valid_browser_analog_args` | same | up to 4 signals, up to 256 points each |
 
 Session and device writes, proposed but not yet exposed. Each needs a decision
-(section 8, question 2):
+(section 12, question 2):
 
 | Tool | Class | Effect | Schema proposal |
 |---|---|---|---|
@@ -165,7 +165,7 @@ the runtime-baud rebase that existing steps do is not applied.
   capped at 512 bytes including encoding.
 - Result: `serial` at most 8000 bytes, `error` at most 1000 bytes (as today).
 - Job state: `MAX_STATE` (3,000,000) is still checked in `_browser_tool_checkpoint`.
-- Proposed new limit: at most 20 browser tool steps per job, so a looping model
+- Proposed new limit (section 12, question 4): at most 20 browser tool steps per job, so a looping model
   cannot make a job wait on the browser indefinitely. Not built yet.
 
 ## 9. Failure handling
@@ -214,7 +214,7 @@ write against a real Uno simulation.
 2. Add the confirm and decline endpoints with the digest check, behind a flag
    that is off by default. Tests for the backend rules.
 3. Add the confirm card and dispatch in the panel. Frontend tests.
-4. Enable only the session writes the user chose in section 8, question 2.
+4. Enable only the session writes chosen in section 12, question 2.
 5. Real-browser verification, then commit and push.
 
 Rollback: flag off restores the current behavior, where unknown or write
@@ -233,5 +233,5 @@ operations are refused.
    "always allow this tool", weakens the confirm and is not proposed.
 4. **Per-job browser step cap.** Proposal: 20. Confirm the number.
 
-Until 1 and 2 are answered, the build stops at step 1 of section 11, which has
-no behavior change.
+Step 1 has no behavior change and can start now. Steps 2 to 4 wait for answers to
+questions 1, 2 and 4.
