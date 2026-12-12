@@ -340,8 +340,6 @@ export function AssistantPanel() {
   // Keep local state through polling. Never retry an uncertain claim or result,
   // and never repeat a claimed browser operation.
   const browserAttempt = useRef<{ key: string; lease?: string; result?: AssistantBrowserResult; done?: boolean; resultDeadline?: number } | null>(null);
-  // Presence renewal for a parked step: the server stops the job when no browser renews it.
-  const browserPresence = useRef<{ key: string; at: number; inflight?: boolean } | null>(null);
 
   const history = useRef<ChatMessage[]>([]);
   const sharedHistory = useAssistantHistoryStore((state) => state.history);
@@ -667,17 +665,6 @@ export function AssistantPanel() {
             return;
           }
           const key = JSON.stringify([id, step.id, step.revision]);
-          // Renew presence while the linked browser can still act on this parked step.
-          // Fire-and-forget: a failure clears the throttle so the next poll retries.
-          const now = performance.now();
-          const presence = browserPresence.current;
-          if (presence?.key !== key || now - presence.at >= 10_000) {
-            const entry = { key, at: now };
-            browserPresence.current = entry;
-            assistantJobsApi.presenceBrowserStep(id, step, owner).catch(() => {
-              if (browserPresence.current === entry) browserPresence.current = null;
-            });
-          }
           const stepCurrent = () => ownerMatches() && activeBrowserKey === JSON.stringify([id, step]) && browserCancelJob.current !== id && linked();
           let attempt = browserAttempt.current;
           if (attempt?.key !== key) attempt = null;

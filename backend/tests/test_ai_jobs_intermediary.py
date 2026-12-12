@@ -486,7 +486,7 @@ def test_intermediary_job_browser_handoff(monkeypatch):
             assert json.loads(persisted["context"])[jobs._EXECUTION_LOCATION] == "intermediary"
             assert persisted["intermediary"] and persisted["phase"] == "waiting_browser"
             assert persisted["revision"] == step["revision"] and persisted["lease_token"] is None
-            assert 59 < (persisted["lease_until"] - persisted["updated_at"]).total_seconds() <= 62
+            assert 24 * 3600 - 2 < (persisted["lease_until"] - persisted["updated_at"]).total_seconds() <= 24 * 3600 + 2
             assert simulate not in offered[0][1] and simulate in offered[1][1]
             assert "does not run simulations" in offered[1][0][0]["content"]
             assert await jobs._claim(pool) is None
@@ -558,28 +558,25 @@ def test_intermediary_job_browser_handoff(monkeypatch):
             interrupted = json.loads(terminal["messages"][-2]["content"])
             assert not interrupted["ok"] and "not retried" in interrupted["error"]
 
-            # A linked browser keeps a parked step alive by presence renewal. Stale,
-            # foreign, malformed and claimed presence is refused.
+            # A parked step with no browser waits, it does not stop. Nothing is
+            # offered to the worker while the wait is live; a linked browser claims
+            # it with the exact step and revision, and a stale or foreign claim is refused.
             location = "intermediary"
             uri, present_step = await park(call(simulate, "present"))
             present_id = uri.rsplit("/", 1)[-1]
             present_body = {"step_id": present_step["id"], "revision": present_step["revision"]}
-            presence = uri + "/browser-step/presence"
-            assert (await client.post(presence, json={**present_body, "revision": "0" * 32})).status_code == 409
-            assert (await client.post(presence, json={**present_body, "step_id": "1" * 32})).status_code == 409
-            assert (await client.post(presence, json=present_body, headers={"X-Owner": outsider})).status_code == 404
-            assert (await client.post(presence, json={"step_id": present_step["id"]})).status_code == 422
-            await pool.execute("UPDATE powerx_ai_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", present_id)
-            renewed = await client.post(presence, json=present_body)
-            assert renewed.status_code == 200 and renewed.json() == {"ok": True, "expires_in": 60}
             assert await jobs._claim(pool) is None
+            assert (await client.get(uri)).json()["status"] == "waiting_browser"
+            assert (await client.post(uri + "/browser-step/claim", json={**present_body, "revision": "0" * 32})).status_code == 409
+            assert (await client.post(uri + "/browser-step/claim", json={**present_body, "step_id": "1" * 32})).status_code == 409
+            assert (await client.post(uri + "/browser-step/claim", json=present_body, headers={"X-Owner": outsider})).status_code == 404
             claim = await client.post(uri + "/browser-step/claim", json=present_body)
             assert claim.status_code == 200
-            assert (await client.post(presence, json=present_body)).status_code == 409
+            assert (await client.post(uri + "/browser-step/claim", json=present_body)).status_code == 409
             assert (await client.post(uri + "/cancel")).json()["status"] == "cancelled"
 
-            # An unclaimed offer expires after 60s without presence. The job stops
-            # with a reason, no model call is made, and the claim is not given out.
+            # An unclaimed offer expires after the 24h wait. The job stops with a
+            # reason, no model call is made, and the claim is not given out.
             location = "intermediary"
             uri, expired_step = await park(call(simulate, "expired"))
             expired_id = uri.rsplit("/", 1)[-1]
@@ -594,7 +591,7 @@ def test_intermediary_job_browser_handoff(monkeypatch):
             await jobs._run_job(pool, claimed)
             assert len(offered) == offered_before
             stopped = (await client.get(uri)).json()
-            assert stopped["status"] == "failed" and stopped["error"] == jobs._BROWSER_ABSENT
+            assert stopped["status"] == "failed" and stopped["error"] == jobs._BROWSER_TIMEOUT
             assert "browser_step" not in stopped
             assert await jobs._claim(pool) is None
 
@@ -617,7 +614,7 @@ def test_intermediary_job_browser_handoff(monkeypatch):
                 "revision": legacy_step["revision"]})).status_code == 409
             await work()
             legacy = (await client.get(uri)).json()
-            assert legacy["status"] == "failed" and legacy["error"] == jobs._BROWSER_ABSENT
+            assert legacy["status"] == "failed" and legacy["error"] == jobs._BROWSER_TIMEOUT
 
             # A revocation committed while claim is waiting for the user row
             # must win before the claim can return an execution token.

@@ -94,7 +94,7 @@ def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = Fals
                     ' The external board worker also compiles classic ESP32 DevKit, ESP32-S3 and ESP32-C3 using the selected ESP32 compiler.'
                     if external and not intermediary else '') + (
                     ' In Intermediary mode, ESP32 Arduino boards are compiled only by a linked browser GitHub Actions handoff: '
-                    'it runs no simulation and needs an open browser, otherwise the job stops.'
+                    'it runs no simulation and waits for a linked browser to run it.'
                     if intermediary else ('' if external else ' ESP32 requires a separately configured external worker.')))
         elif tool['function']['name'] == 'install_library':
             tool['function']['description'] = (
@@ -121,7 +121,7 @@ def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = Fals
             available.append({'type': 'function', 'function': {
                 'name': BROWSER_SIMULATION_TOOL_NAME,
                 'description': ('Request a basic, bounded run and serial observation in the live browser for the active Arduino Uno, Nano, or Mega. Other boards, including ESP32, are not supported. '
-                                'While a linked browser is open the job waits for it; if none is open the job stops. '
+                                'The job waits for a linked browser to run it, up to 24 hours; the user can cancel. '
                                 'Returns serial observations only: no electrical measurements, interactive controls, '
                                 'or proof of correctness or safety.'),
                 'parameters': {'type': 'object', 'properties': {

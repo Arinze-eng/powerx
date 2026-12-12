@@ -42,7 +42,7 @@ def test_intermediary_only_offers_bounded_browser_simulation_after_skill(monkeyp
         'required': [], 'additionalProperties': False,
     }
     assert 'live browser' in browser_sim['description']
-    assert 'if none is open the job stops' in browser_sim['description']
+    assert 'waits for a linked browser' in browser_sim['description']
     assert 'serial observations only' in browser_sim['description']
     assert 'proof' in browser_sim['description']
 

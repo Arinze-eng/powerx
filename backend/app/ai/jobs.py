@@ -61,12 +61,12 @@ _ESP_BOARD_KINDS = frozenset({"esp32", "esp32-devkit-c-v4", "esp32-cam", "wemos-
                               "xiao-esp32-c3", "aitewinrobot-esp32c3-supermini"})
 _ESP_STEP_KIND = "esp_compile_v1"
 _ESP_RETRY_BLOCKED = "An earlier browser operation may have started or finished; ESP compilation will not be repeated in this job. Start a new job to retry."
-# A parked browser step stays pending only while a linked browser keeps renewing
-# it (presence). Without renewal the job stops; it is not fed back as a tool result.
-_BROWSER_PRESENCE_SECONDS = 60
+# A parked browser step waits for a linked browser to claim it, for at most this
+# long; the user can cancel the job at any time. Nothing runs during the wait.
+_BROWSER_WAIT_SECONDS = 24 * 60 * 60
 _BROWSER_UNCLAIMED = "Browser simulation offer expired without being claimed; it was not run."
-_BROWSER_ABSENT = ("Stopped: no linked browser was open to run a required browser step, so the assistant stopped. "
-                   "Open the linked editor and start a new job to retry.")
+_BROWSER_TIMEOUT = ("Stopped: no linked browser ran the required browser step within 24 hours, so nothing ran. "
+                    "Open the linked editor and start a new job to retry.")
 _ESP_COMPILE_STEP_SECONDS = 1
 _BROWSER_INTERRUPTED = "Browser simulation was interrupted or its result was not received. It was not retried automatically."
 _BROWSER_RESULT_TOO_LARGE = "The browser simulation result did not fit the remaining job state budget."
@@ -567,7 +567,7 @@ async def _browser_step_update(job_id, owner_id, body, *, claim):
                     lease_token, lease_until>clock_timestamp() AS lease_live,
                     COALESCE(lease_until, updated_at + ($3 * interval '1 second')) > clock_timestamp() AS offer_live,
                     browser_step, {fields}
-                    FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid FOR UPDATE""", job_id, owner_id, _BROWSER_PRESENCE_SECONDS)
+                    FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid FOR UPDATE""", job_id, owner_id, _BROWSER_WAIT_SECONDS)
                 if not row:
                     raise HTTPException(404, "Job not found.")
                 await _require_job_access(conn, owner_id, lock=True)
@@ -592,7 +592,7 @@ async def _browser_step_update(job_id, owner_id, body, *, claim):
                         lease_until=clock_timestamp()+($4 * interval '1 second'), updated_at=now()
                         WHERE id=$1 AND owner_id=$2::uuid AND lease_token IS NULL
                         AND COALESCE(lease_until, updated_at + ($5 * interval '1 second')) > clock_timestamp()
-                        RETURNING id""", job_id, owner_id, token, lease_seconds, _BROWSER_PRESENCE_SECONDS)
+                        RETURNING id""", job_id, owner_id, token, lease_seconds, _BROWSER_WAIT_SECONDS)
                     if not claimed:
                         raise HTTPException(409, "Browser step offer expired.")
                     return {"lease_token": token, "lease_seconds": lease_seconds}
@@ -634,42 +634,6 @@ async def claim_browser_step(job_id: str, request: Request, user: dict = Depends
     return await _browser_step_update(job_id, str(user["id"]), body, claim=True)
 
 
-@router.post("/{job_id}/browser-step/presence")
-async def browser_step_presence(job_id: str, request: Request, user: dict = Depends(require_user)):
-    """A linked browser renews a parked, unclaimed step; without renewal the job stops."""
-    body = await _read_browser_step_body(request, 1024)
-    if body.keys() != {"step_id", "revision"} or not all(map(_browser_hex, body.values())):
-        raise HTTPException(422, "Invalid browser step presence.")
-    owner_id = str(user["id"])
-    try:
-        await ensure_schema()
-        if not _handoff_schema:
-            raise HTTPException(503, "Browser handoff requires a database migration.")
-        async with (await _pool()).acquire() as conn:
-            async with conn.transaction():
-                row = await conn.fetchval("SELECT 1 FROM powerx_ai_jobs WHERE id=$1 AND owner_id=$2::uuid FOR UPDATE",
-                                          job_id, owner_id)
-                if not row:
-                    raise HTTPException(404, "Job not found.")
-                await _require_job_access(conn, owner_id, lock=True)
-                renewed = await conn.fetchval("""UPDATE powerx_ai_jobs SET
-                    lease_until=clock_timestamp()+($4 * interval '1 second')
-                    WHERE id=$1 AND owner_id=$2::uuid AND status='waiting_browser' AND phase='waiting_browser'
-                    AND intermediary AND NOT cancel_requested AND lease_token IS NULL
-                    AND browser_step->>'id'=$3 AND md5(workspace::text)=$5
-                    RETURNING id""", job_id, owner_id, body["step_id"], _BROWSER_PRESENCE_SECONDS, body["revision"])
-                if not renewed:
-                    raise HTTPException(409, "Browser step is no longer pending.")
-                return {"ok": True, "expires_in": _BROWSER_PRESENCE_SECONDS}
-    except JobAccessDenied as exc:
-        raise HTTPException(403, str(exc)) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        log.exception("Could not renew AI browser step presence")
-        raise HTTPException(503, "Job database is unavailable.") from exc
-
-
 @router.post("/{job_id}/browser-step/result")
 async def complete_browser_step(job_id: str, request: Request, user: dict = Depends(require_user)):
     body = await _read_browser_step_body(request, 64 * 1024)
@@ -696,7 +660,7 @@ async def _claim(pool):
         phase=CASE WHEN j.status='waiting_browser' AND j.lease_token IS NULL
                    THEN 'browser_offer_expired' ELSE j.phase END,
         lease_until=now()+($2 * interval '1 second'), updated_at=now()
-        FROM candidate c WHERE j.id=c.id RETURNING j.*''', token, LEASE_SECONDS, _BROWSER_PRESENCE_SECONDS)
+        FROM candidate c WHERE j.id=c.id RETURNING j.*''', token, LEASE_SECONDS, _BROWSER_WAIT_SECONDS)
     return dict(row) if row else None
 
 
@@ -723,7 +687,7 @@ async def _save(pool, job: dict, *, library_commit=False, spec_commit=False, **f
             expr = f"CASE WHEN cancel_requested THEN {cancelled} ELSE {expr} END"
         assignments.append(f"{key}={expr}")
     if waiting:
-        args.append(_BROWSER_PRESENCE_SECONDS)
+        args.append(_BROWSER_WAIT_SECONDS)
         assignments.extend(("lease_token=NULL", f"lease_until=CASE WHEN cancel_requested THEN NULL ELSE clock_timestamp()+(${len(args)} * interval '1 second') END"))
     extra_fence = ''
     if library_commit or spec_commit:
@@ -1324,7 +1288,7 @@ _INTERMEDIARY_PROMPT = (
     "A successful ESP compile report is not a successful simulation. Linux Raspberry Pi boards are unsupported. "
     "The linked browser must support the board and finish within the lease; older browsers or slow builds may be unavailable or time out. "
     "When a required browser step cannot run on the server, use the matching browser tool instead of reporting that the operation cannot be done. "
-    "While a linked browser stays open the job pauses for that step; if no linked browser is open the job stops with a reason and nothing ran. "
+    "The job pauses for that step until a linked browser runs it, for up to 24 hours; the user can cancel at any time. "
     "Never describe a browser step as performed unless its report was received. "
     "After a failed or uncertain Pico execution or any attempted ESP build, do not request another build in this job; ask the user to start a new job to retry. "
     "Use read_live_measurements for a browser-reported last live snapshot; it does not solve the circuit. "
@@ -1375,10 +1339,10 @@ async def _execute(pool, job):
             await _save(pool, job, status="failed", phase="done", error=str(exc))
             return
         if job["phase"] == "browser_offer_expired":
-            # No linked browser kept this step present, so nothing ran. The job
-            # stops with a reason instead of letting the model continue without it.
+            # No linked browser claimed this step within the wait, so nothing ran.
+            # The job stops with a reason instead of letting the model continue without it.
             # The worker claim durably records this in phase, surviving a crash.
-            await _save(pool, job, status="failed", phase="done", browser_step=None, error=_BROWSER_ABSENT)
+            await _save(pool, job, status="failed", phase="done", browser_step=None, error=_BROWSER_TIMEOUT)
             return
         if job["phase"] == "waiting_browser":
             # A claimed browser may have run; its outcome is unknown, so it is not retried.
