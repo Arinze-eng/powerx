@@ -34,7 +34,7 @@ const PIN_INFO = [
   { name: 'VCC', x: 70.5, y: PIN_Y, number: 4, signals: [{ type: 'power', signal: 'VCC' }] },
 ];
 
-class Bmp280Element extends HTMLElement {
+export class Bmp280Element extends HTMLElement {
   readonly pinInfo = PIN_INFO;
 
   constructor() {
@@ -69,3 +69,14 @@ class Bmp280Element extends HTMLElement {
 if (!customElements.get('velxio-bmp280')) {
   customElements.define('velxio-bmp280', Bmp280Element);
 }
+
+// Separate class: customElements forbids registering a constructor twice.
+class Bme280Element extends Bmp280Element {
+  constructor() {
+    super();
+    const image = this.shadowRoot?.querySelector('image');
+    image?.setAttribute('href', '/component-svgs/bmp280.svg?v=2');
+    image?.insertAdjacentHTML('afterend', '<rect x="8" y="78" width="42" height="10" fill="#172952"/><text x="9" y="86" fill="white" font-size="7" font-family="monospace">BME280</text>');
+  }
+}
+if (!customElements.get('velxio-bme280')) customElements.define('velxio-bme280', Bme280Element);

@@ -268,8 +268,19 @@ export const SENSOR_CONTROLS: Record<string, SensorControlDef> = {
 
   bh1750: {
     title: 'BH1750 Ambient Light',
-    controls: [{ type: 'slider', key: 'illumination', label: 'Illumination', min: 0,
-      max: 54612, step: 1, unit: 'lx', defaultValue: 100, formatValue: oneDecimal }],
+    controls: [
+      {
+        type: 'slider',
+        key: 'illumination',
+        label: 'Illumination',
+        min: 0,
+        max: 54612,
+        step: 1,
+        unit: 'lx',
+        defaultValue: 100,
+        formatValue: oneDecimal,
+      },
+    ],
     defaultValues: { illumination: 100 },
   },
 
@@ -301,6 +312,16 @@ export const SENSOR_CONTROLS: Record<string, SensorControlDef> = {
       },
     ],
     defaultValues: { temperature: 24, pressure: 1013.25 },
+  },
+
+  bme280: {
+    title: 'BME280 Environmental Sensor',
+    controls: [
+      { type: 'slider', key: 'temperature', label: 'Temperature', min: -40, max: 85, step: 1, unit: '°C', defaultValue: 24, formatValue: oneDecimal },
+      { type: 'slider', key: 'pressure', label: 'Pressure', min: 300, max: 1100, step: 0.25, unit: 'hPa', defaultValue: 1013.25, formatValue: twoDecimal },
+      { type: 'slider', key: 'humidity', label: 'Relative humidity', min: 0, max: 100, step: 1, unit: '%RH', defaultValue: 50, formatValue: oneDecimal },
+    ],
+    defaultValues: { temperature: 24, pressure: 1013.25, humidity: 50 },
   },
 
   // ── DS3231 RTC (on-chip temperature sensor) ────────────────────────────────

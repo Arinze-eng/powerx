@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { RadioSession } from '../simulation/parts/RadioSession';
+import { AUTH_CHANGED } from '../components/assistant/assistantTaskStatus';
 import type { ProjectVisibility } from '../services/projectService';
 
 interface CurrentProject {
@@ -21,6 +23,8 @@ interface ProjectState {
    * same workspace a new id (Pro saves a copy of a project it may not write).
    */
   workspaceVersion: number;
+  radioSession: RadioSession;
+  resetRadioSession: () => void;
   bumpWorkspaceVersion: () => void;
   /**
    * Gallery example currently loaded in the editor (null when the workspace
@@ -40,18 +44,33 @@ interface ProjectState {
 export const useProjectStore = create<ProjectState>((set) => ({
   currentProject: null,
   workspaceVersion: 0,
+  radioSession: new RadioSession(),
+  resetRadioSession: () =>
+    set((state) => {
+      state.radioSession.dispose();
+      return { radioSession: new RadioSession() };
+    }),
   currentExampleId: null,
   // Loading a real project supersedes the example context.
   setCurrentProject: (project) => set({ currentProject: project, currentExampleId: null }),
-  bumpWorkspaceVersion: () => set((state) => ({ workspaceVersion: state.workspaceVersion + 1 })),
+  bumpWorkspaceVersion: () =>
+    set((state) => {
+      state.radioSession.dispose();
+      return { workspaceVersion: state.workspaceVersion + 1, radioSession: new RadioSession() };
+    }),
   // Also drops the example context: every caller (new project, blank
   // workspace, logout cleanup) means "this workspace is no longer that".
   // loadExample re-stamps its id right after calling this.
-  clearCurrentProject: () => set((state) => ({
-    currentProject: null,
-    currentExampleId: null,
-    workspaceVersion: state.workspaceVersion + 1,
-  })),
+  clearCurrentProject: () =>
+    set((state) => {
+      state.radioSession.dispose();
+      return {
+        currentProject: null,
+        currentExampleId: null,
+        workspaceVersion: state.workspaceVersion + 1,
+        radioSession: new RadioSession(),
+      };
+    }),
   setCurrentExampleId: (id) => set({ currentExampleId: id }),
   setVisibility: (next) =>
     set((s) => {
@@ -72,3 +91,12 @@ export const useProjectStore = create<ProjectState>((set) => ({
       };
     }),
 }));
+
+// Token changes include logout/login; storage covers a different tab changing account.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener(AUTH_CHANGED, () => useProjectStore.getState().resetRadioSession());
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'powerx.auth.token' || event.key === null)
+      useProjectStore.getState().resetRadioSession();
+  });
+}

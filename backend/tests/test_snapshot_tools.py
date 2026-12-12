@@ -937,11 +937,14 @@ def test_sim800l_catalogue_and_offline_geometry():
                for p in good(ws, 'list_parts', query='sim800l', category='communication')['parts'])
     desc = good(ws, 'describe_part', type='sim800l')
     assert desc['pins'] == 4 and '+15550000001' in desc['description']
+    assert any(p['name'] == 'phoneNumber' and p['default'] == '+15550000001' for p in desc['properties'])
+    assert 'unique phoneNumber' in desc['simulation_limits']
     for limit in ('same instance', 'real phone', 'GPRS/IP/HTTP', 'power', 'reset', 'overrun'):
         assert limit in desc['simulation_limits']
     skill = good(ws, 'read_component_skill')['content']
     assert 'sim800l | SIM800L' in skill and 'same instance' in skill
     modem = good(ws, 'add_component', type='sim800l', x=400, y=200)['id']
+    assert good(ws, 'set_property', component_id=modem, key='phoneNumber', value='+15550000002')['value'] == '+15550000002'
     comp = json.loads(ws['components_json'])[0]
     for name, y in [('VCC', 228), ('GND', 248), ('TX', 268), ('RX', 288)]:
         pin, reused = _pin(ws, modem, name, [comp], [], [])
@@ -952,3 +955,27 @@ def test_sim800l_catalogue_and_offline_geometry():
         bad = dict(comp, properties=props)
         with pytest.raises(ToolError):
             _pin(ws, modem, pin, [bad], [], [])
+
+
+def test_ble_uart_catalogue_skill_and_geometry():
+    from app.ai.snapshot_tools import _pin, _PARTS, ToolError
+    from pathlib import Path
+    import pytest
+    ws = workspace()
+    kind = 'ble-uart-virtual'
+    public = json.loads((Path(__file__).resolve().parents[2] / 'frontend/public/components-metadata.json').read_text())
+    meta = next(p for p in public['components'] if p['id'] == kind)
+    assert _PARTS[kind] == meta
+    assert any(p['id'] == kind and p['pins'] == 4 for p in good(ws, 'list_parts', query='ble-uart', category='communication')['parts'])
+    desc = good(ws, 'describe_part', type=kind)
+    assert 'no real BLE' in desc['simulation_limits']
+    skill = good(ws, 'read_component_skill')['content']
+    assert 'ble-uart-virtual' in skill and 'AT+SEND' in skill
+    part = good(ws, 'add_component', type=kind, x=400, y=200)['id']
+    comp = json.loads(ws['components_json'])[0]
+    for name, y in [('VCC', 228), ('GND', 248), ('TX', 268), ('RX', 288)]:
+        pin, reused = _pin(ws, part, name, [comp], [], [])
+        assert (pin['x'], pin['y'], reused) == (416, y, False)
+    good(ws, 'add_wire', from_component_id='uno', from_pin='1', to_component_id=part, to_pin='RX')
+    with pytest.raises(ToolError):
+        _pin(ws, part, 'rx', [comp], [], [])

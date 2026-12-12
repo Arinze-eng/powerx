@@ -24,6 +24,7 @@ const KEYWORDS: Record<string, string> = {
   // ── Sensors ─────────────────────────────────────────────────────────────
   dht22: 'temperature humidity sensor dht11 dht weather climate am2302',
   bh1750: 'ambient light illuminance lux digital sensor i2c photometer',
+  bme280: 'humidity pressure temperature barometer altitude weather sensor i2c bosch',
   bmp280: 'pressure temperature barometer altitude weather sensor i2c bosch',
   'hc-sr04': 'ultrasonic distance sensor sonar ranging proximity obstacle echo trigger',
   'pir-motion-sensor': 'pir motion sensor presence movement infrared hc-sr501',

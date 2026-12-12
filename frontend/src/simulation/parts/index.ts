@@ -21,3 +21,11 @@ import './FanPart';
 import './runtimeBurnout';
 
 import './SolenoidValvePart';
+
+import './MotorLoadPart';
+
+import './Mfrc522Part';
+
+import './Sx1276Part';
+
+import './BleUartPart';

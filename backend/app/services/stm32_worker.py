@@ -199,9 +199,12 @@ def main() -> None:
             # owner/bus/wire map. Never attach an unwired phantom sensor.
             _log('BH1750 disabled on STM32: I2C wire/bus mapping unavailable')
             return False
+        elif stype == 'bme280':
+            # Like BH1750, this must not answer on an address-global bus:
+            # records can describe parts not wired to this board or this bus.
+            _log('BME280 disabled on STM32: I2C wire/bus mapping unavailable')
+            return False
         elif stype == 'bmp280':
-            # The part's compiled model when the record carries it
-            # (buses/models/bmp280.c), the twin otherwise, at the panel's values.
             addr = int(s.get('addr', 0x76))
             _i2c_slaves[addr] = _bmp280_slave(s)
         elif stype in ('ds1307', 'ds3231'):
@@ -399,7 +402,7 @@ def main() -> None:
                     stype = rec.get('sensor_type', '')
                     slave = _i2c_slaves.get(addr)
                     try:
-                        if stype == 'bmp280' and slave is not None:
+                        if stype in ('bmp280', 'bme280') and slave is not None:
                             # Only what this update names, as for the MPU-6050.
                             slave.update(**cmd)
                         elif stype == 'mpu6050' and slave is not None and hasattr(slave, 'update'):

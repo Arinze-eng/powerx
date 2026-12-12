@@ -147,3 +147,6 @@ if (import.meta.env.DEV) {
     };
   });
 }
+
+import './components/velxio-components/Sx1276Element';
+import './components/velxio-components/BleUartElement';

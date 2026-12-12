@@ -364,7 +364,7 @@ Format: id | name | category, then the description, pins and properties. Use the
 - sim800l | SIM800L (virtual local SMS) | communication
   pins: VCC, GND, TX, RX
   properties: none
-  Virtual 9600 baud 8N1 UART AT model: cross board TX to RX and board RX to TX, with common GND. SMS text mode loops back only to +15550000001 in the same instance; no inter-device messages, real GSM, calls, GPRS/IP/HTTP or network traffic. Status is simulated; no PDU mode; power, logic levels, current and antenna are not modeled. Eight messages maximum, up to 160 ASCII characters each; reset, stop or removal clears the inbox. The bounded UART response queue may drop responses on overrun. See docs/simulation/sim800l.md for the exact command subset and limits.
+  Virtual 9600 baud 8N1 UART AT model: cross board TX to RX and board RX to TX, with common GND. Set a unique phoneNumber property per modem (international +digits) for in-memory SMS between running instances in the same editor runtime. The default +15550000001 loops back to the same instance. Duplicate or invalid numbers block peer delivery; no real GSM, calls, GPRS/IP/HTTP or network traffic. Status is simulated; no PDU mode; power, logic levels, current and antenna are not modeled. Eight messages maximum, up to 160 ASCII characters each; reset, stop or removal clears the inbox. The bounded UART response queue may drop responses on overrun. See docs/simulation/sim800l.md for the exact command subset and limits.
 - gps-neo6m | GPS NEO-6M | sensors
   pins: VCC, RX, TX, GND
   properties:
@@ -372,6 +372,11 @@ Format: id | name | category, then the description, pins and properties. Use the
     - lng (number, default -3.7038): Longitude in decimal degrees (negative = west)
     - altitude (number, default 667): Altitude above mean sea level (m)
     - speed (number, default 0): Speed over ground (knots)
+  Reflective sensor; power VCC 3–5.5 V and GND. OUT is active LOW when distance <= threshold. Virtual distance 0–100 cm, threshold 2–30 cm.
+  pins: VCC, GND, OUT
+  properties:
+    - distance (number, default 100, range 0..100): Object distance in cm
+    - threshold (number, default 20, range 2..30): Detection threshold in cm
 - hc-sr04 | HC-SR04 | sensors
   pins: VCC, TRIG, ECHO, GND
   properties: none
@@ -408,7 +413,8 @@ Format: id | name | category, then the description, pins and properties. Use the
   pins: VCC, OUT, GND
   properties: none
 - bh1750 | BH1750 (Digital Light Sensor) | sensor | I2C SDA/SCL, 0x23 or 0x5c; illumination in lux via Sensors panel; stop and restart simulation after address change; STM32 emulation disabled
-- bmp280 | BMP280 (Pressure + Temp) | sensor
+- bmp280 | BMP280 (Pressure + Temp; no humidity) | sensor
+- bme280 | BME280 (Temperature + Pressure + Humidity) | sensor; I2C SDA/SCL, VCC/GND; address 0x76 or 0x77
   pins: SDA, SCL, GND, VCC
   properties:
     - i2cAddress (string, default 0x76, one of 0x76|0x77): I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second…
@@ -984,6 +990,10 @@ Format: id | name | category, then the description, pins and properties. Use the
   pins: 1, 2
   properties:
     - value (string, default 1m)
+  Powered 3–5.5 V module with current limiting. Connect VCC and GND and drive SIG from an MCU. Firmware supplies its timing; local line hosts only.
+  pins: VCC, GND, SIG
+  properties:
+    - channel (string, default ): Optional IR air channel
 - ir-receiver | IR Receiver | passive
   pins: GND, VCC, DAT
   properties:
@@ -1164,3 +1174,11 @@ Format: id | name | category, then the description, pins and properties. Use the
   Pads + and -; 5 V, 50 ohm/50 mH coil, 100 mA nominal. Normally closed; use a driver and external flyback diode, not GPIO directly.
 - mosfet-driver-2n7000 | 2N7000 Low-Side Driver | electromech
   Pads SIG, GND, OUT. Connect load between supply+ and OUT, source and controller grounds together, GPIO to SIG. 5 V GPIO preferred; 3.3 V only partly turns on; max 200 mA device rating. External flyback diode required across inductive load (cathode to supply+).
+
+- dc-motor-5v | 5V DC Motor | motors
+- water-pump-5v | 5V Water Pump | motors
+  Both have + and - terminals and illustrative 5 V series RL equivalents (motor 62.5 ohm/20 mH, pump 100 ohm/50 mH). Animation indicates solved electrical power, not RPM, torque, startup/stall current, fluid flow or pressure. Connect + to supply+, - to 2N7000 driver OUT; driver GND to supply and controller ground, GPIO to SIG. Place flyback diode cathode at supply+, anode at OUT. Do not drive directly from GPIO. Check actual motor startup/stall current, transistor ratings, thermal limits and gate drive; the 2N7000 is only suitable for sufficiently small loads, especially at 3.3 V.
+- mfrc522 | MFRC522 RFID Reader (SPI UID) | communication
+  Single virtual 4-byte ISO14443-A UID, present/remove by click or property; uid is eight hex digits (spaces optional). SPI mode 0; SDA is active-low chip select, SCK/MOSI/MISO are SPI, RST is active-low reset. Connect 3.3V and GND on real hardware; the simulator does not model supply, level shifting or RF. Only UID read/select/halt is modeled, not authentication, MIFARE memory, NFC or multiple cards. Works only with in-tab SPI masters; remote/QEMU masters have no synchronous responder. See docs/components/mfrc522.md.
+- ble-uart-virtual | BLE-like UART (virtual local) | communication
+  Pins: VCC, GND, TX, RX. Cross module RX to board TX and module TX to board RX; common GND. 9600 8N1. Two modules in one editor simulation can discover, connect and exchange data using the documented AT+NAME, AT+ADV, AT+SCAN, AT+CONNECT, AT+SEND hex and AT+DISCONNECT subset; see docs/simulation/ble-uart.md. Not real BLE, HM-10 compatibility, external networking or inter-tab communication. Power and RF are not modeled.

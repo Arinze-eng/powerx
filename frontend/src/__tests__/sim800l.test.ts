@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RadioSession } from '../simulation/parts/RadioSession';
 import { Sim800Modem, SIM800_NUMBER, SIM800_TX_CAPACITY } from '../simulation/parts/Sim800lPart';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { busRegistry } from '../simulation/buses';
@@ -289,5 +290,109 @@ describe('SIM800L UART fabric', () => {
     r.port.send('AT+CMGF?\r');
     r.step(100);
     expect(r.port.take()).toContain('+CMGF: 0');
+  });
+});
+
+describe('two SIM800Ls over the UART fabric', () => {
+  it('routes peer messages in both directions, handles collisions, reset and receiver capacity', () => {
+    const ports = [new Port(), new Port(), new Port()];
+    const clocks = [new Clock(), new Clock(), new Clock()];
+    const states = [{ running: true }, { running: true }, { running: true }];
+    const elements = [
+      { phoneNumber: '+15550000001' },
+      { phoneNumber: '+15550000002' },
+      { phoneNumber: '+15550000003' },
+    ];
+    const resolver: NetResolver = {
+      resolve(ref: PinRef): ResolvedPin {
+        if (ref.kind === 'board') return { kind: 'board', boardId: ref.boardId, pin: ref.pin };
+        const n = Number(ref.componentId.slice(1));
+        if (n < 0 || n > 2) return { kind: 'floating' };
+        return { kind: 'board', boardId: `b${n}`, pin: ref.pinName === 'RX' ? 1 : 0 };
+      },
+      boardKind: () => 'arduino-uno',
+      boards: () => ['b0', 'b1', 'b2'],
+    };
+    busRegistry.setResolver(resolver);
+    const session = new RadioSession();
+    const off = ports.map((port, i) => {
+      busRegistry.bindEngine(`b${i}`, {
+        pins: new Pins(),
+        spi: [],
+        uart: [port],
+        clock: clocks[i],
+      });
+      return PartSimulationRegistry.get('sim800l')!.attachEvents!(
+        elements[i] as unknown as HTMLElement,
+        {
+          isRunning: () => states[i].running,
+          getCurrentCycles: () => clocks[i].cycles,
+          getClockHz: () => 16000000,
+        } as never,
+        () => null,
+        `m${i}`,
+        undefined,
+        { session, boardId: `b${i}` },
+      );
+    });
+    clean = () => off.forEach((f) => f());
+    function step(ms = 160) {
+      for (let t = 0; t < ms; t += 20) {
+        clocks.forEach((c) => {
+          c.cycles += 320000;
+        });
+        vi.advanceTimersByTime(20);
+      }
+    }
+    function cmd(i: number, s: string) {
+      ports[i].send(s);
+      step();
+      return ports[i].take();
+    }
+    for (let i = 0; i < 3; i++) expect(cmd(i, 'AT+CMGF=1\r')).toContain('OK');
+    expect(cmd(1, 'AT+CNMI=2,1,0,0,0\r')).toContain('OK');
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toBe('\r\n> ');
+    expect(cmd(0, 'from A\x1a')).toContain('+CMGS: 1');
+    expect(ports[1].take()).toBe('\r\n+CMTI: "SM",1\r\n');
+    expect(cmd(1, 'AT+CMGR=1\r')).toContain(
+      '"REC UNREAD","+15550000001",,"00/01/01,00:00:00+00"\r\nfrom A',
+    );
+    expect(cmd(0, 'AT+CMGR=1\r')).toContain('ERROR');
+    expect(cmd(1, 'AT+CMGS="+15550000001"\r')).toBe('\r\n> ');
+    expect(cmd(1, 'reply\x1a')).toContain('+CMGS: 1');
+    expect(cmd(0, 'AT+CMGR=1\r')).toContain(
+      '"REC UNREAD","+15550000002",,"00/01/01,00:00:00+00"\r\nreply',
+    );
+    for (let i = 0; i < 7; i++) {
+      expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toBe('\r\n> ');
+      expect(cmd(0, `m${i}\x1a`)).toContain('+CMGS:');
+      ports[1].take();
+    }
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toBe('\r\n> ');
+    expect(cmd(0, 'full\x1a')).toBe('\r\nERROR\r\n');
+    expect(cmd(1, 'AT+CMGD=2\r')).toContain('OK');
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toBe('\r\n> ');
+    expect(cmd(0, 'reused\x1a')).toContain('+CMGS:');
+    expect(ports[1].take()).toContain('"SM",2');
+    elements[2].phoneNumber = elements[1].phoneNumber;
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toContain('ERROR');
+    elements[2].phoneNumber = elements[0].phoneNumber;
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toContain('ERROR');
+    // Duplicate defaults retain the original local-only loopback.
+    expect(cmd(0, 'AT+CMGS="+15550000001"\r')).toBe('\r\n> ');
+    expect(cmd(0, 'self\x1a')).toContain('+CMGS:');
+    expect(cmd(0, 'AT+CMGR=2\r')).toContain('self');
+    expect(cmd(2, 'AT+CMGR=1\r')).toContain('ERROR');
+    elements[2].phoneNumber = 'invalid';
+    expect(cmd(2, 'AT+CMGS="+15550000001"\r')).toContain('ERROR');
+    elements[2].phoneNumber = '+15550000003';
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toBe('\r\n> ');
+    states[1].running = false;
+    expect(cmd(0, 'offline\x1a')).toContain('ERROR');
+    states[1].running = true;
+    expect(cmd(1, 'AT+CMGF=1\r')).toContain('OK');
+    expect(cmd(1, 'AT+CMGR=1\r')).toContain('ERROR');
+    off[1]();
+    expect(cmd(0, 'AT+CMGS="+15550000002"\r')).toContain('ERROR');
   });
 });

@@ -8,8 +8,9 @@
  * worker has no branch for is dropped without a word. So "is this chip there
  * for the guest" is a question about the type, answered by the worker's own
  * registration branches: `app/services/esp32_worker.py` (`_init_sensors` and
- * `sensor_attach`) and `pro/backend/app/pro_boards/stm32_worker.py`, which
- * take the same set. A test reads the ESP32 worker to hold this list to it.
+ * `sensor_attach`). This is the ESP32 set; STM32 intentionally disables
+ * BH1750 and BME280 until it can route by bus and wiring. A test reads the
+ * ESP32 worker to hold this list to it.
  *
  * The write sinks are here too: a display or an expander has no answer to
  * give, but on QEMU nothing ACKs its address unless the worker holds a sink
@@ -20,6 +21,7 @@
 export const WORKER_I2C_MODELS: ReadonlySet<string> = new Set([
   'mpu6050',
   'bmp280',
+  'bme280',
   'bh1750',
   'ds1307',
   'ds3231',

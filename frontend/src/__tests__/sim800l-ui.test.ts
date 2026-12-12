@@ -12,6 +12,12 @@ describe('SIM800L catalog and wireable element', () => {
     const entry = metadata.components.find((c) => c.id === 'sim800l')!;
     expect(entry.tagName).toBe('velxio-sim800l');
     expect(entry.pinCount).toBe(4);
+    expect(entry.defaultValues.phoneNumber).toBe('+15550000001');
+    expect(entry.properties).toContainEqual({
+      name: 'phoneNumber',
+      type: 'string',
+      defaultValue: '+15550000001',
+    });
     const el = document.createElement(entry.tagName) as HTMLElement & {
       pinInfo: Array<{ name: string; x: number; y: number }>;
     };

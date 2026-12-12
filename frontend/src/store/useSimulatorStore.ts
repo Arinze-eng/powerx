@@ -187,6 +187,7 @@ const I2C_SENSOR_MAP: Record<string, I2cSensorDef> = {
     addrs: [0x76, 0x77],
     propertyKeys: ['temperature', 'pressure'],
   },
+  bme280: { sensorType: 'bme280', defaultAddr: 0x76, addrProp: ['i2cAddress', 'address'], addrs: [0x76, 0x77], propertyKeys: ['temperature', 'pressure', 'humidity'] },
   ds1307: { sensorType: 'ds1307', defaultAddr: 0x68 },
   ds3231: { sensorType: 'ds3231', defaultAddr: 0x68, propertyKeys: ['temperature'] },
   ssd1306: { sensorType: 'ssd1306', defaultAddr: 0x3c },
@@ -3261,6 +3262,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     removeBoard: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
+      useProjectStore.getState().radioSession.resetBoard(boardId);
       pendingBoardKinds.delete(boardId);
       getBoardSimulator(boardId)?.stop();
       simulatorMap.delete(boardId);
@@ -4118,6 +4120,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         }
       }
 
+      // Loading firmware starts a new run for this board only. Radio bus
+      // members stay registered, but their protocol state must not survive it.
+      useProjectStore.getState().radioSession.resetBoard(boardId);
+
       // Remember what this program was built from, so the Flash dialog can
       // tell a fresh build from one the user has edited past.
       const settings = extras?.buildSettings ?? board;
@@ -4423,6 +4429,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         await sim.loadMicroPython(files);
       }
 
+      useProjectStore.getState().radioSession.resetBoard(boardId);
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId ? { ...b, compiledProgram: 'micropython-loaded' } : b,
@@ -4786,6 +4793,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
 
+      // Clear this board's radio state synchronously, including queued bytes.
+      useProjectStore.getState().radioSession.resetBoard(boardId);
       // Hard reset FIRST, before the engine is told to stop: clear cached pin
       // states AND notify listeners so multiplexed displays (7-segment, LED
       // matrix, NeoPixel) clear the frozen frame they were holding when power
@@ -4835,6 +4844,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     resetBoard: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
+      useProjectStore.getState().radioSession.resetBoard(boardId);
 
       if (isEsp32Kind(board.boardKind)) {
         // Reset ESP32: disconnect then reconnect the QEMU bridge
@@ -5210,6 +5220,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (sim && sim instanceof AVRSimulator) {
         try {
           sim.loadHex(hex); // only the firmware: see compileBoardProgram
+          useProjectStore.getState().radioSession.resetBoard(boardId);
           set((s) => ({ compiledHex: hex, hexEpoch: s.hexEpoch + 1 }));
           console.log('HEX file loaded successfully');
         } catch (error) {
@@ -5227,6 +5238,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (sim && sim instanceof RP2040Simulator) {
         try {
           sim.loadBinary(base64); // only the firmware: see compileBoardProgram
+          useProjectStore.getState().radioSession.resetBoard(boardId);
           set((s) => ({ compiledHex: base64, hexEpoch: s.hexEpoch + 1 }));
           console.log('Binary loaded into RP2040 successfully');
         } catch (error) {
@@ -5566,6 +5578,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     },
 
     setComponents: (components) => {
+      useProjectStore.getState().resetRadioSession();
       // Bulk replacement (project load / clear) — any pending undo/redo
       // would point at component IDs that no longer exist after this, and a
       // live sensor value kept for an id belongs to the previous canvas.
@@ -6484,6 +6497,17 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }));
     },
   };
+});
+
+// Engine failures/disconnects can stop a board without going through stopBoard.
+// Reset synchronously on those transitions as well, before a later reconnect can
+// expose its previous radio state. Other boards in the workspace stay live.
+useSimulatorStore.subscribe((state, previous) => {
+  for (const board of previous.boards) {
+    if (board.running && !state.boards.some((next) => next.id === board.id && next.running)) {
+      useProjectStore.getState().radioSession.resetBoard(board.id);
+    }
+  }
 });
 
 // ── Sensor project value edited in the property dialog ─────────────────────

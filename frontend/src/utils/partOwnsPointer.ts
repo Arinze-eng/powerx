@@ -26,6 +26,7 @@ export const OWN_POINTER_TAGS: ReadonlySet<string> = new Set([
   'wokwi-slide-potentiometer',
   'wokwi-slide-switch',
   'velxio-reed-switch',
+  'velxio-mfrc522',
   'wokwi-dip-switch-8',
   'wokwi-analog-joystick',
   'wokwi-ky-040',

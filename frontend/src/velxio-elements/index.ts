@@ -38,3 +38,6 @@ import './actuator-elements';
 
 import './reed-switch-element';
 export { ReedSwitchElement } from './reed-switch-element';
+
+import './motor-elements';
+import './mfrc522-element';

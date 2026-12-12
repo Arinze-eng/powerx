@@ -38,3 +38,6 @@ import './components/velxio-components/Stm32BluePillElement';
 import './components/velxio-components/TransistorElements';
 
 import './components/velxio-components/Sim800lElement';
+
+import './components/velxio-components/Sx1276Element';
+import './components/velxio-components/BleUartElement';

@@ -32,14 +32,16 @@ The subset is deliberately exact and does not implement all optional arguments:
   PDU-mode commands and `AT+CMGF=0` are not implemented.
 * `AT+CNMI=2,1,0,0,0` enables `+CMTI: "SM",<index>` notifications;
   `AT+CNMI=0,0,0,0,0` disables them (default).
-* `AT+CMGS="+15550000001"`: in text mode, prompt `> `; then send up to
-  160 ASCII characters followed by Ctrl-Z (byte 0x1a). ESC cancels. The
-  message is stored **only in this same instance's local inbox**, with the
-  same synthetic sender number. Any other destination returns `ERROR` and
-  nothing leaves the simulation. Success returns `+CMGS: <reference>`,
-  `OK`, and, if enabled, the `+CMTI` notification.
+* `AT+CMGS="<number>"`: in text mode, prompt `> `; then send up to
+  160 ASCII characters followed by Ctrl-Z (byte 0x1a); ESC cancels. The
+  destination is a currently running local instance with that exact number.
+  Delivery stores the message in the receiver's inbox, with the sender's number;
+  only the receiver emits a notification if it enabled CNMI. Success returns
+  `+CMGS: <reference>` and `OK` to the sender. Unknown, ambiguous, invalid or
+  stopped destinations return `ERROR`. Destination and capacity are checked
+  again at Ctrl-Z, so a disappearing or full receiver fails without delivery.
 * `AT+CMGR=<index>` reads an inbox message and marks it read;
-  `AT+CMGD=<index>` deletes it. Timestamps are a fixed placeholder. The inbox
+  `AT+CMGD=<index>` deletes it. Timestamps are a fixed placeholder. Each receiver inbox
   holds at most eight messages; full inbox and missing indexes return `ERROR`.
 
 Example (the `>` is the modem's prompt, not typed):
@@ -62,7 +64,24 @@ hello
 OK
 ```
 
-This loopback is a local test stimulus, **not** inter-device messaging. Responses
+## Local addressing
+
+Set each component's `phoneNumber` property in the editor (or via the AI
+component-property tool). Use `+` followed by 1–15 digits, the first nonzero;
+matching is exact, with no normalization. Instances default to `+15550000001`
+for backward-compatible self-loopback: a send to one's own number always
+returns to that same instance, even if other instances retain that default.
+For peer SMS, **both** sender and receiver must have unique valid numbers among
+running instances. Duplicate sender or destination numbers reject peer sends
+rather than selecting a recipient. Invalid numbers cannot send or receive.
+Number changes apply immediately, even during a draft; delivery rechecks the
+current address at Ctrl-Z. No routing occurs across tabs, processes, editors,
+users, or real phones. The network is an in-memory registry for the current
+editor workspace, not external networking. Workspace replacement or account changes
+revoke it. Removal unregisters the modem;
+stopping or resetting clears its inbox, draft, settings and queued UART output.
+
+Responses
 are paced at 9600 baud against the guest clock when available. The model has a
 200-byte command limit and accepts printable ASCII plus CR/LF in message bodies;
 there is no Unicode/GSM character-set conversion. Control characters other

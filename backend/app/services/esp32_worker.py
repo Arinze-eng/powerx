@@ -122,7 +122,7 @@ try:
         I2CWriteSink as _I2CWriteSink,
         find_build_times as _find_build_times,
         rtc_slave as _rtc_slave,
-        bmp280_slave as _bmp280_slave,
+        bmp280_slave as _bmp280_slave, bme280_slave as _bme280_slave,
         mpu6050_slave as _mpu6050_slave,
     )
 except ImportError:
@@ -143,6 +143,7 @@ except ImportError:
     _I2CWriteSink = _mod.I2CWriteSink  # type: ignore[assignment]
     _find_build_times = _mod.find_build_times  # type: ignore[assignment]
     _rtc_slave = _mod.rtc_slave  # type: ignore[assignment]
+    _bme280_slave = _mod.bme280_slave
     _bmp280_slave = _mod.bmp280_slave  # type: ignore[assignment]
     _mpu6050_slave = _mod.mpu6050_slave  # type: ignore[assignment]
 
@@ -3232,12 +3233,11 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                 _i2c_add(gpio, s, slave, i2c_addr)
                 sensor_data['i2c_addr'] = i2c_addr
                 sensor_data['slave'] = slave
-            elif sensor_type == 'bmp280':
+            elif sensor_type in ('bmp280', 'bme280'):
                 i2c_addr = int(s.get('addr', 0x76))
-                # The part's compiled model when the record carries it
-                # (buses/models/bmp280.c), the twin otherwise. As for the
-                # MPU-6050: the record carries where the panel's sliders are.
-                slave = _bmp280_slave(s)
+                # BMP280 may use its compiled model; BME280 uses its own
+                # humidity-capable worker model and panel values.
+                slave = (_bme280_slave if sensor_type == 'bme280' else _bmp280_slave)(s)
                 _i2c_add(gpio, s, slave, i2c_addr)
                 sensor_data['i2c_addr'] = i2c_addr
                 sensor_data['slave'] = slave
@@ -3600,12 +3600,12 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                     _i2c_add(gpio, cmd, slave, i2c_addr)
                     sensor_data['i2c_addr'] = i2c_addr
                     sensor_data['slave'] = slave
-                elif sensor_type == 'bmp280':
+                elif sensor_type in ('bmp280', 'bme280'):
                     i2c_addr = int(cmd.get('addr', 0x76))
                     # A part attached while the board runs starts from its
                     # record too. It started from the twin's own values and
                     # took the panel's at the first slider move.
-                    slave = _bmp280_slave(cmd)
+                    slave = (_bme280_slave if sensor_type == 'bme280' else _bmp280_slave)(cmd)
                     _i2c_add(gpio, cmd, slave, i2c_addr)
                     sensor_data['i2c_addr'] = i2c_addr
                     sensor_data['slave'] = slave
@@ -3680,7 +3680,7 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                         slave.update(**cmd)
                     elif stype == 'bh1750' and slave is not None:
                         slave.update(**cmd)
-                    elif stype == 'bmp280' and slave is not None:
+                    elif stype in ('bmp280', 'bme280') and slave is not None:
                         # Only what this update names, as above.
                         slave.update(**cmd)
                     elif stype in ('ds1307', 'ds3231') and slave is not None:

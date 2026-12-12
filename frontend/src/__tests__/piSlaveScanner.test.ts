@@ -14,6 +14,61 @@ function makeBridge() {
 const PI_ID = 'raspberry-pi-3';
 
 describe('attachSlavesFromCanvas', () => {
+  // Exact observable specs from the 682af6f scanner, including its historical
+  // BMP -> BME superset mapping. These are compatibility, not chip-ID claims.
+  it.each(['wokwi-bmp280', 'velxio-bmp280', 'wokwi-bme280', 'WOKWI-BMP280'])(
+    'preserves baseline I2C frames for %s', (metadataId) => {
+      const bridge = makeBridge();
+      const wires = [
+        { start: { componentId: PI_ID, pinName: 'GPIO2' }, end: { componentId: 'sensor', pinName: 'SDA' } },
+        { start: { componentId: 'sensor', pinName: 'SCL' }, end: { componentId: PI_ID, pinName: '5' } },
+      ];
+      for (const [properties, address] of [
+        [{}, 0x76],
+        [{ address: 0x77 }, 0x77],
+        [{ address: '0x77' }, 0x77],
+        [{ address: 'invalid', i2cAddress: '0x77' }, 0x76],
+      ] as const) {
+        bridge.attachSlave.mockClear();
+        const emitted = attachSlavesFromCanvas(PI_ID, bridge, [{ id: 'sensor', metadataId, properties }], wires);
+        const spec = { bus_kind: 'i2c', bus_num: 1, address, model_id: 'bme280', config: {} };
+        expect(emitted).toEqual([spec]);
+        expect(bridge.attachSlave.mock.calls).toEqual([[spec]]);
+      }
+    },
+  );
+
+  it.each(['wokwi-bmp280', 'velxio-bmp280', 'wokwi-bme280'])(
+    'preserves baseline SPI and UART frames for %s', (metadataId) => {
+      const bridge = makeBridge();
+      const components = [{ id: 'sensor', metadataId, properties: { temperature_c: 21, humidity_pct: '55', pressure_pa: 99000 } }];
+      const wires = [
+        { start: { componentId: PI_ID, pinName: '19' }, end: { componentId: 'sensor', pinName: 'MOSI' } },
+        { start: { componentId: 'sensor', pinName: 'CS' }, end: { componentId: PI_ID, pinName: '26' } },
+        { start: { componentId: PI_ID, pinName: '8' }, end: { componentId: 'sensor', pinName: 'RX' } },
+      ];
+      const config = { temperature_c: 21, pressure_pa: 99000 };
+      const expected = [
+        { bus_kind: 'spi', bus_num: 0, cs: 1, model_id: 'bme280', config },
+        { bus_kind: 'uart', bus_num: 0, model_id: 'bme280', config },
+      ];
+      expect(attachSlavesFromCanvas(PI_ID, bridge, components, wires)).toEqual(expected);
+      expect(bridge.attachSlave.mock.calls).toEqual(expected.map((spec) => [spec]));
+    },
+  );
+
+  it.each(['0x76', '0x77'])(
+    'keeps the new velxio BME280 unsupported on Pi at %s', (i2cAddress) => {
+      const bridge = makeBridge();
+      const components = [{ id: 'sensor', metadataId: 'velxio-bme280', properties: { i2cAddress } }];
+      const wires = ['3', '24', '8'].map((pinName) => ({
+        start: { componentId: PI_ID, pinName }, end: { componentId: 'sensor', pinName: 'SDA' },
+      }));
+      expect(attachSlavesFromCanvas(PI_ID, bridge, components, wires)).toEqual([]);
+      expect(bridge.attachSlave).not.toHaveBeenCalled();
+    },
+  );
+
   it('attaches a BMP280 wired via SDA/SCL on bus 1', () => {
     const bridge = makeBridge();
     const components = [

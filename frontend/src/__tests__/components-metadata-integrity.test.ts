@@ -19,8 +19,10 @@
  * to metadata or registering a new part automatically extends the
  * checks below; no fixture duplication.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import metadataJson from '../../public/components-metadata.json' with { type: 'json' };
+import overrides from '../../../scripts/component-overrides.json' with { type: 'json' };
 import { analogExamples } from '../data/examples-analog';
 import { digitalExamples } from '../data/examples-digital';
 import { hundredDaysExamples } from '../data/examples-100-days';
@@ -146,6 +148,16 @@ describe('components-metadata.json — file integrity', () => {
       }
     }
     expect(bad, 'entries with missing or non-SVG thumbnail').toEqual([]);
+  });
+
+  it('motor and pump thumbnails match their static artwork and generator overrides', () => {
+    for (const id of ['dc-motor-5v', 'water-pump-5v']) {
+      const artwork = readFileSync(new URL(`../../public/component-svgs/${id}.svg`, import.meta.url), 'utf8').trim();
+      const entry = entries.find((e) => e.id === id);
+      const custom = overrides._customComponents.find((e) => e.id === id);
+      expect(entry?.thumbnail, id).toBe(artwork);
+      expect(custom && 'thumbnail' in custom ? custom.thumbnail : undefined, id).toBe(artwork);
+    }
   });
 
   it('properties is always an array; defaultValues always an object', () => {

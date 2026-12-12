@@ -61,6 +61,8 @@ registerLineModel('ir-tx', (rec) => {
   const pin = rec.pin;
   const sourceId = stringField(rec.source_id, `ir-tx@${pin}`);
   let channel = stringField(rec.channel, '');
+  let powered = rec.powered !== false;
+  const requireDrive = rec.require_drive === true;
 
   let segments: IrPulse[] = [];
   /** The open segment: what kind it is and how long it has run. */
@@ -137,7 +139,8 @@ registerLineModel('ir-tx', (rec) => {
     drives: [],
     rest: () => [],
     onPad(e: PadEvent, clock: LineClock) {
-      const level = e.level;
+      if (!powered) return null;
+      const level = requireDrive ? e.drive === 'high' : e.level;
       if (lastCycle < 0 || e.cycle < lastCycle) {
         // First edge, or the guest rebooted inside the engine and its counter
         // went backwards: everything measured against the old base is gone.
@@ -176,6 +179,15 @@ registerLineModel('ir-tx', (rec) => {
     },
     update(props) {
       if ('channel' in props) channel = stringField(props.channel, channel);
+      if ('powered' in props) {
+        powered = props.powered === true;
+        if (!powered) {
+          clearTimer();
+          discard();
+          lastCycle = -1;
+          lastLevel = false;
+        }
+      }
     },
     reset() {
       clearTimer();

@@ -18,6 +18,7 @@ import {
   getBoardSimulator,
   replayProjectSensorValuesOnAttach,
 } from '../store/useSimulatorStore';
+import { useProjectStore } from '../store/useProjectStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { buildProjectSdImage, decodeSdFiles } from '../utils/sdCardFiles';
@@ -91,6 +92,31 @@ function queueWireRecalc(): void {
   }, 30);
 }
 
+/** Resolve signal ownership independently of the selected board. */
+function partBoardOwner(st: ReturnType<typeof useSimulatorStore.getState>, id: string) {
+  const ownPins = new Set<string>();
+  for (const w of st.wires) {
+    if (w.start.componentId === id) ownPins.add(w.start.pinName);
+    if (w.end.componentId === id) ownPins.add(w.end.pinName);
+  }
+  let signal: string | null = null, rail: string | null = null;
+  let piSignal: string | null = null, piRail: string | null = null;
+  for (const pin of ownPins) {
+    const { boardId, arduinoPin } = traceDetailed(st, id, pin, 0);
+    const board = st.boards.find((b) => b.id === boardId);
+    if (!board) continue;
+    const isSignal = arduinoPin !== null && arduinoPin >= 0;
+    if (isSignal) {
+      signal ??= board.id;
+      if (isPiBoardKind(board.boardKind)) piSignal ??= board.id;
+    } else {
+      rail ??= board.id;
+      if (isPiBoardKind(board.boardKind)) piRail ??= board.id;
+    }
+  }
+  return piSignal ?? signal ?? piRail ?? rail;
+}
+
 export const DynamicComponent: React.FC<DynamicComponentProps> = ({
   id,
   metadata,
@@ -113,7 +139,13 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
 
   const handleComponentEvent = useSimulatorStore((s) => s.handleComponentEvent);
   const running = useSimulatorStore((s) => s.running);
-  const simulator = useSimulatorStore((s) => s.simulator);
+  const radioPart = ['sx1276', 'ble-uart-virtual', 'sim800l'].includes(metadata.id);
+  // Radio membership belongs to its wired board, never the currently selected
+  // board. Selecting or recompiling a different board must not dispose it.
+  const radioBoardId = useSimulatorStore((s) => radioPart ? partBoardOwner(s, id) : null);
+  const simulator = useSimulatorStore((s) => radioPart
+    ? (radioBoardId ? getBoardSimulator(radioBoardId) ?? null : null)
+    : s.simulator);
   // Board-less SPICE circuits (digital / analog gallery) have no MCU to
   // run, so `running` is always false — but interactive parts like
   // slide-switches and pushbuttons should still show a pointer cursor
@@ -128,7 +160,9 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
   // other protocol parts (SSD1306, DS1307 …) are NOT torn down and
   // re-created on every stop/play cycle — which previously caused the
   // display to flash blank and lose its frame buffer.
-  const hexEpoch = useSimulatorStore((s) => s.hexEpoch);
+  const hexEpoch = useSimulatorStore((s) => radioPart ? 0 : s.hexEpoch);
+  // Only radio parts reattach on workspace/account rotation; other sensors retain state.
+  const radioSession = useProjectStore((s) => radioPart ? s.radioSession : null);
   // Runtime burnout (P4): destroyed parts render charred + a smoke badge.
   const isBurnt = useSimulatorStore((s) => s.burntComponents.has(id));
 
@@ -538,35 +572,9 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // included (finding multiboard-chip-owner-first-wire; a supply wire
       // is usually drawn first). A rail is a numbered pin below zero in the
       // trace; only when no signal pin reaches any board does a rail decide.
-      const { piBoardId, wiredBoardId } = (() => {
-        const st = useSimulatorStore.getState();
-        const ownPins = new Set<string>();
-        for (const w of st.wires) {
-          if (w.start.componentId === id) ownPins.add(w.start.pinName);
-          if (w.end.componentId === id) ownPins.add(w.end.pinName);
-        }
-        let signalBoardId: string | null = null;
-        let railBoardId: string | null = null;
-        let piSignalBoardId: string | null = null;
-        let piRailBoardId: string | null = null;
-        for (const pinName of ownPins) {
-          const { boardId, arduinoPin } = traceDetailed(st, id, pinName, 0);
-          const board = boardId ? st.boards.find((b) => b.id === boardId) : undefined;
-          if (!board) continue;
-          const pi = isPiBoardKind(board.boardKind);
-          if (arduinoPin !== null && arduinoPin >= 0) {
-            if (signalBoardId === null) signalBoardId = board.id;
-            if (pi && piSignalBoardId === null) piSignalBoardId = board.id;
-          } else {
-            if (railBoardId === null) railBoardId = board.id;
-            if (pi && piRailBoardId === null) piRailBoardId = board.id;
-          }
-        }
-        if (piSignalBoardId) return { piBoardId: piSignalBoardId, wiredBoardId: piSignalBoardId };
-        if (signalBoardId) return { piBoardId: null, wiredBoardId: signalBoardId };
-        if (piRailBoardId) return { piBoardId: piRailBoardId, wiredBoardId: piRailBoardId };
-        return { piBoardId: null, wiredBoardId: railBoardId };
-      })();
+      const wiredBoardId = partBoardOwner(useSimulatorStore.getState(), id);
+      const wiredBoard = useSimulatorStore.getState().boards.find((b) => b.id === wiredBoardId);
+      const piBoardId = wiredBoard && isPiBoardKind(wiredBoard.boardKind) ? wiredBoardId : null;
       const piSimulator = piBoardId ? (getBoardSimulator(piBoardId) ?? null) : null;
 
       // Route the part to the simulator of the board it is actually WIRED
@@ -633,7 +641,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // to logic states.
       const simState = useSimulatorStore.getState();
       const ownerBoard =
-        simState.boards.find((b) => b.id === simState.activeBoardId) ?? null;
+        simState.boards.find((b) => b.id === (wiredBoardId ?? (radioPart ? null : simState.activeBoardId))) ?? null;
       const ownerBoardVcc =
         (ownerBoard && boardPinGroupFor(ownerBoard.boardKind).vcc) ?? 5;
       const getPinResolver = (componentPinName: string): PinResolver | null => {
@@ -719,7 +727,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       releasePartPins(id);
       const ownedSimulator = withPartPinOwnership(
         stubSimulator,
-        piBoardId ?? wiredBoardId ?? useSimulatorStore.getState().activeBoardId ?? null,
+        piBoardId ?? wiredBoardId ?? (radioPart ? null : useSimulatorStore.getState().activeBoardId) ?? null,
         id,
         metadata.id,
       );
@@ -738,6 +746,16 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           getArduinoPin,
           id,
           getPinResolver,
+          radioSession ? (() => {
+            const boardId = piBoardId ?? wiredBoardId ?? null;
+            return {
+              session: radioSession,
+              boardId,
+              // Engine errors can leave a bridge connected after the store has
+              // stopped its board. Never accept traffic for that dead run.
+              isActive: () => !!boardId && !!useSimulatorStore.getState().boards.find((b) => b.id === boardId)?.running,
+            };
+          })() : undefined,
         );
       } catch (e) {
         console.error(`[part] ${metadata.id} (${id}) failed to attach:`, e);
@@ -759,7 +777,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       el.removeEventListener('button-press', onButtonPress);
       el.removeEventListener('button-release', onButtonRelease);
     };
-  }, [id, handleComponentEvent, metadata.id, simulator, hexEpoch, wireFingerprint, chipWasmFingerprint]);
+  }, [id, handleComponentEvent, metadata.id, simulator, hexEpoch, wireFingerprint, chipWasmFingerprint, radioSession, radioBoardId, radioPart]);
 
   // The wrapper uses `onMouseDownCapture` (not `onMouseDown`) so it sees
   // the mousedown BEFORE the inner wokwi-element. Interactive wokwi parts

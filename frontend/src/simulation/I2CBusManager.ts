@@ -1119,9 +1119,9 @@ export class VirtualBMP280 implements I2CDevice {
   /** The data registers were read before the chip ever measured, for the first time in this run. */
   onAsleepRead: (() => void) | null = null;
 
-  private readonly registers = new Uint8Array(256);
+  protected readonly registers = new Uint8Array(256);
   /** What a measurement taken now puts in the data registers. */
-  private readonly live = new Uint8Array(BMP_SAMPLE_LAST - BMP_SAMPLE_FIRST + 1);
+  protected readonly live = new Uint8Array(BMP_SAMPLE_LAST - BMP_SAMPLE_FIRST + 1);
   private regPtr = 0;
   /** The next byte written is a register address. */
   private firstByte = true;
@@ -1242,12 +1242,12 @@ export class VirtualBMP280 implements I2CDevice {
     return out;
   }
 
-  private get mode(): number {
+  protected get mode(): number {
     return this.registers[BMP_CTRL_MEAS] & BMP_MODE;
   }
 
   /** The power-on reset, which the reset word runs too. The calibration is NVM and the panel is not the chip's. */
-  private powerOn(): void {
+  protected powerOn(): void {
     for (const reg of BMP280_RULES.writable) this.registers[reg] = 0;
     this.registers.fill(0, BMP_SAMPLE_FIRST, BMP_SAMPLE_LAST + 1);
     for (const [reg, value] of Object.entries(BMP280_RULES.power_on)) {
@@ -1257,7 +1257,7 @@ export class VirtualBMP280 implements I2CDevice {
     this.measured = false;
   }
 
-  private writeRegister(reg: number, value: number): void {
+  protected writeRegister(reg: number, value: number): void {
     if (reg === BMP_RESET) {
       if (value === BMP_RESET_WORD) this.powerOn();
       return;
@@ -1284,7 +1284,7 @@ export class VirtualBMP280 implements I2CDevice {
     this.registers[reg] = value & ~BMP_MODE;
   }
 
-  private measure(): void {
+  protected measure(): void {
     this.registers.set(this.live, BMP_SAMPLE_FIRST);
     this.measured = true;
   }
@@ -1297,7 +1297,7 @@ export class VirtualBMP280 implements I2CDevice {
   // ── Compensation formulas (Bosch 32-bit integer + double precision) ────
 
   /** Compute t_fine from a 20-bit raw temperature ADC value. */
-  private tFine(adcT: number): number {
+  protected tFine(adcT: number): number {
     const var1 = (((adcT >> 3) - (this.DIG_T1 << 1)) * this.DIG_T2) >> 11;
     const sub = (adcT >> 4) - this.DIG_T1;
     const var2 = (((sub * sub) >> 12) * this.DIG_T3) >> 14;
@@ -1333,7 +1333,7 @@ export class VirtualBMP280 implements I2CDevice {
    * Binary-search for the 20-bit raw ADC value that produces the target
    * temperature (in 0.01 °C units after integer compensation).
    */
-  private findAdcT(targetCentidegrees: number): number {
+  protected findAdcT(targetCentidegrees: number): number {
     let lo = 0,
       hi = (1 << 20) - 1;
     while (lo < hi) {
@@ -1400,6 +1400,59 @@ export class VirtualBMP280 implements I2CDevice {
     const adcP = this.findAdcP(targetP, adcT);
 
     this.live.set([...VirtualBMP280.encodeAdc20(adcP), ...VirtualBMP280.encodeAdc20(adcT)]);
+  }
+}
+
+/** BME280 adds a separately calibrated humidity channel to the BMP280 core. */
+export class VirtualBME280 extends VirtualBMP280 {
+  private humidity = 50;
+  private humOversampling = 0;
+
+  get humidityRH(): number { return this.humidity; }
+  set humidityRH(v: number) { this.humidity = Math.max(0, Math.min(100, v)); }
+
+  protected powerOn(): void {
+    super.powerOn();
+    this.registers[0xd0] = 0x60;
+    this.registers[0xf2] = 0;
+    this.registers[0xfd] = 0x80;
+    this.registers[0xfe] = 0;
+    this.humOversampling = 0;
+    // Synthetic but plausible NVM coefficients, encoded in Bosch's packed format.
+    this.registers[0xa1] = 75; // H1
+    this.registers.set([0x6a, 0x01, 0, 0x14, 0x25, 0x03, 30], 0xe1);
+  }
+
+  protected writeRegister(reg: number, value: number): void {
+    if (reg === 0xf2) { this.registers[reg] = value & 7; return; }
+    if (reg === 0xf4) this.humOversampling = this.registers[0xf2] & 7;
+    super.writeRegister(reg, value);
+  }
+
+  private humidityRaw(): number {
+    const adcT = (this.live[3] << 12) | (this.live[4] << 4) | (this.live[5] >> 4);
+    const tf = this.tFine(adcT);
+    // Bosch BME280 floating-point compensation, inverted by binary search.
+    const compensate = (raw: number) => {
+      let h = tf - 76800;
+      h = (raw - (325 * 64 + 50 / 16384 * h)) *
+        (362 / 65536 * (1 + 30 / 67108864 * h * (1 + 0 / 67108864 * h)));
+      return Math.max(0, Math.min(100, h * (1 - 75 * h / 524288)));
+    };
+    let lo = 0, hi = 65535;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (compensate(mid) < this.humidity) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+
+  private putHumidity(out: Uint8Array): void {
+    const raw = this.humOversampling ? this.humidityRaw() : 0x8000;
+    out[0xfd] = raw >> 8; out[0xfe] = raw & 255;
+  }
+  protected measure(): void { super.measure(); this.putHumidity(this.registers); }
+  dumpRegisters(): Uint8Array {
+    const out = super.dumpRegisters();
+    if (this.mode === 3) this.putHumidity(out);
+    return out;
   }
 }
 

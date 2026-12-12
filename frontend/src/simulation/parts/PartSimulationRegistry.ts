@@ -1,5 +1,6 @@
 import { AVRSimulator } from '../AVRSimulator';
 import { RP2040Simulator } from '../RP2040Simulator';
+import type { RadioAttachment } from './RadioSession';
 import type { PinResolver } from '../PinResolver';
 
 /** Any simulator that components can interact with (AVR, RP2040, or ESP32 bridge shim). */
@@ -52,6 +53,7 @@ export interface PartSimulationLogic {
     getArduinoPinHelper: (componentPinName: string) => number | null,
     componentId: string,
     getPinResolver?: (componentPinName: string) => PinResolver | null,
+    radio?: RadioAttachment,
   ) => () => void;
 }
 

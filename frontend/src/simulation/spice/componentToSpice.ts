@@ -873,6 +873,31 @@ const MAPPERS: Record<string, Mapper> = {
       modelsUsed: new Set(),
     };
   },
+  // Illustrative fixed RL electrical equivalents, not motor dynamics or hydraulics.
+  'dc-motor-5v': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '+', '-');
+    if (!pins) return null;
+    return {
+      cards: [
+        `V_${comp.id}_sense ${pins[0]} ${comp.id}_sense_mid DC 0`,
+        `R_${comp.id}_coil ${comp.id}_sense_mid ${comp.id}_coil_mid 62.5`,
+        `L_${comp.id}_coil ${comp.id}_coil_mid ${pins[1]} 20m`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+  'water-pump-5v': (comp, netLookup) => {
+    const pins = twoPin(comp, netLookup, '+', '-');
+    if (!pins) return null;
+    return {
+      cards: [
+        `V_${comp.id}_sense ${pins[0]} ${comp.id}_sense_mid DC 0`,
+        `R_${comp.id}_coil ${comp.id}_sense_mid ${comp.id}_coil_mid 100`,
+        `L_${comp.id}_coil ${comp.id}_coil_mid ${pins[1]} 50m`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
   // Generic 5 V, 100 mA solenoid. DC winding resistance and series
   // inductance preserve flyback and transient coil current (no hydraulic model).
   'solenoid-valve-5v': (comp, netLookup) => {
@@ -2943,6 +2968,8 @@ export function periodicSourceHz(comp: ComponentForSpice): number | null {
 const SETTLING_PARTS: Record<string, (comp: ComponentForSpice) => number> = {
   // 50 mH / 50 ohm = 1 ms; allow five winding time constants.
   'solenoid-valve-5v': () => 0.005,
+  'dc-motor-5v': () => 0.005,
+  'water-pump-5v': () => 0.005,
   // Nominal MCP100 reset timer: allow time past its 350 ms release point.
   'ic-mcp100-300': () => 0.5,
 };

@@ -38,7 +38,7 @@ import {
   sdSpiFabricDevice,
 } from './sdSpiCard';
 import { requestLine, releaseLineGap } from '../line/requestLine';
-import { VirtualDS1307, VirtualBMP280, VirtualDS3231, VirtualPCF8574 } from '../I2CBusManager';
+import { VirtualDS1307, VirtualBMP280, VirtualBME280, VirtualDS3231, VirtualPCF8574 } from '../I2CBusManager';
 import type { I2CDevice, RtcDateTime } from '../I2CBusManager';
 import type { GuestClock } from '../buses/types';
 import { buildTimesOfPrograms } from '../firmwareBuildTime';
@@ -2789,6 +2789,30 @@ PartSimulationRegistry.register('bmp280', {
       if (dev instanceof WasmBMP280) dev.dispose();
       unregisterSensorUpdate(componentId);
     };
+  },
+});
+
+// BME280 shares pressure/temperature machinery, but is a different chip ID
+// and supplies its own humidity registers and calibration.
+PartSimulationRegistry.register('bme280', {
+  attachEvents: (element, simulator, _getPin, componentId) => {
+    const el = element as any;
+    const addr = parseI2cAddress(el.i2cAddress ?? el.address, 0x76) === 0x77 ? 0x77 : 0x76;
+    const temperature = el.temperature !== undefined ? parseFloat(el.temperature) : sensorControlDefault('bme280', 'temperature', 24);
+    const pressure = el.pressure !== undefined ? parseFloat(el.pressure) : sensorControlDefault('bme280', 'pressure', 1013.25);
+    const humidity = el.humidity !== undefined ? parseFloat(el.humidity) : sensorControlDefault('bme280', 'humidity', 50);
+    const dev = new VirtualBME280(addr);
+    dev.temperatureC = temperature; dev.pressureHPa = pressure; dev.humidityRH = humidity;
+    const part = attachI2cPart({ simulator, componentId, device: dev,
+      worker: { type: 'bme280', props: { temperature, pressure, humidity } } });
+    dev.onAsleepRead = () => part.report('i2c-target-asleep', `BME280 0x${addr.toString(16)} is asleep; configure ctrl_hum and ctrl_meas before reading`);
+    registerSensorUpdate(componentId, (values) => {
+      part.updateWorker(values);
+      if ('temperature' in values) dev.temperatureC = values.temperature as number;
+      if ('pressure' in values) dev.pressureHPa = values.pressure as number;
+      if ('humidity' in values) dev.humidityRH = values.humidity as number;
+    });
+    return () => { part.dispose(); unregisterSensorUpdate(componentId); };
   },
 });
 

@@ -2155,6 +2155,74 @@ def mpu6050_slave(record: dict, now_ns=None):
     return slave
 
 
+class BME280Slave(BMP280Slave):
+    """BME280 I2C with synthetic humidity calibration; BMP280 core is shared."""
+    def __init__(self, addr=0x76):
+        self._humidity = 50.0
+        self._hum_os = 0
+        super().__init__(addr)
+
+    def _power_on(self):
+        super()._power_on()
+        self.regs[0xd0] = 0x60
+        self.regs[0xf2] = 0
+        self.regs[0xfd:0xff] = bytes([0x80, 0])
+        self.regs[0xa1] = 75
+        self.regs[0xe1:0xe8] = bytes([0x6a, 0x01, 0, 0x14, 0x25, 0x03, 30])
+        self._hum_os = 0
+
+    def update(self, *args, **inputs):
+        h = _bmp_number(inputs.get('humidity'))
+        if h is not None:
+            self._humidity = max(0.0, min(100.0, h))
+        super().update(*args, **inputs)
+
+    def inputs(self):
+        return {**super().inputs(), 'humidity': self._humidity}
+
+    def _write_register(self, reg, value):
+        if reg == 0xf2:
+            self.regs[reg] = value & 7
+            return
+        if reg == 0xf4:
+            self._hum_os = self.regs[0xf2] & 7
+        super()._write_register(reg, value)
+
+    def _humidity_raw(self):
+        adc_t = (self._live[3] << 12) | (self._live[4] << 4) | (self._live[5] >> 4)
+        tf = self._t_fine(adc_t)
+        def compensate(raw):
+            h = tf - 76800
+            h = (raw - (325 * 64 + 50 / 16384 * h)) * (362 / 65536 * (1 + 30 / 67108864 * h))
+            return max(0, min(100, h * (1 - 75 * h / 524288)))
+        lo, hi = 0, 65535
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if compensate(mid) < self._humidity: lo = mid + 1
+            else: hi = mid
+        return lo
+
+    def _put_humidity(self, regs):
+        raw = self._humidity_raw() if self._hum_os else 0x8000
+        regs[0xfd:0xff] = bytes([raw >> 8, raw & 255])
+
+    def _measure(self):
+        super()._measure()
+        self._put_humidity(self.regs)
+
+    def dump_registers(self):
+        out = super().dump_registers()
+        if self._mode() == _BMP_NORMAL:
+            self._put_humidity(out)
+        return out
+
+
+def bme280_slave(record: dict):
+    slave = BME280Slave(int(record.get('addr', 0x76)))
+    slave.update(**record)
+    return slave
+
+
 def bmp280_slave(record: dict):
     """The worker's copy of a BMP280, from the part's record, already at the
     panel's values: the compiled model (wasm_i2c_models.WasmBMP280Slave,

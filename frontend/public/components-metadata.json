@@ -6689,10 +6689,18 @@
       "tagName": "velxio-sim800l",
       "name": "SIM800L (virtual local SMS)",
       "category": "communication",
-      "description": "Virtual 9600 baud UART AT modem. Text SMS loops back only to +15550000001; no real GSM, calls or network traffic. See SIM800L simulation documentation for supported commands.",
+      "description": "Virtual 9600 baud UART AT modem. Local text SMS between uniquely numbered SIM800L instances; default +15550000001 self-loops. No real GSM or network traffic.",
       "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect x=\"4\" y=\"8\" width=\"56\" height=\"48\" rx=\"4\" fill=\"#9b2028\"/><rect x=\"21\" y=\"17\" width=\"32\" height=\"23\" rx=\"2\" fill=\"#c6c8c4\"/><text x=\"37\" y=\"31\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"7\" fill=\"#333\">SIM800L</text><text x=\"32\" y=\"50\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\" fill=\"white\">LOCAL SMS</text></svg>",
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "phoneNumber",
+          "type": "string",
+          "defaultValue": "+15550000001"
+        }
+      ],
+      "defaultValues": {
+        "phoneNumber": "+15550000001"
+      },
       "pinCount": 4,
       "tags": [
         "sim800l",
@@ -6703,6 +6711,154 @@
         "sms",
         "virtual",
         "local"
+      ]
+    },
+    {
+      "id": "dc-motor-5v",
+      "tagName": "velxio-dc-motor-5v",
+      "name": "5V DC Motor",
+      "category": "motors",
+      "description": "Generic illustrative 5 V two-terminal dc motor. Electrical equivalent: 62.5 Ω and 20 mH in series (80 mA DC at 5 V). Animation indicates solved electrical power only; no speed, torque, back-EMF, startup/stall behavior, flow or pressure is modeled. Use an appropriate driver, shared ground, and external flyback diode; never drive directly from GPIO. Check real motor startup/stall current and MOSFET ratings.",
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"90\" viewBox=\"0 0 100 90\" role=\"img\" aria-label=\"5V DC MOTOR\"><path d=\"M0 45h16M84 45h16\" stroke=\"#64748b\" stroke-width=\"2\"/><rect x=\"16\" y=\"10\" width=\"68\" height=\"65\" rx=\"12\" fill=\"#cbd5e1\" stroke=\"#334155\"/><circle cx=\"50\" cy=\"42\" r=\"24\" fill=\"#f8fafc\" stroke=\"#475569\"/><g fill=\"#2563eb\"><path d=\"M50 42V22Q63 25 53 42M50 42H70Q67 55 50 45M50 42v20Q37 59 47 42M50 42H30Q33 29 50 39\"/><circle cx=\"50\" cy=\"42\" r=\"4\" fill=\"#0f172a\"/></g><text x=\"2\" y=\"38\" fill=\"#0f172a\" font-size=\"9\">+</text><text x=\"92\" y=\"38\" fill=\"#0f172a\" font-size=\"9\">−</text><text x=\"50\" y=\"85\" text-anchor=\"middle\" font-size=\"8\" fill=\"#0f172a\">5V DC MOTOR</text></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "motor",
+        "5v",
+        "dc motor",
+        "electromechanical"
+      ]
+    },
+    {
+      "id": "water-pump-5v",
+      "tagName": "velxio-water-pump-5v",
+      "name": "5V Water Pump",
+      "category": "motors",
+      "description": "Generic illustrative 5 V two-terminal water pump. Electrical equivalent: 100 Ω and 50 mH in series (50 mA DC at 5 V). Animation indicates solved electrical power only; no speed, torque, back-EMF, startup/stall behavior, flow or pressure is modeled. Use an appropriate driver, shared ground, and external flyback diode; never drive directly from GPIO. Check real motor startup/stall current and MOSFET ratings.",
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"90\" viewBox=\"0 0 100 90\" role=\"img\" aria-label=\"5V WATER PUMP\"><path d=\"M0 45h16M84 45h16\" stroke=\"#64748b\" stroke-width=\"2\"/><rect x=\"16\" y=\"10\" width=\"68\" height=\"65\" rx=\"12\" fill=\"#cbd5e1\" stroke=\"#334155\"/><circle cx=\"50\" cy=\"42\" r=\"24\" fill=\"#f8fafc\" stroke=\"#475569\"/><g fill=\"#2563eb\"><path d=\"M50 42V22Q63 25 53 42M50 42H70Q67 55 50 45M50 42v20Q37 59 47 42M50 42H30Q33 29 50 39\"/><circle cx=\"50\" cy=\"42\" r=\"4\" fill=\"#0f172a\"/></g><text x=\"2\" y=\"38\" fill=\"#0f172a\" font-size=\"9\">+</text><text x=\"92\" y=\"38\" fill=\"#0f172a\" font-size=\"9\">−</text><text x=\"50\" y=\"85\" text-anchor=\"middle\" font-size=\"8\" fill=\"#0f172a\">5V WATER PUMP</text></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "motor",
+        "5v",
+        "pump",
+        "electromechanical"
+      ]
+    },
+    {
+      "id": "mfrc522",
+      "tagName": "velxio-mfrc522",
+      "name": "MFRC522 RFID Reader (SPI UID)",
+      "category": "communication",
+      "description": "SPI MFRC522 single virtual ISO14443-A card with 4-byte UID; click to present/remove. UID reading only, no authentication or card memory. Tab-local boards only; power and RF not modeled.",
+      "properties": [
+        {
+          "name": "uid",
+          "type": "string",
+          "defaultValue": "DE AD BE EF",
+          "control": "text",
+          "description": "Four hexadecimal UID bytes (e.g. DE AD BE EF)"
+        },
+        {
+          "name": "present",
+          "type": "boolean",
+          "defaultValue": true,
+          "control": "boolean",
+          "description": "Virtual card in field"
+        }
+      ],
+      "defaultValues": {
+        "uid": "DE AD BE EF",
+        "present": true
+      },
+      "pinCount": 8,
+      "tags": [
+        "rfid",
+        "nfc",
+        "rc522",
+        "mfrc522",
+        "spi",
+        "uid",
+        "mifare"
+      ],
+      "thumbnail": ""
+    },
+    {
+      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#0d1730\"/><rect x=\"10\" y=\"8\" width=\"44\" height=\"48\" rx=\"2\" fill=\"#172952\"/><circle cx=\"16\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"26\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"36\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"46\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><rect x=\"22\" y=\"24\" width=\"14\" height=\"10\" fill=\"#303030\"/><rect x=\"14\" y=\"38\" width=\"18\" height=\"14\" fill=\"#e0e0e0\"/><text x=\"23\" y=\"48\" text-anchor=\"middle\" font-size=\"5\" fill=\"#222\" font-family=\"monospace\" font-weight=\"bold\">BME280</text><circle cx=\"44\" cy=\"45\" r=\"5\" fill=\"#999\"/></svg>",
+      "tags": [
+        "sensor",
+        "i2c",
+        "temperature",
+        "pressure",
+        "humidity",
+        "bme280",
+        "weather",
+        "barometer"
+      ],
+      "properties": [
+        {
+          "name": "i2cAddress",
+          "type": "string",
+          "defaultValue": "0x76",
+          "control": "select",
+          "options": [
+            "0x76",
+            "0x77"
+          ],
+          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BME280 on the bus the other one.",
+          "label": "I2C address"
+        }
+      ],
+      "defaultValues": {
+        "i2cAddress": "0x76"
+      },
+      "pinCount": 4,
+      "id": "bme280",
+      "tagName": "velxio-bme280",
+      "name": "BME280 (Temperature + Pressure + Humidity)",
+      "category": "sensors",
+      "description": "I2C environmental sensor with temperature, pressure and relative humidity. Addresses 0x76 and 0x77."
+    },
+    {
+      "id": "sx1276",
+      "tagName": "velxio-sx1276",
+      "name": "SX1276/78 (virtual local LoRa)",
+      "category": "communication",
+      "description": "LoRa-only SX1276-style SPI radio: local in-memory packets between compatible running components; no real RF or network. SPI mode 0. See simulation limits.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 8,
+      "tags": [
+        "sx1276",
+        "sx1278",
+        "lora",
+        "radio",
+        "spi",
+        "virtual",
+        "local"
+      ],
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"4\" fill=\"#174c75\"/><rect x=\"15\" y=\"16\" width=\"38\" height=\"29\" fill=\"#c2c9c8\"/><text x=\"34\" y=\"33\" text-anchor=\"middle\" font-size=\"7\">SX1276</text></svg>"
+    },
+    {
+      "id": "ble-uart-virtual",
+      "tagName": "velxio-ble-uart-virtual",
+      "name": "BLE-like UART (virtual local)",
+      "category": "communication",
+      "description": "Virtual local BLE-like UART link between simulated modules; no real Bluetooth or network. 9600 baud 8N1 AT commands, see docs/simulation/ble-uart.md.",
+      "thumbnail": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect x=\"4\" y=\"8\" width=\"56\" height=\"48\" rx=\"4\" fill=\"#195c91\"/><rect x=\"21\" y=\"17\" width=\"32\" height=\"23\" fill=\"#c6c8c4\"/><text x=\"37\" y=\"31\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"7\">BLE UART</text><text x=\"32\" y=\"50\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\" fill=\"white\">VIRTUAL</text></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "ble",
+        "bluetooth",
+        "uart",
+        "serial",
+        "virtual",
+        "wireless",
+        "at"
       ]
     }
   ]

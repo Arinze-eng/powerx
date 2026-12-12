@@ -231,6 +231,13 @@ describe('I2C on a remote controller: a target the worker has no model of', () =
     expect(r.of('bus-remote-responder-missing')).toEqual([]);
   });
 
+  it('recognizes the ESP32 BME280 worker model rather than reporting a missing responder', () => {
+    const r = rig(true);
+    expect(WORKER_I2C_MODELS.has('bme280')).toBe(true);
+    r.attach('climate', on('a', 21), on('a', 22), 'bme280');
+    expect(r.of('bus-remote-responder-missing')).toEqual([]);
+  });
+
   it('a record type the worker has no branch for is named like no model at all', () => {
     const r = rig(true);
     r.attach('sht31', on('a', 21), on('a', 22), 'sht31');

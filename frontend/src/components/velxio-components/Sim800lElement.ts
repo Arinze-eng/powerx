@@ -1,6 +1,8 @@
 /** Wireable SIM800L breakout. Behaviour lives in simulation/parts/Sim800lPart. */
 const names = ['VCC', 'GND', 'TX', 'RX'] as const;
 class Sim800lElement extends HTMLElement {
+  phoneNumber = '+15550000001';
+
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
