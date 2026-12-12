@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from .browser_tools import session_tool_definitions
 from .tools import SKILL_TOOL_NAME, tools_for_mode
 from .worker_role import (ANALOG_SNAPSHOT_OPERATIONS, SAVED_UNO_OPERATIONS, analog_snapshot_enabled, avr_session_enabled,
                           esp32_uart_enabled, external_tools_enabled, offline_library_install_enabled, resistive_cosim_enabled, saved_uno_cosim_enabled)
@@ -118,6 +119,8 @@ def server_tools_for_mode(mode: str, skill_read: bool, intermediary: bool = Fals
             )
     if intermediary:
         if mode == 'act' and skill_read:
+            # Session reads and confirmed writes run in the linked browser. Not the saved-Uno set.
+            available.extend(session_tool_definitions())
             available.append({'type': 'function', 'function': {
                 'name': BROWSER_SIMULATION_TOOL_NAME,
                 'description': ('Request a basic, bounded run and serial observation in the live browser for the active Arduino Uno, Nano, or Mega. Other boards, including ESP32, are not supported. '

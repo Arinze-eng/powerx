@@ -1,3 +1,4 @@
+from app.ai.browser_tools import SESSION_TOOL_NAMES
 from app.ai.tools import tools_for_mode
 from app.ai.server_tools import server_allowed_tool_names, server_tools_for_mode
 
@@ -32,7 +33,8 @@ def test_intermediary_only_offers_bounded_browser_simulation_after_skill(monkeyp
     assert 'run_browser_simulation' not in server_names
     tools = {t['function']['name']: t['function'] for t in server_tools_for_mode('act', True, intermediary=True)}
     assert tools.keys() == server_allowed_tool_names('act', True, intermediary=True)
-    assert tools.keys() == (server_names - server_only) | {'run_browser_simulation', 'read_live_measurements', 'probe_voltage', 'inspect_waveform'}
+    assert tools.keys() == (server_names - server_only) | {'run_browser_simulation', 'read_live_measurements', 'probe_voltage', 'inspect_waveform'} | SESSION_TOOL_NAMES
+    assert all(tools[name]['parameters']['additionalProperties'] is False for name in SESSION_TOOL_NAMES)
     live = tools['read_live_measurements']['parameters']
     assert live['required'] == ['component_id'] and live['additionalProperties'] is False
     assert live['properties']['component_id']['maxLength'] == 128

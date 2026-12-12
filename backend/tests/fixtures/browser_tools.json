@@ -1,0 +1,41 @@
+{
+  "_comment": "Drift guard for browser session tools. Backend (browser_tools.py) and frontend (assistantBrowserSession.ts) must both match this file. Add a tool here and on both sides together.",
+  "kind": "session_v1",
+  "tools": {
+    "start_simulation": {"class": "write"},
+    "stop_simulation": {"class": "write"},
+    "read_serial": {"class": "read"},
+    "write_serial": {"class": "write"},
+    "control_button": {"class": "write"}
+  },
+  "cases": [
+    {"tool": "start_simulation", "arguments": {}, "valid": true},
+    {"tool": "start_simulation", "arguments": {"seconds": 3}, "valid": false},
+    {"tool": "stop_simulation", "arguments": {}, "valid": true},
+    {"tool": "stop_simulation", "arguments": {"force": true}, "valid": false},
+    {"tool": "read_serial", "arguments": {}, "valid": true},
+    {"tool": "read_serial", "arguments": {"max_chars": 1}, "valid": true},
+    {"tool": "read_serial", "arguments": {"max_chars": 8000}, "valid": true},
+    {"tool": "read_serial", "arguments": {"max_chars": 0}, "valid": false},
+    {"tool": "read_serial", "arguments": {"max_chars": 8001}, "valid": false},
+    {"tool": "read_serial", "arguments": {"max_chars": true}, "valid": false},
+    {"tool": "read_serial", "arguments": {"max_chars": 1.0}, "valid": false},
+    {"tool": "read_serial", "arguments": {"max_chars": "10"}, "valid": false},
+    {"tool": "write_serial", "arguments": {"text": "hi"}, "valid": true},
+    {"tool": "write_serial", "arguments": {"text": "hi", "newline": true}, "valid": true},
+    {"tool": "write_serial", "arguments": {"text": "hi", "newline": false}, "valid": true},
+    {"tool": "write_serial", "arguments": {"text": ""}, "valid": false},
+    {"tool": "write_serial", "arguments": {"text": "caf\u00e9"}, "valid": false},
+    {"tool": "write_serial", "arguments": {"text": "tab\there"}, "valid": false},
+    {"tool": "write_serial", "arguments": {"newline": true}, "valid": false},
+    {"tool": "write_serial", "arguments": {"text": "hi", "newline": 1}, "valid": false},
+    {"tool": "write_serial", "arguments": {"text": "hi", "baud": 9600}, "valid": false},
+    {"tool": "control_button", "arguments": {"component_id": "btn1", "action": "press"}, "valid": true},
+    {"tool": "control_button", "arguments": {"component_id": "btn1", "action": "release"}, "valid": true},
+    {"tool": "control_button", "arguments": {"component_id": "btn 1", "action": "press"}, "valid": false},
+    {"tool": "control_button", "arguments": {"component_id": "btn1", "action": "hold"}, "valid": false},
+    {"tool": "control_button", "arguments": {"component_id": "btn1"}, "valid": false},
+    {"tool": "control_button", "arguments": {"action": "press"}, "valid": false},
+    {"tool": "control_button", "arguments": {"component_id": "btn1", "action": "press", "pin": 2}, "valid": false}
+  ]
+}
