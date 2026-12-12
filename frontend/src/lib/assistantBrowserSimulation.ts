@@ -378,7 +378,7 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
         const live = useSimulatorStore.getState();
         const active = live.boards.find(b => b.id === live.activeBoardId);
         return !signal.aborted && performance.now() < picoDeadline && getToken() === owner &&
-          document.visibilityState !== 'hidden' && checkpointStillCurrent() && !running(live) &&
+          checkpointStillCurrent() && !running(live) &&
           !live.components.some(part => part.metadataId === 'custom-chip') &&
           !(window as { __velxio_prebuilt_firmware__?: unknown }).__velxio_prebuilt_firmware__ &&
           JSON.stringify(compileContext()) === contextSnapshot && active?.id === id &&
@@ -391,11 +391,13 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
     const build = new AbortController();
     const stop = () => build.abort();
     signal.addEventListener('abort', stop, { once: true });
-    document.addEventListener('visibilitychange', stop);
+    // The ESP build runs on GitHub Actions, not in this tab. Aborting local
+    // polling does not cancel a dispatched workflow, so hiding the tab must
+    // not discard a result the remote build is still producing. Keep polling
+    // while hidden; only the outer lease/step signal may stop it.
     const budget = Math.min(PICO_BUILD_TIMEOUT_MS, picoDeadline - performance.now() - PICO_CLEANUP_MS);
     if (budget <= 0) {
       signal.removeEventListener('abort', stop);
-      document.removeEventListener('visibilitychange', stop);
       return failure('The browser step timed out before the ESP32 compile-only handoff. Simulation is unavailable.');
     }
     const timer = setTimeout(stop, budget);
@@ -404,7 +406,6 @@ export async function runAssistantBrowserSimulation(seconds: number, owner: stri
     finally {
       clearTimeout(timer); clearInterval(fence);
       signal.removeEventListener('abort', stop);
-      document.removeEventListener('visibilitychange', stop);
     }
   }
   if (!files.some(file => /\.ino$/i.test(file.name)) ||
